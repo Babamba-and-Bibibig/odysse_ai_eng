@@ -1,0 +1,79 @@
+#!/bin/bash
+# Install the user's local build. Installation authority remains in hook setup.
+set -euo pipefail
+umask 077
+
+fail() { printf 'Ody preparation stopped: %s\n' "$*" >&2; exit 1; }
+plain_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
+plain_directory() { [ -d "$1" ] && [ ! -L "$1" ]; }
+prepare_directory() {
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        plain_directory "$1" || fail "Path is not an ordinary directory: $1"
+    else
+        mkdir "$1"
+    fi
+}
+
+[ "$#" -eq 0 ] || fail 'This command takes no arguments. Run start.command from the directory to install.'
+[ ! -L "${BASH_SOURCE[0]}" ] || fail 'Run start.command directly from the installation directory instead of a symbolic link.'
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+for marker in Cargo.toml Cargo.lock starter.md 'WORKFLOW.md' \
+    apps/ody-bootstrap/Cargo.toml systems/project-system/Cargo.toml; do
+    plain_file "$root/$marker" || fail "Required system source file is missing or invalid: $marker"
+done
+binary="$root/target/release/ody"
+plain_directory "$root/target" && plain_directory "$root/target/release" && \
+    plain_file "$binary" && [ -x "$binary" ] || \
+    fail 'Run cargo build --release -p ody-bootstrap in this repository, then try again.'
+for utility in git sed od tr; do
+    command -v "$utility" >/dev/null || fail "Install the required command: $utility"
+done
+git --version >/dev/null || fail 'Complete the Git installation first.'
+if ! command -v codex >/dev/null; then
+    [ -f /Applications/Codex.app/Contents/Info.plist ] || \
+        [ -f "$HOME/Applications/Codex.app/Contents/Info.plist" ] || \
+        fail 'Install the Codex app or CLI first: https://developers.openai.com/codex/'
+fi
+
+# A source download gets its own repository instead of borrowing a surrounding one.
+if [ ! -e "$root/.git" ] && [ ! -L "$root/.git" ]; then
+    git -C "$root" init --quiet
+fi
+git_root=$(git -C "$root" rev-parse --show-toplevel) || fail 'Cannot verify the Git repository for the current directory.'
+[ "$(cd -- "$git_root" && pwd -P)" = "$root" ] || fail 'The source directory differs from the Git repository root.'
+prepare_directory "$root/.xavi"
+
+# Hooks require a separate product repository. Prepare an empty working area only;
+# existing product files and repository history belong to the user.
+prepare_directory "$root/project"
+if [ ! -e "$root/project/.git" ] && [ ! -L "$root/project/.git" ]; then
+    [ -z "$(ls -A "$root/project")" ] || fail 'The project directory contains existing files but has no independent Git repository. Check the existing data association first.'
+    git -C "$root/project" init --quiet
+fi
+plain_directory "$root/project/.git" || fail 'The project directory requires an independent Git repository.'
+project_git_root=$(git -C "$root/project" rev-parse --show-toplevel)
+[ "$(cd -- "$project_git_root" && pwd -P)" = "$root/project" ] || fail 'The project directory has a different Git root.'
+
+status=$("$binary" hook status --repo-root "$root") || fail 'Cannot verify the existing installation. Inspect the error while preserving existing receipts and records.'
+installation=$(printf '%s\n' "$status" | sed -n 's/.*"installation_id":"\([0-9a-f]\{64\}\)".*/\1/p')
+if [ -z "$installation" ]; then
+    [[ "$status" == *'"installation_id":null'* ]] || fail 'Cannot verify the installation ID.'
+    installation=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+fi
+[[ "$installation" =~ ^[0-9a-f]{64}$ ]] || fail 'Failed to prepare the installation ID.'
+plan=$("$binary" hook setup-plan --repo-root "$root" --installation-id "$installation") || \
+    fail 'Cannot prepare an update plan for the current installation. Inspect the error while preserving existing configuration and execution records.'
+candidate=$(printf '%s\n' "$plan" | sed -n 's/.*"candidate_sha256":"\([0-9a-f]\{64\}\)".*/\1/p')
+[[ "$candidate" =~ ^[0-9a-f]{64}$ ]] || fail 'Cannot verify the candidate returned by the installer.'
+result=$("$binary" hook setup --repo-root "$root" --installation-id "$installation" --candidate-sha256 "$candidate") || \
+    fail 'Installation did not complete. Inspect the error while preserving existing data and hook configuration.'
+status=$("$binary" hook status --repo-root "$root")
+[[ "$status" == *'"configured":true'* ]] || fail 'Failed to verify hook status after installation.'
+printf 'Ody installation and hook configuration checks completed.\n'
+if [[ "$result" == *'"fresh_session_required":true'* ]]; then
+    printf 'Trust this directory in Codex and open a new session. Verify actual hook loading and the first response in that session.\n'
+elif [[ "$result" == *'"status":"payload_updated"'* ]]; then
+    printf 'The updated executable will be used from the next hook call.\n'
+else
+    printf 'Preserved the existing installation and binding.\n'
+fi
