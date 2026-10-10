@@ -21,19 +21,29 @@ for marker in Cargo.toml Cargo.lock starter.md 'WORKFLOW.md' \
     apps/ody-bootstrap/Cargo.toml systems/project-system/Cargo.toml; do
     plain_file "$root/$marker" || fail "Required system source file is missing or invalid: $marker"
 done
-binary="$root/target/release/ody"
-plain_directory "$root/target" && plain_directory "$root/target/release" && \
-    plain_file "$binary" && [ -x "$binary" ] || \
-    fail 'Run cargo build --release -p ody-bootstrap in this repository, then try again.'
-for utility in git sed od tr; do
+for utility in git cargo rustc python3 shasum cc sed od tr; do
     command -v "$utility" >/dev/null || fail "Install the required command: $utility"
 done
+if [ "$(uname -s)" = Linux ]; then
+    command -v sha256sum >/dev/null || fail 'Install the required command: sha256sum'
+fi
 git --version >/dev/null || fail 'Complete the Git installation first.'
 if ! command -v codex >/dev/null; then
     [ -f /Applications/Codex.app/Contents/Info.plist ] || \
         [ -f "$HOME/Applications/Codex.app/Contents/Info.plist" ] || \
         fail 'Install the Codex app or CLI first: https://developers.openai.com/codex/'
 fi
+
+prepare_directory "$root/target"
+prepare_directory "$root/target/release"
+binary="$root/target/release/ody"
+if [ -e "$binary" ] || [ -L "$binary" ]; then
+    plain_file "$binary" || fail "Path is not an ordinary file: $binary"
+fi
+printf 'Building Ody source on this computer. The first build may download dependencies.\n'
+cargo build --release --locked --manifest-path "$root/Cargo.toml" --target-dir "$root/target" || \
+    fail 'Build failed. Check that Rust 1.88 or newer and a C compiler are installed. Existing installation settings have not been changed.'
+plain_file "$binary" && [ -x "$binary" ] || fail 'Cannot verify the built executable.'
 
 # A source download gets its own repository instead of borrowing a surrounding one.
 if [ ! -e "$root/.git" ] && [ ! -L "$root/.git" ]; then

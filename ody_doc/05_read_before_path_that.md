@@ -70,6 +70,8 @@ Validate the exact first correlation line, frozen contract version, input file p
 
 Preserve immutable artifact hashes and exact Project History bindings. Publication does not prove that the loopback server is reachable or that a browser rendered correctly. Match executable, instance, port, current publication, and lifecycle lock ownership before start/stop/replacement. Do not remove unknown state or another process. Keep unavailable access as an honest disclosure; never replay a completed FinalClose just to improve its stored access result.
 
+Reject non-loopback Host values, wrong ports, foreign Origin values, and duplicate authority headers before any loader or stop action. Origin must match the served HTTP authority when present. Linux private opening uses standard Chrome/Chromium paths; a headless host uses the URL returned by report start. This does not prove visible browser rendering.
+
 <a id="guard-05-09"></a>
 
 ## 05-09. Avoid redundant instruction and waiting traffic
@@ -116,7 +118,9 @@ New storage omits collaboration transport message bodies and encrypted_content, 
 
 ## 05-16. Distribute source separately from user state
 
-Ship selected source and fresh localized documents, never developer Git history, projects, DBs, installed hooks, credentials, machine paths, memory, caches, or logs. Both editions derive from one engine revision with reviewed language sources and recorded hashes. Do not hand-edit generated editions or claim automatic translation of new code. Build source before running the installer. Source update, compiled executable, installed payload, host hook loading, and actual behavior are separate results. Preserve existing user state and lifecycle receipts during updates; never copy developer installation identity. Honor the noncommercial license and third-party terms.
+Ship selected source and fresh localized documents, never developer Git history, projects, DBs, installed hooks, credentials, machine paths, memory, caches, or logs. Both editions derive from one engine revision with reviewed language sources and recorded hashes. Do not hand-edit generated editions or claim automatic translation of new code. The launcher builds source before installing hooks. Source update, compiled executable, installed payload, host hook loading, and actual behavior are separate results. Preserve existing user state and lifecycle receipts during updates; never copy developer installation identity. Honor the noncommercial license and third-party terms.
+
+The launcher checks tools and builds source locally before installation. Keep unpublished commit history, metadata, Git index contents, and executable modes within the reviewed source boundary; never publish developer history or private tags. Review source paths using NUL-delimited Git names, including non-ASCII filenames.
 
 <a id="guard-05-17"></a>
 

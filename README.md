@@ -6,24 +6,63 @@ Ody connects a Codex development task to its plan, delegated work, review, tests
 
 ## Requirements
 
-- macOS, Git, Rust/Cargo with Rust 1.85 or newer, and Python 3 for evidence processing.
+- macOS or Linux, Git, Rust/Cargo with Rust 1.88 or newer, a C compiler, Bash, Python 3, and `shasum`.
 - A trusted Codex workspace with the hook events and native multi-agent tools used by [WORKFLOW.md](WORKFLOW.md). Ody requires these capabilities; a successful Rust build does not establish that a different Codex host supports them.
 - Access to the configured agent model. The supplied role instructions use `gpt-6.1-sol` with `high` reasoning. If unavailable, resolve the model setting explicitly instead of silently substituting another model.
 
-This initial source edition targets the macOS workflow. Windows support, signed binaries, and verification on other hosts are not claimed. You build the executable locally; there are no binary downloads or automatic installations.
+The distribution contains source only. `start.command` builds it on your computer; compiled executables, Rust toolchains, databases, and developer settings are never shipped. Native Windows is currently unsupported because the runtime uses Unix filesystem and process APIs. WSL is a Linux environment, but its complete Codex workflow has not been validated.
+
+Release builds were checked with Rust 1.88 on macOS ARM64 and Debian 12 ARM64. Both language editions passed focused Linux report HTTP, browser argument/authority, and hook-command checks. Other CPU architectures, desktop browser rendering, and a complete job cycle on a new user's Codex host remain unverified.
+
+### Linux: one-time preparation
+
+On Debian/Ubuntu, install the basic tools once:
+
+```sh
+sudo apt update
+sudo apt install -y build-essential pkg-config git curl ca-certificates python3 ripgrep libdigest-sha-perl
+```
+
+If Rust is missing, use the [official Rust installer](https://rust-lang.org/tools/install/), then open a new terminal or load its environment:
+
+```sh
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+. "$HOME/.cargo/env"
+```
+
+Install and sign in to [Codex CLI](https://developers.openai.com/codex/cli) if needed. Ody does not require a separate web server, Node.js, or a browser installation to build and serve reports. On other Linux distributions, install the equivalent packages. On macOS, install Apple's command-line developer tools (`xcode-select --install`) and ensure the commands in Requirements are available.
 
 ## Build and install
 
 Clone this repository into the directory that will remain your Ody workspace, then run:
 
 ```sh
-cargo build --release -p ody-bootstrap
 bash start.command
 ```
 
-The installer uses this workspace's `target/release/ody`, creates an empty independent `project/` repository if needed, and installs Ody hooks. It creates your local `.xavi/` and `.codex/` state; those directories are not supplied by the publisher. Follow the installer's fresh-session notice when applicable, trust this workspace in Codex, and ask Codex to read `starter.md`.
+This command checks the required tools, builds the locked source into this workspace's `target/release/ody`, creates an empty independent `project/` repository if needed, and installs Ody hooks. A failed build stops before installation settings change. It creates your local `.xavi/` and `.codex/` state; those directories are not supplied by the publisher. In Codex, trust this workspace and review the installed hooks with `/hooks` as described in the [official hook guide](https://learn.chatgpt.com/docs/hooks). Follow the fresh-session notice, then ask Codex to read `starter.md`. A successful install does not by itself prove that the host has loaded the hooks and native subagent tools.
+
+For a build without installation, use `cargo build --release --locked -p ody-bootstrap`.
 
 An existing nonempty `project/` without its own Git repository is not adopted automatically. Preserve your files and prepare their repository deliberately. Never copy another user's `.xavi/`, `.codex/`, installation receipt, or databases into this workspace.
+
+### Open an HTML report
+
+After a job cycle has published a report, its final response includes a local URL. Open that URL in your browser; no extra server configuration is needed. You can also start the report server and obtain its `project_report_url` without a GUI:
+
+```sh
+./target/release/ody report start --repo-root .
+```
+
+On a desktop, `./target/release/ody report open --repo-root .` opens a private Chrome/Chromium window. Linux searches the standard `/usr/bin/google-chrome`, `/usr/bin/google-chrome-stable`, `/usr/bin/chromium`, and `/usr/bin/chromium-browser` paths. Use your existing browser with the URL if these are unavailable; installing another browser is optional. macOS uses the standard Google Chrome application path. Reports are produced by the job cycle; these commands do not invent a report for an empty workspace.
+
+For a remote Linux machine, choose the same free port on both ends. Run this on the Linux machine:
+
+```sh
+./target/release/ody report start --repo-root . --port 43123
+```
+
+Then run `ssh -N -L 127.0.0.1:43123:127.0.0.1:43123 user@server` on your own computer and open the returned `http://127.0.0.1:43123/index.html` URL there. Replace `user@server` with your SSH destination. If a server is already running on another port, use the port in its returned URL for both sides of the tunnel. The report server stays on loopback; keep the matching port so its Host/Origin checks remain valid. Stop it with `./target/release/ody report stop --repo-root .` when finished.
 
 ## Start a task
 
@@ -39,7 +78,7 @@ Full authority, role, recovery, and final-delivery rules are in [WORKFLOW.md](WO
 
 ## Updates and local data
 
-Keep using this language edition. Preserve your changes and local data before updating the source. Build the updated source and run `bash start.command` again. The installer reuses the existing installation identity when supported. An update is not permission to delete databases, replace local configuration, or rewrite history. Do not swap language editions over an existing installation or translate stored evidence.
+Keep using this language edition. Preserve your changes and local data before updating the source. Run `bash start.command` again to build and install the updated source. The installer reuses the existing installation identity when supported. An update is not permission to delete databases, replace local configuration, or rewrite history. Do not swap language editions over an existing installation or translate stored evidence.
 
 `distribution/source-manifest.json` identifies the engine source and generated files. [Architecture](ody_doc/00_base_code_structrue.md), [protected behavior](ody_doc/05_read_before_path_that.md), and [current limitations](ody_doc/03_defects_and_cases.md) support independent maintenance.
 

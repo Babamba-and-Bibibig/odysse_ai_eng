@@ -13,6 +13,6 @@ Ody supports the user's approved ten-stage workflow, connecting real instruction
 
 Acceptance distinguishes source changes, focused tests, compilation, installation, actual host behavior, browser rendering, and complete real tasks. A successful build or local test does not prove cross-platform or end-to-end support. Record unknown/unrun conditions instead of inventing success or estimated efficiency.
 
-Binary distribution, automatic builds/downloads, GitHub Actions, signed/notarized applications, Windows support, and verification on additional platforms are outside this initial source edition. New providers, architecture changes, and unrelated automation require actual user-approved scope.
+Local source builds on macOS and Linux are part of this edition; the launcher builds before installing. Published binaries, automatic binary downloads, GitHub Actions, signed/notarized applications, and native Windows support are outside its scope. Record the exact tested OS and architecture, and distinguish those checks from a complete Codex job cycle. New providers, architecture changes, and unrelated automation require actual user-approved scope.
 
 Use [03](03_defects_and_cases.md) for active work and [04](04_next_session_work.md) for a user-designated next task. This goals document does not grant execution authority.
