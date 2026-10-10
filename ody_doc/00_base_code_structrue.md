@@ -12,7 +12,7 @@ Ody is the development workflow system; `ody` is its executable. Codex is the ex
 | Product | Independently buildable/maintainable user product under the separate `project/` Git repository. |
 | Product documentation | That product's goals, design, changes, verification, maintenance, and handoff, inside the product. |
 
-Hooks, the workflow, and report serving are Ody internals. Reports and verification execution records belong to Ody even when they describe a product. Do not copy Ody internals into `project/` to bypass access restrictions. In maintenance, do not inspect/run/modify the active product or use child agents. In a cycle, keep program work within the approved product root and use only existing Ody control/report commands.
+Hooks, the workflow, and report serving are Ody internals. Reports and verification execution records belong to Ody even when they describe a product. Do not copy Ody internals into `project/` to bypass access restrictions. In maintenance, do not inspect/run/modify the active product or use child agents. In a job cycle, keep program work within the approved product root and use only existing Ody control/report commands.
 
 The AI decides meaning, scope, and acceptance. Ody validates deterministic contracts and records the actual submitted/observed facts. A stored observation does not grant execution authority. Raw source evidence remains authoritative over derived prose and HTML.
 
@@ -30,13 +30,13 @@ Dependencies point from outer adapters to application ports/use cases to domain 
 
 ### Data authority and operation
 
-Each cycle's canonical database preserves append-only sources, actions, before/after states, and hashes; replay derives current state. Project History preserves durable project/session/cycle/segment/publication/terminal ordering and exact links. Raw trace stores actual observations and source/call relationships without becoming stage-transition authority. Saved short-term-memory files are aids, not a replacement for canonical state or real returns.
+Each job cycle's canonical database preserves append-only sources, actions, before/after states, and hashes; replay derives current state. Project History preserves durable ordering of projects, sessions, job cycles, segments, publications, and terminal events, with exact links. Raw trace stores actual observations and source/call relationships without becoming stage-transition authority. Saved short-term-memory files are aids, not a replacement for canonical state or real returns.
 
-One session may participate in multiple cycles; one cycle may span sessions. A segment represents an actual handoff, not a new user task. Use durable sequence and exact record links, not timestamps/folder names, to establish order. Preserve original session/turn identity on replay and attribute late results to their original attempts.
+One session may participate in multiple job cycles; one job cycle may span sessions. A segment represents an actual handoff, not a new user task. Use durable sequence and exact record links, not timestamps/folder names, to establish order. Preserve original session/turn identity on replay and attribute late results to their original attempts.
 
 The normal flow is user input → prompt hook/admission → canonical request and current operation → explicit root plan/judgment → protected commands → Stage 4–9 delegation and actual return review → report publication → Stage 10 FinalClose → actual root Stop/history binding → explicit user termination and detachment. These are distinct events and receipts.
 
-Initial installation creates user-local `.xavi/` state and `.codex/` hook configuration. They are not source assets. The legacy storage/gate names remain compatibility contracts. `start.command` uses a locally built executable and the existing setup-plan/setup/status paths; it does not import the publisher's identity or DB. Installation receipts, stable gates, payload updates, and actual host loading are different boundaries.
+Initial installation creates user-local `.xavi/` state and `.codex/` hook configuration. They are not source assets. The legacy storage/gate names remain compatibility contracts. `start.command` checks required tools, source files, and output paths, then runs `cargo build --release --locked` on the user's computer before using the existing setup-plan/setup/status paths. Users must prepare Rust 1.88 or later and required OS tools, including a C compiler. The launcher does not supply or automatically install prebuilt executables or toolchains. A failed build leaves installation settings unchanged; the launcher does not import the publisher's identity or DB. Installation receipts, stable gates, payload updates, and actual host loading are different boundaries.
 
 ## Details to read when relevant
 
