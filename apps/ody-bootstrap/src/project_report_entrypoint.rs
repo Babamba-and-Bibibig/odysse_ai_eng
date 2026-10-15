@@ -16,6 +16,7 @@ use ody_domain::project_history::{
 use ody_report_runtime::project_report_runtime::PublishedProjectReport;
 
 mod evidence;
+mod code_supplement;
 mod server_lifecycle;
 mod stage9;
 mod trust;
@@ -68,6 +69,7 @@ impl ProjectReportDelivery {
 /// Runs the existing-only public report CLI.
 pub(crate) fn run(command: &str, args: &[String]) -> CliResult<()> {
     match command {
+        "supplement-code" => code_supplement::run(args),
         "project-build" => Err(
             "unrestricted project-build is disabled; only formal Stage 9 may prepare a publication"
                 .into(),

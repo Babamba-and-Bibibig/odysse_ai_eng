@@ -12,7 +12,7 @@ Ody is the development workflow system; `ody` is its executable. Codex is the ex
 | Product | Independently buildable/maintainable user product under the separate `project/` Git repository. |
 | Product documentation | That product's goals, design, changes, verification, maintenance, and handoff, inside the product. |
 
-Hooks, the workflow, and report serving are Ody internals. Reports and verification execution records belong to Ody even when they describe a product. Do not copy Ody internals into `project/` to bypass access restrictions. In maintenance, do not inspect/run/modify the active product or use child agents. In a job cycle, keep program work within the approved product root and use only existing Ody control/report commands.
+Hooks, the workflow, and report serving are Ody internals. Reports and verification execution records belong to Ody even when they describe a product. Do not copy Ody internals into `project/` to bypass access restrictions. In normal maintenance, documents, source, listings, and metadata under `project/` may be read, but product writes, execution, testing, builds, installation, and child agents are prohibited. A recorded product path does not grant write or execution authority. Materials outside the root needed for Ody investigation may be read; external writes follow existing host permission procedures. In a job cycle, keep program work within the approved product root and use only existing Ody control/report commands.
 
 The AI decides meaning, scope, and acceptance. Ody validates deterministic contracts and records the actual submitted/observed facts. A stored observation does not grant execution authority. Raw source evidence remains authoritative over derived prose and HTML.
 
@@ -38,6 +38,12 @@ The normal flow is user input → prompt hook/admission → canonical request an
 
 Initial installation creates user-local `.xavi/` state and `.codex/` hook configuration. They are not source assets. The legacy storage/gate names remain compatibility contracts. `start.command` checks required tools, source files, and output paths, then runs `cargo build --release --locked` on the user's computer before using the existing setup-plan/setup/status paths. Users must prepare Rust 1.88 or later and required OS tools, including a C compiler. The launcher does not supply or automatically install prebuilt executables or toolchains. A failed build leaves installation settings unchanged; the launcher does not import the publisher's identity or DB. Installation receipts, stable gates, payload updates, and actual host loading are different boundaries.
 
+Skills and MCP use Codex's native extensions. [skills/link.py](../skills/link.py) links folders containing `skills/<name>/SKILL.md` into standard `.agents/skills/<name>` entries, preserving existing entries and shared-directory links. `start.command` runs it after a successful build. Personal skills, MCP configuration and credentials are excluded from public releases and preserved during updates. See [skill setup](../skills/README.md) and [ody-job-cycle](../skills/ody_skills/SKILL.md). There is no separate loader or registry.
+
+Both normal mode and job cycle mode permit reading stored originals for current, historical and terminal job cycles from Ody DBs in their original locations. Agents may not directly write DBs or sidecars; Ody's formal storage/admission paths own ledger changes. Reading neither resumes a terminal job cycle nor grants current stage or actor execution authority.
+
+`project_shell_command_prefix` is for project program commands. Read common documents, instructions and evidence using supplied absolute paths. Submit official Ody control/capture/seal as standalone commands using the supplied executable/argv. Use actionable `argv`/`argv_bindings` directly; do not confuse them with the full view's separate `inline_input`. Reuse prompt-reference paths, hashes and lengths directly from tool result objects.
+
 ## Details to read when relevant
 
 | Change area | Direct source |
@@ -51,6 +57,18 @@ Initial installation creates user-local `.xavi/` state and `.codex/` hook config
 | HTML rendering | `systems/report-frontend/src/renderer/`, `systems/report-frontend/web/` |
 
 Canonical, history, raw trace, publication files, and association state are separate durable resources. Preserve commit order, exact readback, and idempotent replay; never treat them as an implicit single transaction or rerun uncertain execution because a later receipt failed.
+
+The read exception for installed Codex skills uses the actual `SKILL.md` at a registered location and the resolved package boundary. It covers only documents, references, and metadata within that skill, not escaping symlinks, writes, execution, redirects, or search options that follow external links. A symlink for the registered skill folder itself and ordinary searches inside the product retain their existing boundaries.
+
+The exact cargo entry point under host CARGO_HOME or HOME/.cargo/bin is classified as an execution tool, while command-name/argument effects and current actor/Stage authority remain checked. Do not extend the exception to direct rustup calls, arbitrary aliases, or ordinary file reads/writes. Python's valueless leading `-B` before `-c` identifies the same inline command; `-c` after a module, script, or `--` does not open a data exception. Preserve actual-path, cwd, and executable checks.
+
+New Stage 5/7 code-change instructions use `XAVI_STAGE_CODE_CHANGE_SET_CONTRACT_V3`. The current delegate uses the exact capture/seal argv in the actual instruction. Before the first edit, the program retains actual bytes or absence for explicitly selected ProjectRoot-relative files. It computes hashes, change kinds, and full diffs from the first before and actual after, storing state-neutral `CodeChangeEvidence` records. The AI supplies per-file reasons and a short stored reference, not transcribed file bodies or hunks. Repeated capture and same-attempt follow-ups never replace the first before.
+
+Stored instructions select V1/V2/V3 decoding; acceptance, diagnostics, replay, and reporting resolve the same evidence. Validate initial-return binding versus actual follow-up Pre linkage, exact source/hash/order, cycle/attempt, and a seal preceding the return. A later seal does not change an earlier return's cutoff. `code-evidence read` supplies inventory, reasons, and hashes; `--path` supplies actual hunks. Reference formatting or matching hashes do not replace substantive review. Do not infer missing before evidence or authorship of concurrent external edits from the current worktree.
+
+Preserve historical V1/V2 instructions, returns, hashes, and replay. Retain per-file inventory and binary/line-representation limitations; new V3 does not omit diffs because of text size. Stage9 input avoids duplicating snapshot bytes and retains the existing V4 summary contract; the final manifest and progress reads consume the same stored evidence.
+
+Historical omissions may be supplemented separately with `report supplement-code` for a terminal job cycle during unbound Ody maintenance. Validate actual bytes against the exact original return's before/after hashes, atomically add a complete file, and reject overwriting it with different content. Revalidate on read and display actual deleted/added lines separately. Preserve the original limitation, return, judgment, and immutable publication; a missing or mismatched supplement is not republication or success evidence.
 
 The reporter supplies derived explanations. Structured file changes, review findings, verification matrices, exact source references, and original evidence remain independently accessible. A publication, server readiness, HTTP response, and successful browser rendering are different claims. Provider token totals are separately observed read-only information and do not control publication or closure.
 

@@ -121,6 +121,16 @@ LINE_KIND\tcontext|addition|deletion
 SHA256\tnull|64_LOWERCASE_HEX
 Emit no prose and do not omit nullable keys.";
 
+/// A short reference to program-generated canonical evidence, never an inline diff.
+pub const STORED_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT: &str = "XAVI_STAGE_CODE_CHANGE_SET_CONTRACT_V3
+LINE_ENDING\tLF
+TRAILING_BYTES\tFORBIDDEN
+HEADER\tXAVI_STAGE_CODE_CHANGE_REFERENCE_V1
+SCHEMA\txavi.stage-code-change-reference.v1
+WIRE_FORMAT\tHEADER_LF_THEN_ONE_JSON_OBJECT
+ROOT_KEYS\tschema,evidence_record_id,evidence_sha256
+Before editing, use the installed Ody code-evidence capture command for every intended ProjectRoot-relative file (including absent new files). Ody retains the first before in this attempt; repeated capture never replaces it. After edits, use code-evidence seal with each changed file's reason and language. The program reads actual after files, computes hashes and full line diffs, stores them in canonical evidence, and prints the exact short final return. Return that text unchanged. Do not embed Base64, file bodies or hunk JSON in tool commands or the final answer. A large text diff is not an unavailable result. Keep the same attempt's earlier changes in followup results. Missing before evidence is an error; do not reconstruct it from HEAD or a different attempt. Root and independent review must read the stored evidence as needed before judging.";
+
 /// Exact future Stage 6 JSON output contract for typed review findings.
 pub const STAGE_REVIEW_FINDING_SET_OUTPUT_CONTRACT: &str =
     "XAVI_STAGE_REVIEW_FINDING_SET_CONTRACT_V1
@@ -1113,7 +1123,9 @@ impl CompleteDelegatedInjection {
             self.attempt.stage(),
             CanonicalStage::Implementation | CanonicalStage::Correction
         ) { return None; }
-        if self.declares_exact_correlated_output(STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT) {
+        if self.declares_exact_correlated_output(STORED_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT) {
+            Some(StageCodeChangeVersion::V3)
+        } else if self.declares_exact_correlated_output(STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT) {
             Some(StageCodeChangeVersion::V2)
         } else if self.declares_exact_correlated_output(LEGACY_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT) {
             Some(StageCodeChangeVersion::V1)

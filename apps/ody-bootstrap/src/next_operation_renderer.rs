@@ -124,6 +124,7 @@ pub(crate) fn render(contract: &NextOperationContract, context: RenderContext<'_
         "{{\"schema\":\"xavi.next_operation.v1\",\
          \"snapshot\":{{\"cycle_id\":{},\"head_order\":{},\"head_hash\":{}}},\
          \"state\":{},\"stage\":{},\"attempt\":{},{},\"stdin_delivery_instructions\":{},\
+         \"project_shell_command_usage\":\"Apply project_shell_command_prefix to project program commands. Read common Ody documents and prompt files by absolute path; do not prepend the project prefix to BootstrapRoot-relative document reads. Git document queries must explicitly select BootstrapRoot with -C. Submit official Ody executable/argv as a standalone command, without cd, environment wrappers or redirection. For actionable use its argv/argv_bindings directly; only the full view has a separate inline_input object.\",\
          \"refresh_argv\":{},\"refresh_argv_bindings\":{},\"launch\":{},\"delegation_recovery\":{},\"initial_review\":{},\"followup_review\":{},\"followup_launch\":{},\"prepared_instruction\":{},\"omission_report\":{},\"delegated_review_argv\":{},\"runtime_recovery\":{},\"runtime_recovery_context\":{},\"observed_timing\":{}}}",
         json_string(contract.cycle_id()),
         contract.snapshot_head_order(),

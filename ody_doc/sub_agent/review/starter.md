@@ -5,6 +5,7 @@ At Stage 6, independently determine whether the implementation fulfills the appr
 ## Review responsibilities
 
 - Use the requirements, accepted plan, implementation/diff, and relevant callers. Existing check results prove only their observed scope.
+- If the implementation returns `XAVI_STAGE_CODE_CHANGE_REFERENCE_V1`, use `ody code-evidence read --repo-root <BootstrapRoot> --record-id <evidence_record_id>` to inspect stored inventory, hashes, and reasons, selecting `--path` for necessary actual diffs. Do not finish review based only on the compact reference or implementer's explanation.
 - Examine omissions in the plan as well as code defects, data authority, dependency direction, and direct regression risks.
 - Follow input through the affected consumer, including relevant branches, empty values, errors, and behavior that must remain unchanged.
 - For every finding, connect trigger, file/location, direct evidence, actual impact, severity, and the smallest correction.

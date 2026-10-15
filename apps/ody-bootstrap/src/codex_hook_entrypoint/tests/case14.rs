@@ -106,6 +106,22 @@ fn case14_verification_dispatch_delivers_execution_guidance_and_preserves_replay
         "host Bash hook may omit",
         "prepare and use the exact current attempt",
         "request the required host execution permission up front",
+        "one bounded verification driver at a fixed path",
+        "prefix_rule limited to the interpreter and exact driver path",
+        "preserves the first-failure stop and live-review checkpoints",
+        "intended product URL and verification session",
+        "when using CDP, select an explicit target",
+        "other browser protocols use their own session or page identity",
+        "observe the destination document or same-document transition",
+        "an existing heading or fixed delay is not readiness evidence",
+        "keep live-review stdin open through the native session",
+        "EOF before or during required review is missing input, never a passed checkpoint",
+        "retain the closed-input state so pending and subsequent review waits fail",
+        "reject pending and subsequent protocol requests",
+        "propagate that failure to active and subsequent review waits",
+        "preserve partial check results before owned cleanup",
+        "handle these events throughout the connection lifetime",
+        "do not add elapsed-time expiry for execution authority, approval or review input",
     ] {
         assert!(cautions.contains(required), "worker prompt omitted: {required}");
         assert_eq!(cautions.matches(required).count(), 1);
@@ -276,6 +292,8 @@ fn case14_delivered_cycle_release_preserves_followup_work_and_allows_maintenance
 
     for (tool, input) in [
         ("Bash", serde_json::json!({"command":"cargo build --release -p ody-bootstrap"})),
+        ("Read", serde_json::json!({"file_path":terminal.hook.project_root.join("README.md")})),
+        ("Bash", serde_json::json!({"command":"sed -n '29,51p' README.md", "workdir":terminal.hook.project_root})),
         ("Read", serde_json::json!({"file_path":terminal.hook.bootstrap_root.parent().unwrap().join("ody-external/session.jsonl")})),
         ("Bash", serde_json::json!({"command":format!("cat '{}'", terminal.hook.bootstrap_root.parent().unwrap().join("ody-external/session.jsonl").display())})),
         (
@@ -293,7 +311,7 @@ fn case14_delivered_cycle_release_preserves_followup_work_and_allows_maintenance
     }
     for (tool, input) in [
         ("Bash", serde_json::json!({"command":"cargo test", "workdir":terminal.hook.project_root})),
-        ("Read", serde_json::json!({"file_path":terminal.hook.project_root.join("README.md")})),
+        ("Bash", serde_json::json!({"command":"cat README.md > copy.md", "workdir":terminal.hook.project_root})),
         ("apply_patch", serde_json::json!({"patch":format!(
             "*** Begin Patch\n*** Update File: {}\n@@\n-a\n+b\n*** End Patch",
             terminal.hook.project_root.join("new.rs").display(),

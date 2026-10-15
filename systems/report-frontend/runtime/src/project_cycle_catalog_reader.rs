@@ -1368,6 +1368,9 @@ fn advanced_record_evidence(
     filter: EvidencePayloadFilter,
     records: &[StoredCanonicalSource],
 ) -> CycleCatalogReadResult<ReportEvidence> {
+    if ody_application::services::code_change_evidence::is_record(record) {
+        return observed_for_record(record, "Program-retained code snapshots and computed diff; use the exact evidence reference for selective review.".to_owned());
+    }
     if let Some(evidence) = recovery_record_evidence(record, records)? {
         return Ok(evidence);
     }

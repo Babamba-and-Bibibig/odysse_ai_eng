@@ -186,6 +186,10 @@ pub(super) fn tool_notice(
     }));
     let purpose = if let Some(argv) = ody {
         match argv.get(1).map(String::as_str).zip(argv.get(2).map(String::as_str)) {
+            Some(("code-evidence", "context")) => "Check readiness to store code-change evidence",
+            Some(("code-evidence", "capture")) => "Store original code before changes",
+            Some(("code-evidence", "seal")) => "Store code after changes and the changes made",
+            Some(("code-evidence", "read")) => "Read code before and after changes",
             Some(("memory", "save")) => "Save short-term memory",
             Some(("memory", "list" | "read")) => "Read saved task memory",
             Some(("cycle", "status")) => "Read the current stage and permitted operations",
@@ -210,7 +214,29 @@ pub(super) fn tool_notice(
     } else {
         "Check tool requests and results"
     };
-    let mut notice = format!("{actor} · {purpose}\nTool: {} · call: {}", tool.tool_name, tool.call_id);
+    let exit_code = tool.response.and_then(|value| value.get("exit_code")).and_then(Value::as_i64);
+    let result = if denied.is_some() {
+        "Blocked before execution. Read the reason below and correct the request."
+    } else if tool.failure_notice().is_some() || exit_code.is_some_and(|code| code != 0) {
+        "An error was returned. Inspect it before deciding the next action."
+    } else if prior.is_some() {
+        "There is guidance to review. Read the result guidance below."
+    } else if waiting {
+        if tool.response.is_some() {
+            "A wait response arrived. Check whether a new actor result is available."
+        } else {
+            "Waiting for an actor result or new input."
+        }
+    } else if exit_code == Some(0) {
+        "The command exited successfully. Review the result next."
+    } else if tool.tool_name == "Bash" && tool.response
+        .and_then(|value| value.get("session_id")).and_then(Value::as_i64).is_some()
+    {
+        "An intermediate response arrived from a running command. Waiting for the final result."
+    } else {
+        "A response arrived. Check whether it succeeded and review the result."
+    };
+    let mut notice = format!("{purpose}: {result}\nActor: {actor}\nTool: {} · Call: {}", tool.tool_name, tool.call_id);
     if let Some(argv) = ody {
         // Protected commands may carry one-use admission tokens and full source text.
         // Show their actual operation; retain arguments only in the original trace.

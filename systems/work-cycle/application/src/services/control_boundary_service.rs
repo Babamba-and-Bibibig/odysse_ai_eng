@@ -107,6 +107,17 @@ pub fn verification_evidence_files(
         .collect()
 }
 
+/// Existing evidence authority, shared by root input guidance and worker instructions.
+pub const VERIFICATION_EVIDENCE_PATH_CONTRACT: &str =
+    "When verification needs Ody evidence files, declare verification_evidence_files as a top-level \
+     work-input JSON array of names relative to the current evidence directory before dispatch. \
+     Include the required preparation, raw outputs and final evidence records, not just test logs. \
+     Prose paths and verification_evidence_directory alone grant no file access. Read existing \
+     declared files with cat, wc or shasum; pipe their bytes to stdin processing when needed. \
+     Evidence directories and Python file arguments are not read-only declarations. Only the \
+     current Test delegate may add declared new files; existing evidence stays immutable. \
+     Free-form input remains valid and grants no undeclared evidence writes.";
+
 /// Shared input guidance for producers and consumers of verification runtime paths.
 pub const VERIFICATION_RUNTIME_PATH_CONTRACT: &str =
     "Optional runtime_paths uses string TMPDIR and runtime_root, and string arrays input_roots/output_roots. \

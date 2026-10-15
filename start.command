@@ -18,7 +18,8 @@ prepare_directory() {
 [ ! -L "${BASH_SOURCE[0]}" ] || fail 'Run start.command directly from the installation directory instead of a symbolic link.'
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 for marker in Cargo.toml Cargo.lock starter.md 'WORKFLOW.md' \
-    apps/ody-bootstrap/Cargo.toml systems/project-system/Cargo.toml; do
+    apps/ody-bootstrap/Cargo.toml systems/project-system/Cargo.toml \
+    skills/link.py skills/ody_skills/SKILL.md; do
     plain_file "$root/$marker" || fail "Required system source file is missing or invalid: $marker"
 done
 for utility in git cargo rustc python3 shasum cc sed od tr; do
@@ -44,6 +45,9 @@ printf 'Building Ody source on this computer. The first build may download depen
 cargo build --release --locked --manifest-path "$root/Cargo.toml" --target-dir "$root/target" || \
     fail 'Build failed. Check that Rust 1.88 or newer and a C compiler are installed. Existing installation settings have not been changed.'
 plain_file "$binary" && [ -x "$binary" ] || fail 'Cannot verify the built executable.'
+
+# Register standard Codex skills without rewriting user skills or MCP configuration.
+python3 "$root/skills/link.py" || fail 'Could not prepare Codex skill links. Inspect the error; existing entries have been preserved.'
 
 # A source download gets its own repository instead of borrowing a surrounding one.
 if [ ! -e "$root/.git" ] && [ ! -L "$root/.git" ]; then

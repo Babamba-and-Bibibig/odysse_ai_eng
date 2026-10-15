@@ -114,6 +114,7 @@ fn case4_notice_pairs_the_actual_call_and_decision_and_suppresses_replay() {
     let denied = CodexHookResponse::DenyPreTool { reason: "existing denial".to_owned() }
         .with_notice("활동 기록 Failed");
     let notice = super::super::activity_trace::tool_notice(&control_input, &denied, None).unwrap();
+    assert!(notice.lines().next().unwrap().contains("Blocked before execution"));
     assert!(notice.contains("judge") && notice.contains("활동 기록 Failed"));
     assert!(!notice.contains("private-one-use-value"));
     let directory = TestDirectory::new();
@@ -143,7 +144,36 @@ fn case4_notice_pairs_the_actual_call_and_decision_and_suppresses_replay() {
         "tool_use_id":"case4-read-result","tool_input":{"command":"cat README.md"},
         "tool_response":{"exit_code":0,"stdout":"record"}}),
     );
-    assert!(post["systemMessage"].as_str().unwrap().contains("명령 종료 코드 0"));
+    assert!(post["systemMessage"].as_str().unwrap().contains("command exit code 0"));
+    let before = c18_snapshot(&fixture.canonical);
+    for (index, result, expected) in [
+        (0, json!({"exit_code":0,"stdout":"stored code evidence"}), "The command exited successfully"),
+        (1, json!({"exit_code":7}), "An error was returned"),
+        (2, json!({"exit_code":0,"isError":true}), "An error was returned"),
+        (3, json!({"output":"received"}), "Check whether it succeeded and review the result"),
+        (4, json!({"exit_code":null,"session_id":42}), "An intermediate response arrived from a running command"),
+        // Actual host Bash receipts may contain only stdout, including truncation prose.
+        // Text inside stdout is not a structured execution result from the host.
+        (5, json!("Warning: truncated output (original token count: 29477)\nTotal output lines: 1\n\n{\"after_sha256\":\"example\"}"), "Check whether it succeeded and review the result"),
+        (6, json!(r#"{"exit_code":0,"isError":false}"#), "Check whether it succeeded and review the result"),
+        (7, json!(r#"{"exit_code":7,"isError":true}"#), "Check whether it succeeded and review the result"),
+        (8, json!(null), "Check whether it succeeded and review the result"),
+    ] {
+        let response = c13_hook(&fixture, json!({
+            "session_id":"session-old","turn_id":"turn-stage4-owner",
+            "hook_event_name":"PostToolUse","cwd":fixture.project_root,"tool_name":"Bash",
+            "tool_use_id":format!("case13-code-read-{index}"),
+            "tool_input":{"command":"/opt/bin/ody code-evidence read --record-id private-record"},
+            "tool_response":result,
+        }));
+        let notice = response["systemMessage"].as_str().unwrap();
+        assert!(notice.starts_with("[Ody] Read code before and after changes:"), "{notice}");
+        assert!(notice.lines().next().unwrap().contains(expected), "{notice}");
+        assert!(notice.contains("Actor: Orchestrator") && notice.contains("ody code-evidence read"));
+        assert!(!notice.contains("private-record"));
+        assert_eq!(response.as_object().unwrap().len(), 1, "notice must not add a control decision");
+    }
+    assert_eq!(c18_snapshot(&fixture.canonical), before, "display must not change canonical state");
     let wait = c13_hook(
         &fixture,
         json!({"session_id":"session-old","turn_id":"turn-stage4-owner",
@@ -151,5 +181,8 @@ fn case4_notice_pairs_the_actual_call_and_decision_and_suppresses_replay() {
         "tool_use_id":"case4-wait","tool_input":{"timeout_ms":180000},
         "tool_response":{"completed":[]}}),
     );
-    assert!(wait["systemMessage"].as_str().unwrap().contains("Waiting 호출의 응답"));
+    assert!(wait["systemMessage"].as_str().unwrap().contains("a wait response arrived"));
+    assert!(wait["systemMessage"].as_str().unwrap().starts_with(
+        "[Ody] Wait for actor result notification: A wait response arrived. Check whether a new actor result is available."
+    ));
 }

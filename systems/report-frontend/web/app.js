@@ -1566,6 +1566,32 @@
     if (!values(attempt.raw_evidence).length) add(history, "p", "summary-unavailable", "The original record is not linked to this publication.");
   }
 
+  function renderCodeHunks(parent, hunks) {
+    for (const hunk of hunks) {
+      const block = add(parent, "section", "code-hunk");
+      add(block, "h6", null, `Before: ${hunk.old_count} lines from line ${hunk.old_start} → after: ${hunk.new_count} lines from line ${hunk.new_start}`);
+      const lines = add(block, "ol", "code-lines");
+      for (const line of hunk.lines) {
+        const row = add(lines, "li", `code-line code-line-${line.kind}`);
+        add(row, "span", "code-line-kind", { addition: "+ Added", deletion: "− Removed", context: "Unchanged" }[line.kind]);
+        add(row, "span", "code-line-number", `Before ${line.old_line ?? "—"} / after ${line.new_line ?? "—"}`);
+        add(row, "code", "code-line-text", line.text);
+      }
+    }
+  }
+
+  function renderCodeSupplement(parent, original, reference, supplement) {
+    if (supplement?.availability !== "available") throw new Error(supplement?.reason || "No verified supplement is available.");
+    if (supplement.source_payload_sha256 !== reference?.payload_sha256) throw new Error("The supplement refers to a different original return.");
+    const file = values(supplement.files).find(file => file.path === original.path);
+    if (!file || file.before_sha256 !== original.before_sha256 || file.after_sha256 !== original.after_sha256
+      || file.change_kind !== original.change_kind || file.diff_unavailable_reason || !values(file.hunks).length) {
+      throw new Error("The supplemental comparison's file or before/after hashes differ from the original record.");
+    }
+    add(parent, "p", "detail-notice", supplement.notice);
+    renderCodeHunks(parent, file.hunks);
+  }
+
   function renderChanges(parent, cycle, detailCycle, attempt, stage) {
     const section = add(parent, "section", "code-change-viewer");
     add(section, "h4", null, stage === 7 ? "Corrected files" : "Changed files");
@@ -1615,17 +1641,22 @@
           : "This file change is recorded, but line-by-line comparison data was not provided.");
         renderFacts(panel, "facts", [["Reason for display limitation", file.diff_unavailable_reason.detail]]);
       } else add(panel, "p", "detail-notice", "Change hunks recorded in the return from that time. Old and new line numbers appear with removals (−) and additions (+). This does not imply that complete file contents were stored.");
-      for (const hunk of file.hunks) {
-        const block = add(panel, "section", "code-hunk");
-        add(block, "h6", null, `Before: ${hunk.old_count} lines from line ${hunk.old_start} → after: ${hunk.new_count} lines from line ${hunk.new_start}`);
-        const lines = add(block, "ol", "code-lines");
-        for (const line of hunk.lines) {
-          const row = add(lines, "li", `code-line code-line-${line.kind}`);
-          add(row, "span", "code-line-kind", { addition: "+ Added", deletion: "− Removed", context: "Unchanged" }[line.kind]);
-          add(row, "span", "code-line-number", `Before ${line.old_line ?? "—"} / after ${line.new_line ?? "—"}`);
-          add(row, "code", "code-line-text", line.text);
-        }
+      renderCodeHunks(panel, file.hunks);
+      if (file.diff_unavailable_reason && file.diff_unavailable_reason.code !== "binary-change") {
+        const button = add(panel, "button", "code-supplement-button", "Open supplemental comparison verified against before/after hashes");
+        button.type = "button";
+        const recovered = add(panel, "div", "code-supplement");
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          recovered.replaceChildren();
+          try {
+            const value = await requestEvidence(cycle, changes.source_reference);
+            renderCodeSupplement(recovered, file, changes.source_reference, value.code_diff_supplement);
+          } catch (cause) { add(recovered, "p", "summary-unavailable", cause.message); }
+          finally { button.disabled = false; }
+        });
       }
+
     }
     changes.files.forEach((file, i) => {
       const button = add(selector, "button", "code-file-selector-button", file.path);

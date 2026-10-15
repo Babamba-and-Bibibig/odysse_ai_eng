@@ -321,6 +321,11 @@ fn case8_session_start_always_announces_mode_without_changing_authority() {
                         .contains("waiting recovery fixture")
                 );
             }
+            if target == RecoveryFixtureState::UnboundUserApproval {
+                let notice = response["systemMessage"].as_str().unwrap();
+                assert!(notice.contains("project/ is read-only"), "{response}");
+                assert!(notice.contains("writes, execution, testing, builds, and installation are not permitted"), "{response}");
+            }
             assert_eq!(fs::read(&fixture.canonical).ok(), canonical);
             assert_eq!(
                 fs::read(

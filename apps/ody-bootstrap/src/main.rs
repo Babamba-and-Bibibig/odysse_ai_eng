@@ -1,6 +1,7 @@
 //! Composition root for project identity, trace inspection, and canonical-cycle commands.
 
 mod canonical_cycle_entrypoint;
+mod code_evidence_entrypoint;
 mod codex_hook_entrypoint;
 mod cycle_create_entrypoint;
 mod cycle_summary;
@@ -55,6 +56,9 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     }
     if args.first().is_some_and(|value| value == "cycle") {
         return canonical_cycle_entrypoint::run(&args[1..]);
+    }
+    if args.first().is_some_and(|value| value == "code-evidence") {
+        return code_evidence_entrypoint::run(&args[1..]);
     }
     if args.first().is_some_and(|value| value == "memory") {
         return short_term_memory_entrypoint::run(&args[1..]);
@@ -175,6 +179,10 @@ fn print_help() {
          \n  report start --repo-root <BootstrapRoot> [--port <n>]\
          \n  report status|stop --repo-root <BootstrapRoot>\
          \n  report open --repo-root <BootstrapRoot> [--port <n>]\
+         \n  report supplement-code --repo-root <BootstrapRoot> --cycle-id <id> --source-record-id <id> --input-file <verified-before-after.json>\
+         \n  code-evidence context --repo-root <BootstrapRoot>\
+         \n  code-evidence capture|seal --repo-root <BootstrapRoot> --injection-record-id <id> --input-json <paths-or-meanings>\
+         \n  code-evidence read --repo-root <BootstrapRoot> --record-id <id> [--path <ProjectRoot-relative-file>] [--cycle-id <id>]\
          \n  hook setup-plan --repo-root <path> --installation-id <64hex>\
          \n  hook setup --repo-root <path> --installation-id <64hex> --candidate-sha256 <64hex> [--restart-pointer <db#cycle>]\
          \n  hook status --repo-root <path>\

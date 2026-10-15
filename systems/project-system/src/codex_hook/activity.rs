@@ -76,7 +76,7 @@ pub(super) fn response_notice(
         ParsedHookEvent::SubagentStop(_) => Some("Actor return notification received".into()),
         ParsedHookEvent::PreCompact(_) => Some("Conversation compaction requested".into()),
         ParsedHookEvent::PostCompact(_) => Some("Check work after conversation compaction".into()),
-        ParsedHookEvent::PermissionRequest(_) => Some("Awaiting execution permission".into()),
+        ParsedHookEvent::PermissionRequest(_) => Some("Host execution permission request received (decision and user response unconfirmed)".into()),
         ParsedHookEvent::Interrupt(_) => Some("User interruption request received".into()),
         ParsedHookEvent::Stop(boundary) if boundary.stop_hook_active => None,
         ParsedHookEvent::Stop(_) => Some("Response may end".into()),
@@ -136,6 +136,29 @@ impl ToolActivity<'_> {
 }
 
 impl CodexHookInput {
+    /// A delivered wait notification is a reason to inspect the original source,
+    /// never evidence that any delegated execution completed or failed.
+    #[must_use]
+    pub fn has_delegated_wait_notification(&self) -> bool {
+        let Some(tool) = self.tool_activity() else { return false };
+        if tool.phase != "PostToolUse" || !matches!(tool.tool_name,
+            "wait_agent" | "collaboration.wait_agent" | "collaboration_wait_agent"
+                | "collaborationwait_agent")
+        { return false; }
+        let decoded;
+        let response = match tool.response {
+            Some(Value::String(text)) => {
+                let Ok(value) = serde_json::from_str::<Value>(text) else { return false };
+                decoded = value;
+                &decoded
+            }
+            Some(response) => response,
+            None => return false,
+        };
+        response.get("timed_out").and_then(Value::as_bool) == Some(false)
+            && response.get("message").and_then(Value::as_str) == Some("Wait completed.")
+    }
+
     /// Returns the actual hook name without interpreting a lifecycle result.
     #[must_use]
     pub const fn event_name(&self) -> &'static str {

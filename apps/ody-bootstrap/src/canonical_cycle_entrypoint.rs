@@ -39,7 +39,7 @@ use ody_domain::canonical_cycle::{
 use ody_domain::canonical_delegation::{
     CompleteDelegatedInjection, CompleteDelegatedInjectionInput, DelegatedApprovalAuthority,
     DelegatedAttempt, DelegatedPlanAuthority, ReportInjectionContract,
-    STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT, STAGE_REVIEW_FINDING_SET_OUTPUT_CONTRACT,
+    STORED_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT, STAGE_REVIEW_FINDING_SET_OUTPUT_CONTRACT,
     STAGE8_CHECK_MATRIX_OUTPUT_CONTRACT, STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT,
     STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V2,
     STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V3,
@@ -1083,13 +1083,13 @@ fn reserve_dispatch_with(
     } else {
         caller_stage_work_input.clone()
     };
-    if attempt.stage() == CanonicalStage::Verification {
+    let verification_files = if attempt.stage() == CanonicalStage::Verification {
         ody_application::services::control_boundary_service::verification_evidence_files(
             &stage_work_input,
             cycle_id,
             attempt.sequence().get(),
-        )?;
-    }
+        )?
+    } else { Vec::new() };
     let report_contract = if attempt.stage() == CanonicalStage::ReportClose {
         ReportInjectionContract::required(
             "accepted-stage8-canonical-prefix",
@@ -1121,9 +1121,35 @@ fn reserve_dispatch_with(
          databases, reports, instructions/returns and verification records stay in BootstrapRoot \
          and use their existing authorized Ody operations, never move them into the subject project"
     );
+    let cautions = if matches!(attempt.stage(), CanonicalStage::Implementation | CanonicalStage::Correction) {
+        let root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())
+            .ok_or("code evidence ProjectRoot has no BootstrapRoot parent")?;
+        let executable = crate::project_context::current_executable()?;
+        let capture = serde_json::json!([executable, "code-evidence", "capture", "--repo-root", root,
+            "--injection-record-id", record_id, "--input-json", "<JSON array of relative file paths>"]);
+        let seal = serde_json::json!([executable, "code-evidence", "seal", "--repo-root", root,
+            "--injection-record-id", record_id, "--input-json", "<JSON array of {path,reason,language} for all changed captured files>"]);
+        format!("{cautions}; before editing use capture_argv={capture}; after editing use seal_argv={seal}; \
+            use these exact Ody commands directly, without cd/redirect/environment wrappers; \
+            the scope hook verifies this official operation separately from project commands; \
+            return exactly the short reference printed by seal, with no trailing newline or prose; \
+            preserve the first before across followups and do not rewrite missing evidence")
+    } else { cautions };
+    let cautions = if attempt.stage() == CanonicalStage::Review {
+        let root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())
+            .ok_or("review ProjectRoot has no BootstrapRoot parent")?;
+        let executable = crate::project_context::current_executable()?;
+        let read = serde_json::json!([executable, "code-evidence", "read", "--repo-root", root,
+            "--record-id", "<evidence_record_id from the implementation return>"]);
+        format!("{cautions}; code_evidence_read_argv={read}; use this supplied absolute executable \
+            directly without cd/environment/redirect wrappers or command-name discovery; replace \
+            only the evidence record binding from the stored implementation return and append \
+            --path <exact changed path> when inspecting actual hunks")
+    } else { cautions };
     let cautions = if attempt.stage() == CanonicalStage::Verification {
         use ody_application::services::control_boundary_service::{
-            VERIFICATION_RUNTIME_PATH_CONTRACT, verification_runtime_directories,
+            VERIFICATION_EVIDENCE_PATH_CONTRACT, VERIFICATION_RUNTIME_PATH_CONTRACT,
+            verification_runtime_directories,
         };
         let work = serde_json::from_str::<serde_json::Value>(&stage_work_input).ok();
         let runtime_bootstrap = bootstrap_root.as_deref()
@@ -1146,9 +1172,15 @@ fn reserve_dispatch_with(
             cycle_id,
             attempt.sequence().get(),
         ))?;
+        let evidence_prefix = format!(".xavi/validation/{cycle_id}/stage8-attempt{}/", attempt.sequence());
+        let evidence_names = serde_json::to_string(&verification_files.iter()
+            .map(|path| path.strip_prefix(&evidence_prefix).unwrap_or(path)).collect::<Vec<_>>())?;
         format!(
             "{cautions}; {key_information}; concrete execution_environment: {environment}; \
-             environment display alone grants no path access; {VERIFICATION_RUNTIME_PATH_CONTRACT} \
+             environment display alone grants no path access; {VERIFICATION_EVIDENCE_PATH_CONTRACT} \
+             effective verification_evidence_files relative to the current evidence directory: {evidence_names}; \
+             an empty list means no Ody evidence files are declared, even if prose names output files; \
+             {VERIFICATION_RUNTIME_PATH_CONTRACT} \
              effective Ody runtime directories relative to BootstrapRoot: {runtime_directories}; \
              create the declared TMPDIR before the first command and preserve the caller's explicit runtime_paths \
              environment when supplied; product outputs use the approved work input's paths; \
@@ -1479,10 +1511,52 @@ fn delegated_execution_contract(
              source/context, candidate state, result content and storage-assigned identities; \
              a false comparison must never be reported as equal; distinguish permission requests, \
              actual execution, HTTP elapsed, checkpoint review and final-return waiting; \
+             internal saved-prefix notices do not prove user approval UI or a user response; \
              a timestamp written before submitting a command is a request timestamp, not proof \
              of approval or process start; environment assignments and output redirections can \
              require approval of the complete shell command even when the program prefix was \
-             approved; use the actual host approval contract without broadening permissions; \
+             approved; for approved browser checks across viewports or languages, prepare one \
+             bounded verification driver at a fixed path inside the declared current runtime; \
+             configure child cwd, TMPDIR, raw capture and owned server/browser cleanup inside \
+             that driver; retain the required cd to ProjectRoot, then invoke the interpreter \
+             and exact driver path without outer environment assignments or redirections; \
+             request required host permission with prefix_rule limited to the interpreter and \
+             exact driver path, never a broad shell or interpreter prefix; reuse that approved \
+             invocation for the same authorized scope instead of changing the command for \
+             every viewport, language or output file; host approval remains separate and \
+             required, and expanded scope needs its own permission; a bounded driver executes \
+             only the approved checks, preserves the first-failure stop and live-review \
+             checkpoints, and is not a general E2E harness or a measurement-only wrapper; \
+             bind browser checks to the intended product URL and verification session; \
+             when using CDP, select an explicit target, never the first page returned; \
+             other browser protocols use their own session or page identity; \
+             after navigation or reload, observe the destination document or same-document \
+             transition and required app readiness before asserting URL, language or focus; \
+             an existing heading or fixed delay is not readiness evidence; \
+             reuse a supplied or previously inspected verification driver and correct only the \
+             confirmed failed capture/assertion in a new authorized attempt; do not rewrite an \
+             already understood driver or repeat valid PASS checks; for screenshots keep the \
+             viewport fixed, observe settled scrolling and recompute coordinates in that same \
+             viewport before capture; prefer consecutive viewport images when content is taller \
+             than the viewport instead of a long clip using stale coordinates; define required \
+             content from its first heading to its last required text or caption, excluding empty \
+             section padding from visibility assertions; directly inspect all required images \
+             for missing or clipped content, since DOM bounds alone do not prove image coverage; \
+             keep live-review stdin open through the native session, using tty when required; \
+             EOF before or during required review is missing input, never a passed checkpoint; \
+             retain the closed-input state so pending and subsequent review waits fail; \
+             on unexpected browser disconnect, connection close/error or owned browser exit, \
+             reject pending and subsequent protocol requests; \
+             propagate that failure to active and subsequent review waits; \
+             preserve partial check results before owned cleanup; \
+             handle these events throughout the connection lifetime, \
+             not only during open; distinguish expected cleanup from verification failure; \
+             do not add elapsed-time expiry for execution authority, approval or review input; \
+             use platform-correct keyboard events and verify focus; \
+             derive assertions from approved behavior, not incidental wording or exact animated \
+             scroll coordinates; accept equivalent valid producer forms (for example clone && cd \
+             versus separate shell lines) while checking the required command order; \
+             distinguish helper errors from actual product failures; \
              reuse the declared preparation and prior unchanged baselines; compare identities \
              and hashes inside tool code and return mismatching paths, affected check IDs and \
              unchanged counts instead of printing whole baselines or every prior check object; \
@@ -1521,17 +1595,17 @@ fn delegated_execution_contract(
     }
     if matches!(stage, CanonicalStage::Implementation | CanonicalStage::Correction) {
         return Ok((
-            STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT,
+            STORED_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT,
             "do not infer changes from the worktree; represent only exact changes made by this attempt",
-            "canonical source identity is attached by the caller and must not be emitted",
-            "return one exact structured code-change set",
-            "stop when exact code-change evidence is unavailable; use the typed unavailable outcome only for its defined evidence limitations",
+            "Ody code-evidence context supplies exact capture/seal argv; return only the program-issued reference",
+            "capture before editing, seal after editing, and return the exact stored-evidence reference",
+            "stop when a first-before snapshot is missing; never omit large text diffs to fit the model return",
         ));
     }
     if stage == CanonicalStage::Review {
         return Ok((
             STAGE_REVIEW_FINDING_SET_OUTPUT_CONTRACT,
-            "do not modify product files or infer findings outside this exact review attempt",
+            "do not modify product files or infer findings outside this exact review attempt; for a XAVI_STAGE_CODE_CHANGE_REFERENCE_V1 implementation return, use installed Ody code-evidence read --repo-root <BootstrapRoot> --record-id <evidence_record_id> and select --path for actual hunks; review the stored changes and direct callers, not only the compact reference",
             "canonical source identity is attached by the caller and must not be emitted",
             "return one exact structured finding set",
             "stop on missing exact review evidence",

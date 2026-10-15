@@ -171,6 +171,13 @@ pub(super) fn pre_with_observer(
             return Err("followup replay changed the original call input".into());
         }
         let pending = pending(&records, state)?;
+        if pending.pre().is_none()
+            && ody_application::services::runtime_recovery_service::current_execution_end(
+                &records, state,
+            )?.is_some()
+        {
+            return Err("the interrupted execution has completed; review its actual completion before a new call".into());
+        }
         if !pending.owner_is_current(&records) {
             return Err("the current root turn must review this continuation again".into());
         }

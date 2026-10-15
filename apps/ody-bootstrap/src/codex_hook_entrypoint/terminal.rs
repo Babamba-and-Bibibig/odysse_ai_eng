@@ -66,6 +66,78 @@ pub(super) fn route_stop_boundary(
     Ok(route_stop_boundary_with_outcome(input, database, cycle_id, root)?.into_response())
 }
 
+pub(super) fn route_stop_after_recovery(
+    input: &CodexHookInput,
+    database: &Path,
+    root: &RootContext<'_>,
+    recovery: super::recover_returns::RecoveryInspection,
+) -> EntryResult<StopBoundaryOutcome> {
+    let mut outcome = route_stop_boundary_with_outcome(input, database, Some(root.cycle_id), Some(root))?;
+    let mut notice = recovery.notice;
+    if recovery.failed
+        && matches!(outcome.response.control_response(), CodexHookResponse::Block { .. })
+        && reviewed_recovery_has_no_execution(input, database, root).unwrap_or(false)
+    {
+        outcome = StopBoundaryOutcome::new(CodexHookResponse::Continue, None);
+        notice = format!(
+            "Recovery of the original execution evidence also failed after Ody's formal recovery review, and no execution is currently permitted. Report the blocked stage, error, preserved work and remaining work, then wait for the user's choice. Stop retries without new evidence and repeated explanations. Advise the user to end the job cycle unfinished with job_cycle end), repair the error in maintenance, and continue the remaining work in a new job cycle. Ending this response neither ends the job cycle, switches modes nor authorizes re-execution.\n{notice}"
+        );
+    }
+    if !notice.is_empty() {
+        outcome.response = outcome.response.with_notice(notice);
+    }
+    Ok(outcome)
+}
+
+fn reviewed_recovery_has_no_execution(
+    input: &CodexHookInput,
+    database: &Path,
+    root: &RootContext<'_>,
+) -> EntryResult<bool> {
+    use ody_application::services::delegated_lifecycle_service::{DelegatedLifecycleService, DurableDelegatedLifecycleView};
+    use ody_application::services::next_operation_service::NextOperationDisposition;
+    use ody_application::services::runtime_recovery_service;
+    use ody_domain::canonical_recovery::runtime::RuntimeRecoveryEvent;
+    let control = open_control_read_only(database)?;
+    let authority = control.recovery_authority(root.cycle_id)?;
+    validate_root_authority(root, &authority)?;
+    if input.observed_runtime_agent_id().is_some()
+        || input.runtime_session_id() != authority.runtime_session_id()
+        || !matches!(control.recover(root.cycle_id, &authority)?.decide_stop(), Ok(StopDecision::WorkRemaining { .. }))
+    { return Ok(false); }
+    let contract = NextOperationService::new(CanonicalEvidenceStoreFactory.open_read_only(database)?)
+        .inspect(root.cycle_id)?;
+    if contract.operation().is_some()
+        || !matches!(contract.disposition(), NextOperationDisposition::AwaitExternalBoundary | NextOperationDisposition::Blocked)
+    { return Ok(false); }
+    let snapshot = CanonicalEvidenceService::new(CanonicalEvidenceStoreFactory.open_read_only(database)?)
+        .read_cycle_snapshot(root.cycle_id)?;
+    let records = snapshot.records();
+    if records.last().is_none_or(|row| row.order().get() != contract.snapshot_head_order()
+        || row.source().envelope_hash() != contract.snapshot_head_hash())
+    { return Ok(false); }
+    let view = DelegatedLifecycleService::project_snapshot(records, snapshot.state())?;
+    let (injection_id, pre_id) = match &view {
+        DurableDelegatedLifecycleView::RuntimeBound(bound) =>
+            (bound.reservation().injection_record_id(), bound.pending_dispatch().pre_record_id()),
+        DurableDelegatedLifecycleView::FollowupPending(pending) => match pending.pre() {
+            Some(pre) => (pending.bound().reservation().injection_record_id(), pre.record_id()),
+            None => return Ok(false),
+        },
+        _ => return Ok(false),
+    };
+    let owner = runtime_recovery_service::current_owner(records)?;
+    let Some(pre_position) = records.iter().position(|row| row.source().record_id() == pre_id)
+    else { return Ok(false); };
+    Ok(records[pre_position + 1..].iter().any(|row| {
+        runtime_recovery_service::decode(row).ok().flatten().is_some_and(|data| {
+            matches!(data.event, RuntimeRecoveryEvent::RootReview(review)
+                if review.injection_id.as_deref() == Some(injection_id)
+                    && review.authority_id == owner.source().record_id())
+        })
+    }))
+}
+
 pub(super) fn route_stop_boundary_with_outcome(
     input: &CodexHookInput,
     database: &Path,

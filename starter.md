@@ -10,7 +10,7 @@ Edit this file only when the user directly requests its modification. Do not tre
 
 The product and everything needed to launch, operate, and maintain it independently of Ody belong under `project/`, including product tests and documentation. Ody's code, hooks, databases, task instructions, returns, judgments, verification records, and HTML reports belong to the Ody workspace. A report about a product is still an Ody operating artifact. Product documentation must support independent handoff; an Ody report is not a substitute.
 
-- In **Ody maintenance**, investigate and modify Ody and its official documentation only. Do not inspect, run, test, build, or modify the active product under `project/`. Do not use child agents in maintenance.
+- In **Ody maintenance**, modification and execution are limited to Ody and its official documentation. Documents, source, file listings, sizes, and hashes under `project/` may be checked read-only. Do not run, test, build, or install the product, or create, modify, or delete its files, data, configuration, or outputs. Do not use child agents in maintenance. Read access does not grant project implementation or execution authority.
 - In a **job cycle**, perform program work only in the approved product root. Use the existing Ody commands for evidence, reports, and closure; do not modify/build/install Ody code, hooks, execution settings, or schemas. Official document access follows its separate authority.
 - A question or an issue in the other area does not switch modes. Record the necessary follow-up in a Case and continue authorized independent work. Do not evade boundaries by calling code a document, moving Ody artifacts into the product, or changing workspace identity.
 - If you changed the wrong area, identify your exact changes and their impact. Do not silently reset user changes or continue unauthorized repairs.
@@ -47,13 +47,11 @@ An approved job cycle continues through Stage 9 publication and Stage 10 final d
 
 ## Delegation
 
-Follow WORKFLOW for Stage 4–9 roles, initial instructions, returns, omissions, and follow-up. Use `model="gpt-6.1-sol"`, `reasoning_effort="high"`, and `fork_turns="none"` explicitly. If unavailable, report the constraint rather than silently substituting. Supply one role starter, current stage/purpose, minimum context, authorized files/tools/checks, exact output contract, completion conditions, and stop conditions. Do not inject all startup/history documents.
-
-Do not use `send_message`. Additional authorized communication uses `followup_task` to a non-root recipient. A child that needs information returns the actual question, missing input, blocked reason, and completed scope; it does not invent a successful typed result. The root reviews the latest actual return, records omissions and the follow-up review, then requests the permitted follow-up. Never queue new work to a still-running child or replace a prior FAIL with a later same-attempt PASS.
-
-When only a delegated result is pending, state what is awaited and use `wait_agent`, preferring minute-scale waits within the tool's limits. Inspect actual delivered results/user input after waking. A timeout is not failure or permission to interrupt, retry, or poll files/DB/processes. Do not create progress monitors just to turn waiting into work. Use actual new facts for requested live reporting.
+Follow WORKFLOW §3–4 for Stage 4–9 roles/order, initial instructions, returns and follow-up. Before dispatch, return review or follow-up, load and apply [`$ody-job-cycle`](skills/ody_skills/SKILL.md#delegation). Its `Delegation` section owns model, input, waiting, communication and return-handling details. Preserve the current authorized role/scope and actual return review; delegation never bypasses mode, authority or stage boundaries.
 
 ## Documentation and startup
+
+Use the standard Codex skill `$ody-job-cycle` when orchestrating a job cycle. Its source is [skills/ody_skills/SKILL.md](skills/ody_skills/SKILL.md); see [skills/README.md](skills/README.md) for native discovery and existing personal skills/MCP. Load only relevant skills on demand, not the entire folder at startup.
 
 Keep Ody management records in this official system. Do not add ad hoc reports, notes, or handoffs elsewhere. Product documentation belongs to the product. The root owns Ody document updates; children return evidence.
 

@@ -25,7 +25,7 @@ pub(crate) fn reference(
         "sha256": hash.to_string(),
         "byte_length": byte_length,
         "shell_command_prefix": project_shell_prefix(bootstrap_root),
-        "read_instruction": "Read the entire UTF-8 prompt file in non-overlapping chunks and verify SHA-256 and byte length. Prepend shell_command_prefix to the actual command: the host Bash hook may omit the exec tool's workdir. Use wc -c, shasum -a 256 and sed for explicit file reads, or pipe cat of the exact allowed file into a processor that reads stdin only. Python file arguments are not classified as read-only. Return only the unread slice and verification result, calculating metadata together in one tool call."
+        "read_instruction": "Forward this exact reference object from the tool result without manually copying its hash or paths. Read the entire UTF-8 prompt file in non-overlapping chunks and verify SHA-256 and byte length. Prepend shell_command_prefix to project program commands: the host Bash hook may omit the exec tool's workdir. Read this prompt and common Ody documents by their absolute paths; never apply the project prefix to a BootstrapRoot-relative document path. Official Ody control/capture/seal argv must be invoked as a standalone command without this prefix. Use wc -c, shasum -a 256 and sed for explicit file reads, or pipe cat of the exact allowed file into a processor that reads stdin only. Python file arguments are not classified as read-only. Return only the unread slice and verification result, calculating metadata together in one tool call."
     })
 }
 
