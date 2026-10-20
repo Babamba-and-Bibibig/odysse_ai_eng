@@ -7,7 +7,7 @@ fn case8_continuation_owner_can_review_and_launch_dispatch() {
     let fixture =
         seed_stage4_recovery_fixture(&directory.0, Stage4RecoveryPhase::AwaitingInjection, None);
     let prompt = json!({"session_id":"session-old", "turn_id":"turn-case8-owner",
-        "hook_event_name":"UserPromptSubmit", "prompt":"기존 근거로 남은 검증을 계속"});
+        "hook_event_name":"UserPromptSubmit", "prompt":"Continue the remaining verification using existing evidence"});
     run_waiting_recovery_prompt(&fixture, &serde_json::to_vec(&prompt).unwrap());
     crate::canonical_cycle_entrypoint::run_protected(
         &[
@@ -79,7 +79,7 @@ fn case8_continuation_owner_can_review_and_launch_dispatch() {
         DurableDelegatedLifecycleView::DispatchPreObserved(_)
     ));
     let later = json!({"session_id":"session-old", "turn_id":"turn-case8-later",
-        "hook_event_name":"UserPromptSubmit", "prompt":"이미 실행한 담당의 결과를 보존"});
+        "hook_event_name":"UserPromptSubmit", "prompt":"Preserve results from the actor that already executed"});
     run_waiting_recovery_prompt(&fixture, &serde_json::to_vec(&later).unwrap());
     run_waiting_recovery_prompt(
         &fixture,
@@ -104,7 +104,7 @@ fn case8_new_continuation_requires_revision_of_unlaunched_old_instruction() {
     let (before, _) = c18_snapshot(&fixture.canonical);
     let injection_id = before.last().unwrap().source().record_id();
     let prompt = json!({"session_id":"session-old", "turn_id":"turn-case8-owner",
-        "hook_event_name":"UserPromptSubmit", "prompt":"생성 Verification를 제외해 지시 범위를 갱신"});
+        "hook_event_name":"UserPromptSubmit", "prompt":"Update the instruction scope to exclude the generation check"});
     run_waiting_recovery_prompt(&fixture, &serde_json::to_vec(&prompt).unwrap());
     assert!(
         case15_review_initial(&fixture, injection_id, "case8-stale-approve", "Approve").is_err()
@@ -613,10 +613,10 @@ fn case8_auto_continuation_preserves_worker_and_exposes_history_failure() {
         seed_stage4_recovery_fixture(&directory.0, Stage4RecoveryPhase::RuntimeBound, None);
     let (before, state) = c18_snapshot(&fixture.canonical);
     let worker = DelegatedLifecycleService::project_snapshot(&before, state).unwrap();
-    let child_prompt = json!({"session_id":worker.runtime_agent_id().unwrap(), "agent_id":worker.runtime_agent_id().unwrap(), "turn_id":"child-input", "hook_event_name":"UserPromptSubmit", "prompt":"진행"});
+    let child_prompt = json!({"session_id":worker.runtime_agent_id().unwrap(), "agent_id":worker.runtime_agent_id().unwrap(), "turn_id":"child-input", "hook_event_name":"UserPromptSubmit", "prompt":"Proceed"});
     activity_trace::c13_hook(&fixture, child_prompt);
     assert_eq!(c18_snapshot(&fixture.canonical), (before.clone(), state));
-    let prompt = json!({"session_id":"new-root", "turn_id":"first-casual", "hook_event_name":"UserPromptSubmit", "prompt":"상태가 어떻게 되나요"});
+    let prompt = json!({"session_id":"new-root", "turn_id":"first-casual", "hook_event_name":"UserPromptSubmit", "prompt":"What is the status?"});
     let response = activity_trace::c13_hook(&fixture, prompt.clone());
     let next: serde_json::Value =
         serde_json::from_str(response["hookSpecificOutput"]["additionalContext"].as_str().unwrap())
@@ -637,13 +637,13 @@ fn case8_auto_continuation_preserves_worker_and_exposes_history_failure() {
     .unwrap();
     let failed = activity_trace::c13_hook(
         &fixture,
-        json!({"session_id":"another-root", "turn_id":"first-casual", "hook_event_name":"UserPromptSubmit", "prompt":"이전 작업 진행"}),
+        json!({"session_id":"another-root", "turn_id":"first-casual", "hook_event_name":"UserPromptSubmit", "prompt":"Continue the previous work"}),
     );
     assert!(
         failed["hookSpecificOutput"]["additionalContext"]
             .as_str()
             .unwrap()
-            .contains("자동 연결을 Complete하지 못했습니다")
+            .contains("could not complete automatic attachment")
     );
     assert_eq!(c18_snapshot(&fixture.canonical), (after, state));
     assert_eq!(c21_recovery_authority(&fixture).runtime_session_id(), "new-root");

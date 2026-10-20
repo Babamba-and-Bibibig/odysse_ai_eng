@@ -210,7 +210,7 @@ fn assert_report_preserves_rejected_followup(
     assert_eq!(attempts[1]["stage8_check_matrix"]["outcome"], "pass");
     let history = attempts[0]["delegated_followup_history"].to_string();
     assert!(history.contains(proof_id));
-    assert!(history.contains("받았으나 채택되지 않은"));
+    assert!(history.contains("was not accepted"));
     assert!(history.contains("case1-retry-review"));
     let details = attempts[0]["delegated_followup_history"]
         .as_array()

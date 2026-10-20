@@ -666,7 +666,7 @@ fn post_failure_preserves_original_command_error_and_retry_ban() {
     for (output, expected) in [
         (serde_json::json!(format!("{cause}\nrunner echoed token {token}")), cause),
         (serde_json::json!({"output": cause, "exit_code": 1}), cause),
-        (serde_json::Value::Null, "원래 오류 미확보"),
+        (serde_json::Value::Null, "Original error unavailable"),
     ] {
         event["tool_response"] = output.clone();
         let input = CodexHookInput::parse(serde_json::to_vec(&event).unwrap()).unwrap();
@@ -687,7 +687,7 @@ fn post_failure_preserves_original_command_error_and_retry_ban() {
         assert_eq!(encoded["systemMessage"], "[Ody] Post-execution verification guidance");
         assert_eq!(encoded["hookSpecificOutput"]["hookEventName"], "PostToolUse");
         let notice = encoded["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
-        assert!(notice.contains(expected) && notice.contains("재실행 금지"));
+        assert!(notice.contains(expected) && notice.contains("re-execution prohibition"));
         assert!(notice.contains("PartialOrUnknownEffect") && !notice.contains(&token));
         assert!(response.encode(&pre).is_err());
         let hook_error = super::reconcile_case4_bash_post(
@@ -700,9 +700,9 @@ fn post_failure_preserves_original_command_error_and_retry_ban() {
         )
         .unwrap_err()
         .to_string();
-        assert!(hook_error.contains("확인 훅 자체가 Failed") && hook_error.contains(expected));
+        assert!(hook_error.contains("verification hook itself failed") && hook_error.contains(expected));
         assert!(hook_error.contains("differs from the active installed context"));
-        assert!(hook_error.contains("재실행하지") && !hook_error.contains(&token));
+        assert!(hook_error.contains("do not re-execute") && !hook_error.contains(&token));
         assert_eq!(fs::read(&state_path).unwrap(), state_before);
     }
     assert!(store.begin_execution(issued.admission_id(), &token).is_err());
@@ -2289,7 +2289,7 @@ fn case8_waiting_cycle_automatically_continues_across_sessions() {
     }))
     .unwrap();
     let connected = run_waiting_recovery_prompt(&fixture, &same_session);
-    assert!(std::str::from_utf8(&connected).unwrap().contains("보충 입력이 현재 정식 turn에 연결"));
+    assert!(std::str::from_utf8(&connected).unwrap().contains("supplementary input is now bound to the current formal turn"));
     let canonical_after_same_session = fs::read(&fixture.canonical).unwrap();
     assert_ne!(canonical_after_same_session, canonical_before);
     let (connected_records, connected_state) = c18_snapshot(&fixture.canonical);
@@ -2350,7 +2350,7 @@ fn case8_waiting_cycle_automatically_continues_across_sessions() {
         let mut response: serde_json::Value =
             serde_json::from_slice(&run_waiting_recovery_prompt(&fixture, raw)).unwrap();
         if let Some(notice) = response.as_object_mut().unwrap().remove("systemMessage") {
-            assert!(notice.as_str().unwrap().contains("활동 기록 Failed"));
+            assert!(notice.as_str().unwrap().contains("Activity logging failed"));
         }
         assert!(response["hookSpecificOutput"]["additionalContext"].is_string());
     }
@@ -2372,7 +2372,7 @@ fn case8_waiting_cycle_automatically_continues_across_sessions() {
         );
         for raw in [&same_session, &different_session] {
             let output = run_waiting_recovery_prompt(&fixture, raw);
-            assert!(String::from_utf8(output).unwrap().contains("자동 연결을 Complete하지 못했습니다"));
+            assert!(String::from_utf8(output).unwrap().contains("could not complete automatic attachment"));
         }
         assert_eq!(
             (
@@ -2462,10 +2462,10 @@ fn case8_completed_cycle_release_requires_actual_end_bound_to_frozen_head() {
     };
     assert!(!termination::completed_cycle_end_authorized(&root, &final_close).unwrap());
     for prompt in [
-        "Complete했습니다", "복구해서 이어서 진행", "종료 키워드를 쓰지 않았습니다",
-        "job_cycle start) 그리고 job_cycle end)",
-        "job_cycle continue) 그리고 job_cycle end)",
-        "job_cycle restart) 그리고 job_cycle end)",
+        "Completed", "Recover and continue", "I did not use the termination keyword",
+        "job_cycle start) and job_cycle end)",
+        "job_cycle continue) and job_cycle end)",
+        "job_cycle restart) and job_cycle end)",
     ]
     {
         let input = CodexHookInput::parse(serde_json::to_vec(&serde_json::json!({
@@ -2476,12 +2476,12 @@ fn case8_completed_cycle_release_requires_actual_end_bound_to_frozen_head() {
     }
     let child = CodexHookInput::parse(serde_json::to_vec(&serde_json::json!({
         "session_id":"new-session", "turn_id":"end-turn", "hook_event_name":"UserPromptSubmit",
-        "agent_id":"child", "prompt":"종료하자 job_cycle end) 후속 요청"
+        "agent_id":"child", "prompt":"Let's end it job_cycle end) follow-up request"
     })).unwrap()).unwrap();
     assert!(termination::retain_completed_cycle_end(&root, &final_close, &child).is_err());
     let input = CodexHookInput::parse(serde_json::to_vec(&serde_json::json!({
         "session_id":"new-session", "turn_id":"end-turn", "hook_event_name":"UserPromptSubmit",
-        "prompt":"그래 그럼 작업싸이클은 종료할께 종료하면 이어서 문서 Correction작업 해줘, job_cycle end)"
+        "prompt":"All right, I will end the job cycle; after it ends, continue with document edits, job_cycle end)"
     })).unwrap()).unwrap();
     termination::retain_completed_cycle_end(&root, &final_close, &input).unwrap();
     assert!(termination::completed_cycle_end_authorized(&root, &final_close).unwrap());
@@ -2532,7 +2532,7 @@ fn cross_session_user_termination_from_stage2_waiting_preserves_current_attempt(
         "session_id": "session-new",
         "turn_id": "turn-user-termination-new-session",
         "hook_event_name": "UserPromptSubmit",
-        "prompt": "현재 결과를 보존해. job_cycle end) 이어서 문서를 Correction해줘.",
+        "prompt": "Preserve the current results. job_cycle end) Then edit the documents.",
     }))
     .unwrap();
 
@@ -3291,7 +3291,7 @@ fn formal_replay_returns_same_next_operation_context() {
         serde_json::from_slice(&first.encode(&input).unwrap()).unwrap();
     let replay_notice: serde_json::Value =
         serde_json::from_slice(&second.encode(&input).unwrap()).unwrap();
-    assert_eq!(first_notice["systemMessage"], "[Ody] 정식 요청 채택");
+    assert_eq!(first_notice["systemMessage"], "[Ody] Formal request accepted");
     assert!(replay_notice.get("systemMessage").is_none());
 
     let rendered: serde_json::Value = serde_json::from_str(first_context).unwrap();
@@ -3353,7 +3353,7 @@ fn plan_decision_marker_without_durable_admission_is_blocked_without_canonical_m
         "session_id": "session-1",
         "turn_id": "turn-1",
         "hook_event_name": "UserPromptSubmit",
-        "prompt": format!("{FORMAL_CYCLE_PLAN_DECISION_MARKER} 승인"),
+        "prompt": format!("{FORMAL_CYCLE_PLAN_DECISION_MARKER} Approved"),
     }))
     .unwrap();
     let input = CodexHookInput::parse(raw).unwrap();
@@ -3387,12 +3387,12 @@ fn plan_decision_marker_without_durable_admission_is_blocked_without_canonical_m
 
 #[test]
 fn control_prompt_intent_distinguishes_plan_decision_exact_recovery_and_exact_end() {
-    assert_eq!(user_prompt_intent("job_cycle start) 새 요청"), UserPromptIntent::Start);
-    assert_eq!(user_prompt_intent("job_cycle continue) 승인"), UserPromptIntent::PlanDecision);
+    assert_eq!(user_prompt_intent("job_cycle start) New request"), UserPromptIntent::Start);
+    assert_eq!(user_prompt_intent("job_cycle continue) Approved"), UserPromptIntent::PlanDecision);
     assert_eq!(user_prompt_intent("  job_cycle restart)\n"), UserPromptIntent::Recovery);
     for prompt in [
-        "job_cycle restart) 설명",
-        "이전 일을 job_cycle restart) 이어가",
+        "job_cycle restart) Explanation",
+        "Continue the previous work job_cycle restart)",
         "job_cycle restart) job_cycle restart)",
     ] {
         assert_eq!(user_prompt_intent(prompt), UserPromptIntent::Recovery);
@@ -3401,11 +3401,11 @@ fn control_prompt_intent_distinguishes_plan_decision_exact_recovery_and_exact_en
     assert_eq!(user_prompt_intent(FORMAL_CYCLE_END_MARKER), UserPromptIntent::End);
     assert_eq!(user_prompt_intent("  job_cycle end)\n"), UserPromptIntent::End);
     for prompt in [
-        "job_cycle end) 이유를 덧붙임",
-        "문서 Correction으로 넘어가자 job_cycle end)",
-        "그래 종료하면 문서 Correction해줘, job_cycle end) 이어서 진행해",
+        "job_cycle end) Add a reason",
+        "Let's move on to document edits job_cycle end)",
+        "Yes, edit the documents after ending, job_cycle end) then continue",
         "job_cycle end) job_cycle end)",
-        "`job_cycle end)` 표식을 설명해줘",
+        "Explain the `job_cycle end)` marker",
     ] {
         assert_eq!(user_prompt_intent(prompt), UserPromptIntent::End, "{prompt}");
     }
@@ -3415,34 +3415,34 @@ fn control_prompt_intent_distinguishes_plan_decision_exact_recovery_and_exact_en
 #[test]
 fn different_control_markers_are_ambiguous_in_every_pair() {
     assert_eq!(
-        user_prompt_intent("job_cycle start) 하지만 job_cycle end)"),
+        user_prompt_intent("job_cycle start) but job_cycle end)"),
         UserPromptIntent::Ambiguous
     );
     assert_eq!(
-        user_prompt_intent("job_cycle start) 그리고 job_cycle continue)"),
+        user_prompt_intent("job_cycle start) and job_cycle continue)"),
         UserPromptIntent::Ambiguous
     );
     assert_eq!(
-        user_prompt_intent("job_cycle continue) 하지만 job_cycle end)"),
+        user_prompt_intent("job_cycle continue) but job_cycle end)"),
         UserPromptIntent::Ambiguous
     );
     assert_eq!(
-        user_prompt_intent("job_cycle continue) 그리고 job_cycle restart)"),
+        user_prompt_intent("job_cycle continue) and job_cycle restart)"),
         UserPromptIntent::Ambiguous
     );
     assert_eq!(
-        user_prompt_intent("job_cycle start) 그리고 job_cycle restart)"),
+        user_prompt_intent("job_cycle start) and job_cycle restart)"),
         UserPromptIntent::Ambiguous
     );
     assert_eq!(
-        user_prompt_intent("job_cycle restart) 그리고 job_cycle end)"),
+        user_prompt_intent("job_cycle restart) and job_cycle end)"),
         UserPromptIntent::Ambiguous
     );
 }
 
 #[test]
 fn mixed_control_markers_block_before_project_options_are_read() {
-    let raw = r#"{"session_id":"session-1","turn_id":"turn-1","hook_event_name":"UserPromptSubmit","prompt":"job_cycle start) 그러나 job_cycle continue)"}"#;
+    let raw = r#"{"session_id":"session-1","turn_id":"turn-1","hook_event_name":"UserPromptSubmit","prompt":"job_cycle start) but job_cycle continue)"}"#;
     let mut input = raw.as_bytes();
     let mut output = Vec::new();
 
@@ -3581,7 +3581,7 @@ fn stored_formal_turn_requires_exact_payload_and_runtime_provenance() {
         "turn-1",
         "session-1",
         "turn-1",
-        "1작업싸이클 Start marker missing close parenthesis",
+        "1작업싸이클 시작 marker missing close parenthesis",
     ));
 }
 
@@ -3862,7 +3862,7 @@ fn current_cycle_authority_reconciles_stranded_request_without_rewriting_origin(
         "6161616161616161616161616161616161616161616161616161616161616161";
     let (wrong_root, _, wrong_executable, wrong_canonical, wrong_history, _, _, _) =
         seed_fixture("wrong-authority", WRONG_INSTALLATION, false);
-    let recovery_raw = r#"{"session_id":"recovery-session","turn_id":"recovery-turn","hook_event_name":"UserPromptSubmit","prompt":"이전 요청을 job_cycle restart) 이어갑니다"}"#.as_bytes();
+    let recovery_raw = r#"{"session_id":"recovery-session","turn_id":"recovery-turn","hook_event_name":"UserPromptSubmit","prompt":"Continue the previous request job_cycle restart)"}"#.as_bytes();
     let wrong_canonical_before = fs::read(&wrong_canonical).unwrap();
     let wrong_history_before = fs::read(&wrong_history).unwrap();
     let mut wrong_input = recovery_raw;
@@ -4181,7 +4181,7 @@ fn new_session_recovery_rebinds_waiting_cycle_before_stage3_plan_decision() {
         "session_id": "session-new",
         "turn_id": "turn-continue-before-recovery",
         "hook_event_name": "UserPromptSubmit",
-        "prompt": format!("{FORMAL_CYCLE_PLAN_DECISION_MARKER} 승인"),
+        "prompt": format!("{FORMAL_CYCLE_PLAN_DECISION_MARKER} Approved"),
     }))
     .unwrap();
     let early_continue_output = run_waiting_recovery_prompt(&fixture, &early_continue);
@@ -4203,7 +4203,7 @@ fn new_session_recovery_rebinds_waiting_cycle_before_stage3_plan_decision() {
         "session_id": "session-new",
         "turn_id": "turn-recovery",
         "hook_event_name": "UserPromptSubmit",
-        "prompt": format!("이전 작업을 {FORMAL_CYCLE_RECOVERY_MARKER} 이어갑니다"),
+        "prompt": format!("Continue the previous work {FORMAL_CYCLE_RECOVERY_MARKER}"),
     }))
     .unwrap();
     let recovery_output = run_waiting_recovery_prompt(&fixture, &recovery);
@@ -4276,7 +4276,7 @@ fn new_session_recovery_rebinds_waiting_cycle_before_stage3_plan_decision() {
         "session_id": "session-new",
         "turn_id": "turn-plan-decision",
         "hook_event_name": "UserPromptSubmit",
-        "prompt": format!("{FORMAL_CYCLE_PLAN_DECISION_MARKER} 승인"),
+        "prompt": format!("{FORMAL_CYCLE_PLAN_DECISION_MARKER} Approved"),
     }))
     .unwrap();
     let plan_decision_output = run_waiting_recovery_prompt(&fixture, &plan_decision);
@@ -4499,7 +4499,7 @@ fn new_session_recovery_rebinds_waiting_cycle_before_stage3_plan_decision() {
         "session_id": "session-clarification-new",
         "turn_id": "turn-clarification-answer",
         "hook_event_name": "UserPromptSubmit",
-        "prompt": "요청 범위는 현재 Planning에 적힌 파일들로 한정합니다.",
+        "prompt": "Limit the requested scope to the files listed in the current plan.",
     }))
     .unwrap();
     let clarification_answer = CanonicalSourceEnvelope::new(
@@ -4813,7 +4813,7 @@ fn stored_legacy_start_replays_while_new_handoffs_require_exact_recovery() {
         control.append_runtime_handoff("cycle-1", &rejected_plan_decision, &new_authority).is_err()
     );
 
-    let decorated_recovery_raw = r#"{"session_id":"session-3","turn_id":"turn-5","hook_event_name":"UserPromptSubmit","prompt":"job_cycle restart) 설명 job_cycle continue)"}"#
+    let decorated_recovery_raw = r#"{"session_id":"session-3","turn_id":"turn-5","hook_event_name":"UserPromptSubmit","prompt":"job_cycle restart) Explanation job_cycle continue)"}"#
         .as_bytes();
     let decorated_recovery = formal_handoff_source(
         "cycle-1-decorated-recovery-denied",
@@ -4827,7 +4827,7 @@ fn stored_legacy_start_replays_while_new_handoffs_require_exact_recovery() {
         control.append_runtime_handoff("cycle-1", &decorated_recovery, &new_authority).is_err()
     );
 
-    let recovery_raw = r#"{"session_id":"session-3","turn_id":"turn-6","hook_event_name":"UserPromptSubmit","prompt":"이전 작업을 job_cycle restart) 이어갑니다"}"#
+    let recovery_raw = r#"{"session_id":"session-3","turn_id":"turn-6","hook_event_name":"UserPromptSubmit","prompt":"Continue the previous work job_cycle restart)"}"#
         .as_bytes();
     let recovery = formal_handoff_source(
         "cycle-1-new-recovery",
@@ -5742,7 +5742,7 @@ fn seed_stage4_recovery_fixture(
         "session_id": "session-old",
         "turn_id": "turn-stage4-owner",
         "hook_event_name": "UserPromptSubmit",
-        "prompt": format!("{FORMAL_CYCLE_PLAN_DECISION_MARKER} 승인"),
+        "prompt": format!("{FORMAL_CYCLE_PLAN_DECISION_MARKER} Approved"),
     }))
     .unwrap();
     run_waiting_recovery_prompt(&fixture, &plan_decision);
@@ -5981,7 +5981,7 @@ fn c21_a2_recovered_owner_reserves_once_through_canonical_cycle_boundary() {
             "--repo-root".to_owned(),
             fixture.bootstrap_root.to_str().unwrap().to_owned(),
             "--purpose".to_owned(),
-            "복구된 Planner이 Approved scope의 구현 방법을 구체화한다".to_owned(),
+            "The recovered planner develops the implementation method within the approved scope".to_owned(),
         ]
     };
     let record_id = "cycle-1-c21-a2-reservation";
@@ -6028,7 +6028,7 @@ fn c21_a2_recovered_owner_reserves_once_through_canonical_cycle_boundary() {
     crate::canonical_cycle_entrypoint::reserve_dispatch_for_test(&legacy_replay_args, b"unused")
         .unwrap();
     let mut changed_purpose = reserve_args(record_id);
-    *changed_purpose.last_mut().unwrap() = "다른 작업 목적".to_owned();
+    *changed_purpose.last_mut().unwrap() = "A different work purpose".to_owned();
     assert!(
         crate::canonical_cycle_entrypoint::reserve_dispatch_for_test(&changed_purpose, b"unused")
             .unwrap_err()
@@ -6037,7 +6037,7 @@ fn c21_a2_recovered_owner_reserves_once_through_canonical_cycle_boundary() {
     );
     assert_eq!(
         reservation.injection().purpose(),
-        "복구된 Planner이 Approved scope의 구현 방법을 구체화한다"
+        "The recovered planner develops the implementation method within the approved scope"
     );
     assert_eq!(c18_snapshot(&fixture.canonical).0, reserved_records);
 
@@ -6461,12 +6461,12 @@ fn same_session_plain_prompts_append_exact_state_neutral_continuations() {
     let (before, state) = c18_snapshot(&fixture.canonical);
     let first = serde_json::to_vec(&serde_json::json!({
         "session_id": "session-old", "turn_id": "turn-case6-first",
-        "hook_event_name": "UserPromptSubmit", "prompt": "일반 질문",
+        "hook_event_name": "UserPromptSubmit", "prompt": "General question",
     }))
     .unwrap();
     let second = serde_json::to_vec(&serde_json::json!({
         "session_id": "session-old", "turn_id": "turn-case6-second",
-        "hook_event_name": "UserPromptSubmit", "prompt": "Added 조건",
+        "hook_event_name": "UserPromptSubmit", "prompt": "Additional condition",
     }))
     .unwrap();
     let decorated = serde_json::to_vec(&serde_json::json!({
@@ -6480,7 +6480,7 @@ fn same_session_plain_prompts_append_exact_state_neutral_continuations() {
         prompts.push(
             serde_json::to_vec(&serde_json::json!({
                 "session_id": "session-old", "turn_id": format!("turn-case6-{index}"),
-                "hook_event_name": "UserPromptSubmit", "prompt": format!("보충 조건 {index}"),
+                "hook_event_name": "UserPromptSubmit", "prompt": format!("Supplementary condition {index}"),
             }))
             .unwrap(),
         );
@@ -6736,7 +6736,7 @@ fn case8_session_restart_automatically_continues_with_scope_and_trace() {
         fs::read(fixture.bootstrap_root.join(".xavi/bootstrap_history.sqlite3")).unwrap();
     let prompt = serde_json::json!({
         "session_id":"restarted-session", "turn_id":"first-turn",
-        "hook_event_name":"UserPromptSubmit", "prompt":"이전 작업을 계속 진행해줘"
+        "hook_event_name":"UserPromptSubmit", "prompt":"Continue the previous work"
     });
     let response = case4_run_hook(&fixture, &fixture.executable, prompt.clone());
     let next: serde_json::Value = serde_json::from_str(
@@ -6781,7 +6781,7 @@ fn case8_session_restart_automatically_continues_with_scope_and_trace() {
     }
     let stop = serde_json::json!({
         "session_id":"restarted-session", "turn_id":"first-turn",
-        "hook_event_name":"Stop", "stop_hook_active":false, "last_assistant_message":"진행 상황"
+        "hook_event_name":"Stop", "stop_hook_active":false, "last_assistant_message":"Progress"
     });
     case4_run_hook(&fixture, &fixture.executable, stop);
     assert_eq!(c18_snapshot(&fixture.canonical), (after, state));
@@ -6793,7 +6793,7 @@ fn case8_session_restart_automatically_continues_with_scope_and_trace() {
         ProjectHookAssociation::Bound("cycle-1".into())
     );
     let trace = read_trace();
-    assert!(trace.iter().any(|row| row.kind_raw == "Stop" && row.body.contains("진행 상황")));
+    assert!(trace.iter().any(|row| row.kind_raw == "Stop" && row.body.contains("Progress")));
     assert!(
         trace.iter().any(|row| row.kind_raw == "XaviPreToolDecision" && row.body.contains("deny"))
     );
@@ -7379,7 +7379,7 @@ fn assert_continue_response(output: &[u8], _raw: &[u8]) {
     let mut output: serde_json::Value = serde_json::from_slice(output).unwrap();
     if let Some(notice) = output.as_object_mut().unwrap().remove("systemMessage") {
         assert!(notice.as_str().unwrap().starts_with("[Ody] "));
-        assert!(!notice.as_str().unwrap().contains("활동 기록 Failed"), "{notice}");
+        assert!(!notice.as_str().unwrap().contains("Activity logging failed"), "{notice}");
     }
     assert_eq!(output, serde_json::json!({}));
 }

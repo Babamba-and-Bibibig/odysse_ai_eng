@@ -375,7 +375,7 @@ mod tests {
         .unwrap();
         let failed = after_hook(&args, &pre, CodexHookResponse::Continue.without_notice());
         assert!(matches!(failed.control_response(), CodexHookResponse::Continue));
-        assert!(String::from_utf8(failed.encode(&pre).unwrap()).unwrap().contains("처리 Failed"));
+        assert!(String::from_utf8(failed.encode(&pre).unwrap()).unwrap().contains("short-term memory failed"));
         let bad = root.join("cannot-write");
         std::fs::create_dir(&bad).unwrap();
         std::fs::write(bad.join(".xavi"), b"not a directory").unwrap();

@@ -1245,7 +1245,7 @@ mod tests {
             NonZeroU64::new(2).unwrap(),
             &review,
         );
-        let caller = "Correction 대상은 그대로 Unchanged\n끝의 공백도 보존  ";
+        let caller = "수정 대상은 그대로 유지\n끝의 공백도 보존  ";
         let envelope = stage7_work_input_for_new_reservation(caller, &resolved).unwrap();
         assert!(!envelope.contains("canonical:review-return-1"));
         assert!(!envelope.contains("payload_hash"));

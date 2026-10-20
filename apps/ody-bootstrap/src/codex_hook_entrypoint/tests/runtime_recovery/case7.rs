@@ -178,7 +178,7 @@ fn case7_interrupted_without_final_resumes_same_worker_and_admits_only_actual_ne
     );
     append_followup(&sessions, &child, &pre, "resumed-turn", 20, Some(&final_text));
     let notice = recover(&fixture, &sessions);
-    assert!(notice.contains("편입했습니다"), "{notice}");
+    assert!(notice.contains("incorporated"), "{notice}");
     let (records, after) = c18_snapshot(&fixture.canonical);
     assert_eq!(after, state);
     let DurableDelegatedLifecycleView::ResultReceivedUnjudged(result) =
@@ -217,7 +217,7 @@ fn case7_late_original_final_supersedes_an_unused_continuation() {
     ]);
     write_jsonl(&child, &lines);
     let notice = recover(&fixture, &sessions);
-    assert!(notice.contains("편입했습니다"), "{notice}");
+    assert!(notice.contains("incorporated"), "{notice}");
     let (records, state) = c18_snapshot(&fixture.canonical);
     let DurableDelegatedLifecycleView::ResultReceivedUnjudged(result) =
         DelegatedLifecycleService::project_snapshot(&records, state).unwrap()
@@ -266,7 +266,7 @@ fn case7_repeated_interruption_keeps_prior_result_lineage() {
         original.bound().reservation().injection().delegated_return_correlation_line()
     );
     append_followup(&sessions, &child, &pre, "final-followup", 40, Some(&text));
-    assert!(recover(&fixture, &sessions).contains("편입했습니다"));
+    assert!(recover(&fixture, &sessions).contains("incorporated"));
     let (records, after) = c18_snapshot(&fixture.canonical);
     assert_eq!(after, state);
     let selected = lifecycle::select_result(&records.iter().collect::<Vec<_>>()).unwrap().unwrap();
@@ -304,7 +304,7 @@ fn case7_late_original_return_after_dispatch_does_not_replace_the_running_follow
     let text = format!("{line}\ncurrent continuation result");
     append_followup(&sessions, &child, &pre, "continued-after-late", 20, Some(&text));
     let notice = recover(&fixture, &sessions);
-    assert!(notice.contains("편입했습니다"), "{notice}");
+    assert!(notice.contains("incorporated"), "{notice}");
     let (records, _) = c18_snapshot(&fixture.canonical);
     assert_eq!(records.iter().filter(|r| lifecycle::is_return(r)).count(), 2);
     assert_eq!(
@@ -391,7 +391,7 @@ fn case7_late_interrupted_followup_final_cancels_its_unused_continuation() {
     ]);
     write_jsonl(&child, &lines);
     let notice = recover(&fixture, &sessions);
-    assert!(notice.contains("편입했습니다"), "{notice}");
+    assert!(notice.contains("incorporated"), "{notice}");
     let (records, after) = c18_snapshot(&fixture.canonical);
     assert_eq!(after, state);
     let DurableDelegatedLifecycleView::ResultReceivedUnjudged(result) =
@@ -650,7 +650,7 @@ fn case18_failure_close_excludes_superseded_root_turns() {
     let (fixture, sessions, _) = incomplete(&directory);
     let root = c18_root(&fixture);
     c13_hook(&fixture, json!({"session_id":"session-old","turn_id":"new-user-turn",
-        "hook_event_name":"UserPromptSubmit","prompt":"현재 진행 상황을 알려줘"}));
+        "hook_event_name":"UserPromptSubmit","prompt":"Tell me the current progress"}));
     submit_review(&fixture, &review_payload(&fixture, "Continue", "Unresolved"),
         "review-after-new-user-input").unwrap();
     let before = c21_f_bytes(&fixture);
@@ -747,7 +747,7 @@ fn case22_exact_host_approval_wait_blocks_final_without_completion_or_release() 
     assert!(inspect().notice.contains("Request detail correlation unverified"));
     let old_inspection = inspect();
     c13_hook(&fixture, json!({"session_id":"session-old","turn_id":"new-user-turn",
-        "hook_event_name":"UserPromptSubmit","prompt":"현재 상태를 알려줘"}));
+        "hook_event_name":"UserPromptSubmit","prompt":"Tell me the current status"}));
     let after_input = c21_f_bytes(&fixture);
     let response = terminal::route_stop_after_recovery(
         &stop("session-old", "new-user-turn", None, true), &fixture.canonical, &root,

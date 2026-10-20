@@ -2042,12 +2042,12 @@ mod tests {
         for forbidden in ["SECRET_RETURN", "raw-hash", "raw-line"] {
             assert!(!advanced.detail().contains(forbidden));
         }
-        assert!(advanced.detail().contains("strict 상관 검증"));
+        assert!(advanced.detail().contains("strict correlation verification"));
     }
 
     #[test]
     fn orchestra_plan_projection_preserves_exact_text_and_source() {
-        let plan = "  전체 Planning\r\n첫 단계\n마지막 단계\n";
+        let plan = "  전체 계획\r\n첫 단계\n마지막 단계\n";
         let encoded = DelegatedPlanAuthority::new(plan, "revision-1").unwrap().encode();
         let mut corrupt = encoded.clone();
         *corrupt.last_mut().unwrap() ^= 1;
@@ -2101,7 +2101,7 @@ mod tests {
             format!("실제 child 반환\n{}\n마지막 줄", "가".repeat(MAX_VISIBLE_PAYLOAD_CHARS),);
         let exact_return = format!("{correlation}\n{body}");
         let instruction =
-            format!("Orchestrator 지시 원문\n{}\nComplete조건", "나".repeat(MAX_VISIBLE_PAYLOAD_CHARS),);
+            format!("오케스트라 지시 원문\n{}\n완료조건", "나".repeat(MAX_VISIBLE_PAYLOAD_CHARS),);
 
         let human_return = correlated_human_detail(correlation, exact_return.as_bytes())
             .expect("the exact correlation line should be stripped");

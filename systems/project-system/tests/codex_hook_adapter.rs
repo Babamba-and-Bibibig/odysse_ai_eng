@@ -1293,23 +1293,23 @@ fn observed_event_surface_parses_only_ody_relevant_fields() {
 #[test]
 fn prompt_and_runtime_turn_accessors_preserve_exact_provider_values() {
     let quoted = parse(
-        r#"{"session_id":"session-1","turn_id":"turn-marked","hook_event_name":"UserPromptSubmit","prompt":"문서에서 \"job_cycle start)\"을 설명해줘"}"#,
+        r#"{"session_id":"session-1","turn_id":"turn-marked","hook_event_name":"UserPromptSubmit","prompt":"Explain \"job_cycle start)\" in the documentation"}"#,
     );
     assert_eq!(
         quoted.user_prompt().expect("prompt should be observable").prompt(),
-        "문서에서 \"job_cycle start)\"을 설명해줘"
+        "Explain \"job_cycle start)\" in the documentation"
     );
 
     for (prompt, is_formal) in [
-        ("job_cycle start)으로 진행해줘", true),
-        ("문자열 `job_cycle start)`을 설명해줘", true),
+        ("Proceed with job_cycle start)", true),
+        ("Explain the string `job_cycle start)`", true),
         ("1작업싸이클로 진행해줘", false),
         ("문자열 `1작업싸이클`을 설명해줘", false),
-        ("1작업싸이클 Start으로 진행해줘", false),
+        ("1작업싸이클 시작으로 진행해줘", false),
         ("1 작업싸이클로 진행해줘", false),
         ("1작업 싸이클로 진행해줘", false),
         ("1작업 사이클로 진행해줘", false),
-        ("승인해줘", false),
+        ("Please approve", false),
     ] {
         let raw = serde_json::to_vec(&json!({
             "session_id": "session-1",
@@ -1474,7 +1474,7 @@ fn responses_preserve_provider_controls_with_supported_notices() {
                 "hookEventName": "PermissionRequest",
                 "decision": { "behavior": "deny", "message": "no" }
             },
-            "systemMessage": "[Ody] 권한 요청 거부: no"
+            "systemMessage": "[Ody] Permission request denied: no"
         }),
     );
     assert_json_eq(

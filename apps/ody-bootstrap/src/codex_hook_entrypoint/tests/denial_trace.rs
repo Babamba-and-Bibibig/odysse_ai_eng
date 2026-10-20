@@ -67,7 +67,7 @@ fn case1_unadmitted_denial_records_scope_without_authority_and_replays() {
     assert!(
         denied["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("root")
     );
-    assert!(denied["systemMessage"].as_str().unwrap().contains("활동 기록 Failed"));
+    assert!(denied["systemMessage"].as_str().unwrap().contains("Activity logging failed"));
     assert_eq!(protected_bytes(), before);
     assert_eq!(fs::read(history).ok(), history_before);
 }

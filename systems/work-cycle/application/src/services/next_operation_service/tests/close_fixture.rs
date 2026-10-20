@@ -835,7 +835,7 @@ fn delegated_step(
         )
     } else if stage == CanonicalStage::ReportClose {
         format!(
-            "{}\nXAVI_STAGE9_DEVELOPER_PRESENTATIONS_V1\nFORMAT_IDENTIFIER\txavi.developer-presentation.v1\nLOCALE\ten-US\nPRESENTATION\nLOGICAL_CYCLE_ID\t{CYCLE_ID}\nREPORT_INPUT_KEY\tfirst:fixture-segment\nSTAGE\t8\nATTEMPT_SEQUENCE\t1\nSOURCE_RECORD_ID\treturn-8\nTRANSFORMATION_STATUS\tAVAILABLE\nONE_LINE_SUMMARY_KO\tVerification results가 Reporting 단계에 전달됐다.\nWORK_PERFORMED_KO\t하위 에이전트가 Verification results를 반환했다.\nRATIONALE_KO\tOrchestrator가 저장된 Verification results를 채택했다.\nRESULT_AND_IMPACT_KO\tReporting서 작성 단계로 진행할 수 있게 됐다.\nVERIFICATION_KO\t집중 Verification의 상태를 원본 그대로 보존했다.\nREMAINING_AND_NEXT_KO\tReporting서를 생성하고 종료 판단을 이어간다.\nUNAVAILABLE_REASON\t-\nEND_PRESENTATION\nXAVI_STAGE9_DEVELOPER_PRESENTATIONS_END_V1",
+            "{}\nXAVI_STAGE9_DEVELOPER_PRESENTATIONS_V1\nFORMAT_IDENTIFIER\txavi.developer-presentation.v1\nLOCALE\ten-US\nPRESENTATION\nLOGICAL_CYCLE_ID\t{CYCLE_ID}\nREPORT_INPUT_KEY\tfirst:fixture-segment\nSTAGE\t8\nATTEMPT_SEQUENCE\t1\nSOURCE_RECORD_ID\treturn-8\nTRANSFORMATION_STATUS\tAVAILABLE\nONE_LINE_SUMMARY_KO\tVerification results were passed to the reporting stage.\nWORK_PERFORMED_KO\tThe sub-agent returned verification results.\nRATIONALE_KO\tThe orchestrator accepted the stored verification results.\nRESULT_AND_IMPACT_KO\tReport writing can now proceed.\nVERIFICATION_KO\tPreserved the original focused-check status.\nREMAINING_AND_NEXT_KO\tGenerate the report and continue the termination judgment.\nUNAVAILABLE_REASON\t-\nEND_PRESENTATION\nXAVI_STAGE9_DEVELOPER_PRESENTATIONS_END_V1",
             injection.delegated_return_correlation_line(),
         )
     } else {

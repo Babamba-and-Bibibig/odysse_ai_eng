@@ -131,7 +131,7 @@ pub(super) fn inspect_with_observer(
     let mut failed = false;
     let mut approval_wait_head = None;
     if recover_retained_post(database, root, &rows)? {
-        notices.push("보관된 원래 Post를 연결했습니다; 담당 작업은 재실행하지 않았습니다".into());
+        notices.push("The retained original Post was correlated; the actor's work was not re-executed".into());
     }
     let records = open_evidence_read_only(database)?.read_cycle(root.cycle_id)?;
     // The first canonical proof remains authoritative even if all external and raw sources disappear.
@@ -149,7 +149,7 @@ pub(super) fn inspect_with_observer(
                     .map(|_| {
                         (!already_received).then(|| {
                             format!(
-                                "저장된 Complete 증거에서 반환을 편입했습니다: {}",
+                                "The return was incorporated from stored completion evidence: {}",
                                 row.source().record_id()
                             )
                         })
@@ -168,7 +168,7 @@ pub(super) fn inspect_with_observer(
             Ok(Some(notice)) => notices.push(notice),
             Ok(None) => {}
             Err(error) => {
-                notices.push(format!("저장된 Complete 증거 복구 Failed: {}: {error}", row.source().record_id()));
+                notices.push(format!("Stored completion evidence recovery failed: {}: {error}", row.source().record_id()));
             }
         }
     }
@@ -183,7 +183,7 @@ pub(super) fn inspect_with_observer(
             Ok(Some(notice)) => notices.push(notice),
             Ok(None) => {}
             Err(error) => {
-                notices.push(format!("보관된 Complete 원문 복구 Failed: {}: {error}", row.event_id))
+                notices.push(format!("Retained completion source recovery failed: {}: {error}", row.event_id))
             }
         }
     }
@@ -256,10 +256,10 @@ pub(super) fn inspect_with_observer(
                 }
                 notices.push(notice);
             }
-            Ok(None) => notices.push(format!("반환 수신 Waiting: {injection_id}; 원래 실행의 Complete 또는 선택된 원문이 아직 확인되지 않습니다")),
+            Ok(None) => notices.push(format!("Awaiting return receipt: {injection_id}; completion of the original execution or the selected original text is not yet confirmed")),
             Err(error) => {
                 failed |= current_injection_id.as_deref() == Some(injection_id.as_str());
-                notices.push(format!("반환 원문 복구 Failed: {injection_id}: {error}"));
+                notices.push(format!("Return source recovery failed: {injection_id}: {error}"));
             }
         }
     }
@@ -495,7 +495,7 @@ fn recover_one(
         && r.source().related_source_record_ids() == [pre.record_id()]) else {
         if let Some(stored) = records.iter().find(|row| runtime_recovery_service::decode(row).ok().flatten()
             .is_some_and(|d| matches!(d.event, RuntimeRecoveryEvent::NonExecutionProof(p) if p.pre_id == pre.record_id()))) {
-            return Ok(Some(RecoveryObservation::Recovered(format!("실행 전 생성 거부 증거가 저장돼 있습니다. 재시도에는 root 검토가 필요합니다: {}", stored.source().record_id()))));
+            return Ok(Some(RecoveryObservation::Recovered(format!("Evidence is stored: creation rejected before execution. A retry requires root review: {}", stored.source().record_id()))));
         }
         return match ody_project_system::codex_return_source::select_creation_rejection(sessions, injection_source, pre, None)? {
             Some((proof, evidence)) => retain_non_execution(database, root, proof, evidence)
@@ -577,7 +577,7 @@ fn recover_one(
                         evidence,
                     )?;
                     return Ok(Some(RecoveryObservation::Recovered(format!(
-                        "담당 turn Interrupted을 기록했습니다: {id}; 도구 효과는 미확정입니다. 원래 부모 세션에서 기존 효과와 남은 지시를 Continue로 검토하면 같은 담당을 재접속할 수 있습니다"
+                        "Actor turn interruption recorded: {id}; tool effects remain unresolved. In the original parent session, review existing effects and remaining instructions with Continue to reconnect to the same actor"
                     ))));
                 }
             }
@@ -591,7 +591,7 @@ fn recover_one(
             let issue = proof.source_issue.clone();
             let id = retain_execution_end(database, root, &records, proof, evidence)?;
             return Ok(Some(RecoveryObservation::Recovered(format!(
-                "원래 실행의 종료 증거를 보관했습니다: {id}; 반환 복구 불가: {issue}; 기존 효과와 남은 작업에 대한 root 검토가 필요합니다"
+                "Original execution termination evidence retained: {id}; return recovery unavailable: {issue}; root review of existing effects and remaining work is required"
             ))));
         }
     };
@@ -622,10 +622,10 @@ fn recover_one(
     }
     Ok(Some(RecoveryObservation::Recovered(match incorporate(database, root, &records, selected)? {
         CompletedReturnOutcome::Received(id) => {
-            format!("원래 Complete 반환을 canonical에 편입했습니다: {id}")
+            format!("The original completed return was incorporated into canonical storage: {id}")
         }
         CompletedReturnOutcome::HistoricalProof(id) => {
-            format!("이전 attempt의 Complete 증거를 보관했습니다: {id}")
+            format!("Completion evidence from an earlier attempt was retained: {id}")
         }
     })))
 }
@@ -719,7 +719,7 @@ fn incorporate(
     writer.record(&RawEvidenceInput {
         event_id: event_id.clone(), cycle_id: root.cycle_id.to_owned(), user_turn_id: Some(selected.proof.child_turn_id.clone()),
         kind: "CompletedNativeReturn".to_owned(), role_name: format!("{:?}", injection.target_role()),
-        summary: "원래 Complete 실행에서 선택한 최종 반환 증거".to_owned(),
+        summary: "Final-return evidence selected from the original completed execution".to_owned(),
         body: std::str::from_utf8(retained_body)?.to_owned(),
         metadata_json: json!({"injection_id":selected.proof.injection_id,"pre_id":selected.proof.pre_id,
             "post_id":selected.proof.post_id,"agent_id":selected.proof.child_agent_id,
@@ -770,7 +770,7 @@ fn incorporate(
                 &error.to_string(),
             ) {
                 return Err(
-                    format!("{error}; 편입 Failed 관측 저장도 Failed했습니다: {retain_error}").into()
+                    format!("{error}; saving the incorporation-failure observation also failed: {retain_error}").into()
                 );
             }
             Err(error.into())
@@ -788,7 +788,7 @@ fn retain_non_execution(
     let hash = Sha256Digest::of_payload(&evidence);
     let id = format!("{}-runtime-non-execution-{hash}", root.cycle_id);
     let notice =
-        format!("실행 전 생성 거부 증거를 저장했습니다. 재시도에는 root 검토가 필요합니다: {id}");
+        format!("Evidence saved: creation rejected before execution. A retry requires root review: {id}");
     if records.iter().any(|r| r.source().record_id() == id) {
         return Ok(notice);
     }
@@ -817,7 +817,7 @@ fn retain_non_execution(
         user_turn_id: Some(proof.parent_turn_id.clone()),
         kind: "NativeCreationRejected".to_owned(),
         role_name: "Orchestra".to_owned(),
-        summary: "원래 생성 호출의 Denied before execution 증거".to_owned(),
+        summary: "Evidence of the original creation call's denial before execution".to_owned(),
         body: std::str::from_utf8(retained_body)?.to_owned(),
         metadata_json: json!({"injection_id":proof.injection_id,"pre_id":proof.pre_id}).to_string(),
         received_at: received_at.clone(),
@@ -903,7 +903,7 @@ fn retain_execution_end(
     writer
         .record(&RawEvidenceInput { event_id: receipt_id.clone(), cycle_id: root.cycle_id.to_owned(),
             user_turn_id: Some(proof.child_turn_id.clone()), kind: "NativeExecutionCompleted".to_owned(),
-            role_name: format!("{:?}", injection.target_role()), summary: "반환 회수 불가인 원래 실행의 실제 종료".to_owned(),
+            role_name: format!("{:?}", injection.target_role()), summary: "Actual termination of the original execution whose return cannot be recovered".to_owned(),
             body: std::str::from_utf8(retained_body)?.to_owned(), metadata_json: json!({"injection_id":proof.injection_id,
                 "agent_id":proof.child_session_id,"turn_id":proof.child_turn_id,"source_issue":proof.source_issue}).to_string(), received_at: received_at.clone() })?;
     let head = records.last().ok_or("execution proof lacks canonical head")?;
@@ -1016,7 +1016,7 @@ pub(super) fn prepare_recovery(database: &Path, root: &RootContext<'_>) -> Entry
             }
         }
         let [(post, received_at)] = selected.as_slice() else {
-            return Err("복구 전 PostCompact 원문이 없거나 모호합니다. 실제 기존 PostCompact 연속 증거가 필요합니다".into());
+            return Err("The pre-recovery PostCompact original is missing or ambiguous. Actual existing PostCompact continuity evidence is required".into());
         };
         let context = active_cycle_context(database, root.cycle_id)?;
         route_compact(post, context.as_ref(), received_at, &open_control(database)?)?;
@@ -1026,7 +1026,7 @@ pub(super) fn prepare_recovery(database: &Path, root: &RootContext<'_>) -> Entry
         &records,
     )
     .map_err(|error| {
-        format!("복구 전에 미해결 compact·권한·Interrupted 경계를 처리해야 합니다: {error}")
+        format!("Resolve pending compact, permission and interruption boundaries before recovery: {error}")
     })?;
     run(database, root, true)
 }

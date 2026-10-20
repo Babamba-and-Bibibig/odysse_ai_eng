@@ -267,7 +267,7 @@ mod tests {
         let text = "{\"checks\":[{\"id\":\"DOC-SCOPE\",\"result\":\"PASS\"}]}\n";
         let hash = Sha256Digest::of_payload(text.as_bytes()).to_string();
         std::fs::write(root.join("results.json"), text).unwrap();
-        let returned = format!("증거: `results.json`\nSHA-256 `{hash}`");
+        let returned = format!("Evidence: `results.json`\nSHA-256 `{hash}`");
         assert_eq!(
             read_artifact(&root, "results.json", returned.as_bytes(), None).unwrap(),
             (text.to_owned(), hash)

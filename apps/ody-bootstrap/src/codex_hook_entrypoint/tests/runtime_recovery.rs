@@ -36,7 +36,7 @@ fn native_fixture(
             "output":json!({"agent_id":CHILD}).to_string(),"internal_chat_message_metadata_passthrough":{"turn_id":"turn-stage4-owner"}}}),
     ];
     let final_text =
-        format!("{}\nCorrection Complete\n  그대로 Unchanged \n", injection.delegated_return_correlation_line());
+        format!("{}\n수정 완료\n  그대로 유지 \n", injection.delegated_return_correlation_line());
     let child = vec![
         json!({"type":"session_meta","timestamp":stamp(2),"payload":{"id":CHILD,"agent_path":"/root/original_worker",
             "source":{"subagent":{"thread_spawn":{"parent_thread_id":"session-old","agent_path":"/root/original_worker","agent_role":null}}}}}),
@@ -98,7 +98,7 @@ fn case17_wait_notification_recovers_original_capacity_proof_without_stop_or_ret
     };
     let response = notify(&raw).unwrap();
     assert!(matches!(response, CodexHookResponse::AddPostToolContext { ref context }
-        if context.contains("RuntimeRecovery") && context.contains("종료 증거")), "{response:?}");
+        if context.contains("RuntimeRecovery") && context.contains("termination evidence")), "{response:?}");
     let (observed, after) = c18_snapshot(&fixture.canonical);
     assert_eq!(after, state);
     assert_eq!(&observed[..before.len()], before.as_slice());
@@ -137,7 +137,7 @@ fn case17_progress_notification_preserves_the_running_execution() {
     let response = super::super::recover_returns::after_wait_notification(
         &input, &fixture.canonical, &root, || Ok(sessions)).unwrap().unwrap();
     assert!(matches!(response, CodexHookResponse::AddPostToolContext { ref context }
-        if context.contains("수신 Waiting") && !context.contains("복구 Failed")), "{response:?}");
+        if context.contains("Awaiting return receipt") && !context.contains("recovery failed")), "{response:?}");
     assert_eq!(c18_snapshot(&fixture.canonical), before);
 }
 
@@ -156,7 +156,7 @@ fn case15_native_completed_return_preserves_bytes_and_original_token_identity() 
         &sessions,
     )
     .unwrap();
-    assert!(notice.contains("편입했습니다"), "{notice}");
+    assert!(notice.contains("incorporated"), "{notice}");
     let (records, after) = c18_snapshot(&fixture.canonical);
     assert_eq!(after, state);
     assert_eq!(records.len(), before.len() + 3);
@@ -256,7 +256,7 @@ fn case15_stop_retained_before_compact_gate_and_active_delivery_is_not_discarded
         &sessions,
     )
     .unwrap();
-    assert!(notice.contains("편입했습니다"), "{notice}");
+    assert!(notice.contains("incorporated"), "{notice}");
     assert_eq!(c18_snapshot(&fixture.canonical).1, state);
 }
 
@@ -281,7 +281,7 @@ fn case15_native_incomplete_turn_does_not_promote_an_earlier_final() {
         &sessions,
     )
     .unwrap();
-    assert!(notice.contains("수신 Waiting"), "{notice}");
+    assert!(notice.contains("Awaiting return receipt"), "{notice}");
     assert_eq!(c18_snapshot(&fixture.canonical), before);
     lines.push(json!({"type":"event_msg","timestamp":"2026-09-14T00:00:06.000Z","payload":{"type":"task_complete","turn_id":"another-turn"}}));
     write_jsonl(&child, &lines);
@@ -454,7 +454,7 @@ fn case15_original_creation_rejection_allows_only_reviewed_once_retry() {
         &sessions,
     )
     .unwrap();
-    assert!(notice.contains("생성 거부"), "{notice}");
+    assert!(notice.contains("creation rejected"), "{notice}");
     let (rejected, state) = c18_snapshot(&fixture.canonical);
     assert_eq!(state, before.1);
     assert_eq!(rejected.len(), before.0.len() + 1);
@@ -484,7 +484,7 @@ fn case15_original_creation_rejection_allows_only_reviewed_once_retry() {
         &sessions.join("missing"),
     )
     .unwrap();
-    assert!(notice.contains("root 검토"), "{notice}");
+    assert!(notice.contains("root review"), "{notice}");
     assert!(c18_snapshot(&fixture.canonical).0 == rejected);
     let payload = review_payload(&fixture, "RetryStage", "NotStarted");
     submit_review(&fixture, &payload, "creation-rejected-retry").unwrap();
@@ -832,7 +832,7 @@ fn case15_actual_completion_without_final_requires_root_review_before_retry() {
         &sessions,
     )
     .unwrap();
-    assert!(notice.contains("종료 증거") && notice.contains("root 검토"), "{notice}");
+    assert!(notice.contains("termination evidence") && notice.contains("root review"), "{notice}");
     let (observed, same) = c18_snapshot(&fixture.canonical);
     assert_eq!(same, state);
     assert_eq!(observed.len(), before.len() + 2);
@@ -1163,7 +1163,7 @@ fn case15_native_followup_uses_its_actual_pre_and_new_completed_turn() {
     ]);
     write_jsonl(&parent_path, &parent);
     let final_text = format!(
-        "{}\n원래 담당의 보완된 최종 결과\n",
+        "{}\nImproved final result from the original actor\n",
         first.bound().reservation().injection().delegated_return_correlation_line()
     );
     let mut lines: Vec<Value> = fs::read_to_string(&child)
@@ -1184,7 +1184,7 @@ fn case15_native_followup_uses_its_actual_pre_and_new_completed_turn() {
         &sessions,
     )
     .unwrap();
-    assert!(notice.contains("편입했습니다"), "{notice}");
+    assert!(notice.contains("incorporated"), "{notice}");
     let (after, same) = c18_snapshot(&fixture.canonical);
     assert_eq!(same, state);
     assert_eq!(after.len(), before.len() + 2);
@@ -1490,7 +1490,7 @@ fn case15_stage7_retry_preserves_strict_input_and_stage8_fail_pass_cutoff() {
     let packet: Value = serde_json::from_str(text).unwrap();
     let mut presentation = "XAVI_STAGE9_DEVELOPER_PRESENTATIONS_V3\nFORMAT_IDENTIFIER\txavi.developer-presentation.v3\nLOCALE\ten-US\n".to_owned();
     for entry in 1..=packet["entry_count"].as_u64().unwrap() {
-        presentation.push_str(&format!("PRESENTATION\nENTRY\t{entry}\nTRANSFORMATION_STATUS\tAVAILABLE\nONE_LINE_SUMMARY_KO\t원래 기록을 보존했다.\nWORK_PERFORMED_KO\tFailed와 재시도 결과를 확인했다.\nRATIONALE_KO\t정확한 근거를 사용했다.\nRESULT_AND_IMPACT_KO\tReporting 기준점을 Unchanged했다.\nVERIFICATION_KO\t저장 결과를 대조했다.\nREMAINING_AND_NEXT_KO\t게시와 종료를 확인한다.\nUNAVAILABLE_REASON\t-\nEND_PRESENTATION\n"));
+        presentation.push_str(&format!("PRESENTATION\nENTRY\t{entry}\nTRANSFORMATION_STATUS\tAVAILABLE\nONE_LINE_SUMMARY_KO\tPreserved the original records.\nWORK_PERFORMED_KO\tChecked the failure and retry results.\nRATIONALE_KO\tUsed exact evidence.\nRESULT_AND_IMPACT_KO\tPreserved the reporting cutoff.\nVERIFICATION_KO\tCompared the stored results.\nREMAINING_AND_NEXT_KO\tCheck publication and termination.\nUNAVAILABLE_REASON\t-\nEND_PRESENTATION\n"));
     }
     presentation.push_str("XAVI_STAGE9_DEVELOPER_PRESENTATIONS_END_V3");
     let reporter = reserve_current(
@@ -1513,7 +1513,7 @@ fn case15_stage7_retry_preserves_strict_input_and_stage8_fail_pass_cutoff() {
         ];
         let input = if command == "final-close" {
             args.extend(["--rationale".into(), "reviewed the published recovery evidence".into()]);
-            "원래 Failed와 재시도를 보존하고 새 Verification results를 게시했다.".as_bytes().to_vec()
+            "Preserved the original failure and retry, and published the new verification results.".as_bytes().to_vec()
         } else {
             Vec::new()
         };

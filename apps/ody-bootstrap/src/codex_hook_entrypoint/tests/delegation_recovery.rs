@@ -456,7 +456,7 @@ fn case13_trace_legacy_recovery_has_no_active_cleanup_command_or_followup_permis
         assert_eq!(denied["hookSpecificOutput"]["permissionDecision"], "deny");
         if tool == "followup_task" {
             assert!(
-                denied["systemMessage"].as_str().unwrap().contains("최신 최종 반환에 대한 검토")
+                denied["systemMessage"].as_str().unwrap().contains("review of the latest final return")
             );
         }
     }

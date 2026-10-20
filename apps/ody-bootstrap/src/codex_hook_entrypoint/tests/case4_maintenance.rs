@@ -131,10 +131,10 @@ fn case4_notice_pairs_the_actual_call_and_decision_and_suppresses_replay() {
         "hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"protected-call",
         "tool_input":{"command":"/opt/bin/ody protected-cycle judge --admission-token private-one-use-value"}}).to_string()).unwrap();
     let denied = CodexHookResponse::DenyPreTool { reason: "existing denial".to_owned() }
-        .with_notice("활동 기록 Failed");
+        .with_notice("Activity logging failed");
     let notice = super::super::activity_trace::tool_notice(&control_input, &denied, None).unwrap();
     assert!(notice.lines().next().unwrap().contains("Blocked before execution"));
-    assert!(notice.contains("judge") && notice.contains("활동 기록 Failed"));
+    assert!(notice.contains("judge") && notice.contains("Activity logging failed"));
     assert!(!notice.contains("private-one-use-value"));
     let directory = TestDirectory::new();
     let fixture = seed_stage8_bound_fixture(&directory.0);
@@ -149,7 +149,7 @@ fn case4_notice_pairs_the_actual_call_and_decision_and_suppresses_replay() {
         "Bash",
         "cargo test",
         "case4-denied-build",
-        "수신 작업 폴더:",
+        "Receiving work directory:",
         "Decision: Denied before execution",
         "WrongActor",
     ] {

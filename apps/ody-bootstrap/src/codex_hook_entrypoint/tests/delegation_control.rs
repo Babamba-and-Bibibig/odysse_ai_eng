@@ -12,7 +12,7 @@ fn case5_queue_message_denies_formal_session_turns() {
     let view = DelegatedLifecycleService::project_snapshot(&records, state).unwrap();
     let target = view.runtime_agent_id().unwrap();
     let recovery = json!({"session_id":"session-old", "turn_id":"new-owner-turn",
-        "hook_event_name":"UserPromptSubmit", "prompt":format!("확인 후 {FORMAL_CYCLE_RECOVERY_MARKER} 이어가자")});
+        "hook_event_name":"UserPromptSubmit", "prompt":format!("After checking, let's continue {FORMAL_CYCLE_RECOVERY_MARKER}")});
     let response = activity_trace::c13_hook(&fixture, recovery.clone());
     assert!(!response.to_string().contains("\"decision\":\"block\""), "{response}");
     let recovered = c18_snapshot(&fixture.canonical);
@@ -56,7 +56,7 @@ fn case5_queue_message_denies_maintenance_delegation_without_canonical_read() {
     fs::create_dir(&journal).unwrap();
     let output = activity_trace::c13_hook(&fixture, event.clone());
     assert_eq!(output["hookSpecificOutput"]["permissionDecision"], "deny", "{output}");
-    assert!(output["systemMessage"].as_str().unwrap().contains("일반모드"));
+    assert!(output["systemMessage"].as_str().unwrap().contains("normal mode"));
     fs::remove_dir(journal).unwrap();
     let mut followup = event;
     followup["tool_name"] = json!("followup_task");
@@ -108,7 +108,7 @@ fn case15_active_delegation_control_boundary() {
         let rows =
             SqliteRawEvidenceReader::open_read_only(&path).unwrap().list_cycle("cycle-1").unwrap();
         assert!(rows.iter().any(|row| row.summary == "PreToolUse interrupt_agent"));
-        assert!(rows.iter().any(|row| row.body.contains("실제 최종 반환까지 기다려야 합니다")));
+        assert!(rows.iter().any(|row| row.body.contains("wait for the actual final return")));
         fs::create_dir(path.with_extension("sqlite3-journal")).unwrap();
         for name in ["interrupt_agent", "send_message"] {
             let raw = json!({"session_id":"session-old", "turn_id":"turn-stage4-owner",
@@ -120,7 +120,7 @@ fn case15_active_delegation_control_boundary() {
                 true,
                 "{output}"
             );
-            assert!(output["systemMessage"].as_str().unwrap().contains("활동 기록 Failed"));
+            assert!(output["systemMessage"].as_str().unwrap().contains("Activity logging failed"));
             assert!(!output.to_string().contains("not-stored"));
         }
         assert_eq!(c21_f_bytes(&fixture), before);

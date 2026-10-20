@@ -2414,11 +2414,11 @@ mod tests {
     fn result_attempt(stage: u8, order: u64, detail: Option<&str>) -> AttemptTimeline {
         let evidence = ReportEvidence::observed("internal projection notice", reference(order, &format!("result-{order}"))).unwrap();
         let presentation = detail.map(|detail| DeveloperPresentationV1::available(
-            vec![evidence.clone()], "요약", "작업", "근거", detail, "Verification", "다음",
+            vec![evidence.clone()], "Summary", "Work", "Evidence", detail, "Verification", "Next",
         ).unwrap());
         let decision = OrchestraDecisionV1::new(
             if stage == 5 { JudgmentKind::AcceptedForReview } else { JudgmentKind::AcceptedForTest },
-            "채택", NextDecision::Enter(if stage == 5 { CanonicalStage::Review } else { CanonicalStage::Verification }),
+            "Accepted", NextDecision::Enter(if stage == 5 { CanonicalStage::Review } else { CanonicalStage::Verification }),
             evidence.reference().unwrap().clone(),
         ).unwrap();
         let exchange = OrchestrationExchange::new(evidence.clone(), evidence.clone(), evidence.clone(),
@@ -2441,27 +2441,27 @@ mod tests {
 
     #[test]
     fn cycle_result_keeps_implementation_and_all_later_corrections() {
-        for middle in [None, Some("오류 처리 보완")] {
-            let mut corrections = vec![result_attempt(7, 2, Some("이전 구현의 보완"))];
+        for middle in [None, Some("Improved error handling")] {
+            let mut corrections = vec![result_attempt(7, 2, Some("Improvement to the previous implementation"))];
             if let Some(detail) = middle { corrections.push(result_attempt(7, 8, Some(detail))); }
-            corrections.push(result_attempt(7, 10, Some("Added 변경 None")));
-            let summary = result_summary(vec![result_attempt(5, 1, Some("이전 구현")), result_attempt(5, 5, Some("기능 구현"))], corrections);
+            corrections.push(result_attempt(7, 10, Some("No additional changes")));
+            let summary = result_summary(vec![result_attempt(5, 1, Some("Previous implementation")), result_attempt(5, 5, Some("Feature implementation"))], corrections);
             let mut output = String::new();
             write_cycle_human_summary(&mut output, None, &summary).unwrap();
-            let expected = if middle.is_some() { "[Implementation] 기능 구현\n[Follow-up correction] 오류 처리 보완\n[Follow-up correction] Added 변경 None" }
-                else { "[Implementation] 기능 구현\n[Follow-up correction] Added 변경 None" };
+            let expected = if middle.is_some() { "[Implementation] Feature implementation\n[Follow-up correction] Improved error handling\n[Follow-up correction] No additional changes" }
+                else { "[Implementation] Feature implementation\n[Follow-up correction] No additional changes" };
             assert!(output.contains(&format!("\"detail\":{}", json_string(expected))));
             assert!(output.contains("\"source\":\"accepted-stage-results\""));
             let mut result = String::new();
             write_accepted_stage_results(&mut result, None, &summary).unwrap();
-            assert!(!result.contains("이전 구현의 보완"));
-            assert!(!result.contains("이전 구현"));
+            assert!(!result.contains("Improvement to the previous implementation"));
+            assert!(!result.contains("Previous implementation"));
             assert_eq!(result.matches("\"source_reference\":").count(), if middle.is_some() { 3 } else { 2 });
             assert!(result.contains("\"record_id\":\"result-5\""));
             assert!(result.contains("\"record_id\":\"result-10\""));
         }
         for (implementation, correction, availability) in [
-            (None, None, "unavailable"), (Some("구현"), None, "partial"), (None, Some("보완"), "partial"),
+            (None, None, "unavailable"), (Some("Implementation"), None, "partial"), (None, Some("Improvement"), "partial"),
         ] {
             let summary = result_summary(vec![result_attempt(5, 5, implementation)], vec![result_attempt(7, 7, correction)]);
             let mut output = String::new();
@@ -2477,7 +2477,7 @@ mod tests {
         use ody_domain::project_history::ReportableStageV1;
         let catalog = result_attempt(5, 5, None);
         let decision = latest_attempt_judgment(&catalog).unwrap();
-        let owner = result_attempt(5, 5, Some("구현")).with_fragment_role(AttemptFragmentRoleV1::Authority(
+        let owner = result_attempt(5, 5, Some("Implementation")).with_fragment_role(AttemptFragmentRoleV1::Authority(
             AttemptAuthorityV1::new(CYCLE_ID, ReportableStageV1::Stage5, nz(5), "owner",
                 vec!["owner".into()], decision.source_reference().clone()).unwrap(),
         ));
@@ -2510,14 +2510,14 @@ mod tests {
             let mut output = String::new();
             write_accepted_stage_results(&mut output, Some(&report), &summary).unwrap();
             assert!(output.contains(&format!("\"availability\":\"{expected}\"")), "{output}");
-            if expected == "observed" { assert!(output.contains("[Implementation] 구현")); }
+            if expected == "observed" { assert!(output.contains("[Implementation] Implementation")); }
             else { assert!(output.contains("\"detail\":null")); }
         }
-        let only_correction = result_summary(Vec::new(), vec![result_attempt(7, 7, Some("보완"))]);
+        let only_correction = result_summary(Vec::new(), vec![result_attempt(7, 7, Some("Improvement"))]);
         let mut output = String::new();
         write_accepted_stage_results(&mut output, Some(&report), &only_correction).unwrap();
         assert!(output.contains("[Implementation] No accepted implementation summary evidence."));
-        assert!(output.contains("[Follow-up correction] 보완"));
+        assert!(output.contains("[Follow-up correction] Improvement"));
         assert_eq!(output.matches("\"source_reference\":").count(), 1);
     }
 

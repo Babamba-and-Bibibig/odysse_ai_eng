@@ -408,7 +408,7 @@ fn stored_return_judgment_requires_current_head_and_empty_stdin() {
     let stale = judgment(&h, source);
     let store = h.store();
     let lock = store.try_cycle_control_lock().unwrap();
-    let (raw, response) = h.prompt("turn-supplement", "반환 내용은 Unchanged하고 이 조건도 확인해.");
+    let (raw, response) = h.prompt("turn-supplement", "Keep the return unchanged and check this condition too.");
     assert!(
         response["hookSpecificOutput"]["additionalContext"].as_str().unwrap().contains("deferred"),
         "{response}"
@@ -478,7 +478,7 @@ fn continuation_retires_only_old_pending_and_never_retries_started_effects() {
             }
             let previous_path = store.admissions_directory().join(format!("{id}.{effect}.json"));
             let previous_bytes = fs::read(&previous_path).unwrap();
-            let (raw, response) = h.prompt(turn, "판단 전에 이 보충 입력도 연결해.");
+            let (raw, response) = h.prompt(turn, "Attach this supplementary input before judging.");
             let connected = c18_snapshot(&h.fixture.canonical);
             assert_eq!(connected.0.len(), before.len() + 1, "{effect}/{turn}: {response}");
             assert_eq!(&connected.0[..before.len()], before.as_slice());
@@ -542,8 +542,8 @@ fn clarification_observation_selection_and_judgment_have_separate_authority() {
     let mut selected_raw = Vec::new();
     let mut selected_digest = String::new();
     for (turn, text) in [
-        ("turn-question", "어떤 답변이 필요한 상태야?"),
-        ("turn-answer", "지정한 API와 모델로 진행해."),
+        ("turn-question", "What answer is needed right now?"),
+        ("turn-answer", "Proceed with the specified API and model."),
     ] {
         let (raw, response) = h.prompt(turn, text);
         let context: Value = serde_json::from_str(
@@ -702,7 +702,7 @@ fn delayed_clarification_keeps_raw_input_but_requires_a_fresh_selection() {
     let store = h.store();
     let lock = store.try_cycle_control_lock().unwrap();
     let (raw, response) =
-        h.prompt("turn-delayed-answer", "입력이 보류돼도 이 원문으로 답변을 선택해.");
+        h.prompt("turn-delayed-answer", "Select the answer using this original text even if input attachment is deferred.");
     let context: Value =
         serde_json::from_str(response["hookSpecificOutput"]["additionalContext"].as_str().unwrap())
             .unwrap();

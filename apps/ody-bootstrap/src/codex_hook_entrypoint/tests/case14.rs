@@ -89,61 +89,66 @@ fn case14_duplicate_agent_is_rejected_before_execution_and_corrected_dispatch_re
 fn case14_verification_dispatch_delivers_execution_guidance_and_preserves_replay() {
     use ody_domain::canonical_delegation::read_delegated_prompt_fields;
 
-    let directory = TestDirectory::new();
-    let fixture = seed_report_fixture_until(&directory.0, None, false, true);
-    let args = [
-        "dispatch", "--db", fixture.canonical.to_str().unwrap(), "--cycle-id", "cycle-1",
-        "--record-id", "case14-verification-injection", "--dispatch-id", "case14-verification",
-        "--logical-agent-id", "test", "--purpose", "Run the approved focused verification",
-        "--repo-root", fixture.bootstrap_root.to_str().unwrap(),
-    ].map(str::to_owned);
-    let work = br#"{"instructions":"Run the approved focused check","required_checks":["focused"],"verification_evidence_files":["execution/result.json"]}"#;
-    crate::canonical_cycle_entrypoint::run_protected(&args, work.to_vec()).unwrap();
-    let (records, _) = c18_snapshot(&fixture.canonical);
-    let injection = CompleteDelegatedInjection::decode(records.last().unwrap().source().payload()).unwrap();
-    assert!(injection.exact_prompt().starts_with(b"ODY_DELEGATED_PROMPT_V4\n"));
-    let fields = read_delegated_prompt_fields(injection.exact_prompt()).unwrap();
-    let cautions = fields.iter().find(|(key, _)| *key == "cautions").unwrap().1;
-    for required in [
-        "preserve structured results in the same tool execution",
-        "compare identities and hashes inside tool code",
-        "never reconstruct raw bytes from model-visible tool output",
-        "wait on its existing native session for completion or the next required checkpoint",
-        "not the root-only starter/00-05 startup",
-        "outer 60000ms, exec_command 30000ms, empty write_stdin 50000ms",
-        "do not nest subsecond functions.wait polling",
-        "do not add unrequested product README/status/history synchronization",
-        "host Bash hook may omit",
-        "prepare and use the exact current attempt",
-        "request the required host execution permission up front",
-        "one bounded verification driver at a fixed path",
-        "prefix_rule limited to the interpreter and exact driver path",
-        "preserves the first-failure stop and live-review checkpoints",
-        "intended product URL and verification session",
-        "when using CDP, select an explicit target",
-        "other browser protocols use their own session or page identity",
-        "observe the destination document or same-document transition",
-        "an existing heading or fixed delay is not readiness evidence",
-        "keep live-review stdin open through the native session",
-        "EOF before or during required review is missing input, never a passed checkpoint",
-        "retain the closed-input state so pending and subsequent review waits fail",
-        "reject pending and subsequent protocol requests",
-        "propagate that failure to active and subsequent review waits",
-        "preserve partial check results before owned cleanup",
-        "handle these events throughout the connection lifetime",
-        "do not add elapsed-time expiry for execution authority, approval or review input",
+    for work in [
+        r#"{"instructions":"Run the approved Rust and file checks","required_checks":["focused"],"verification_evidence_files":["execution/result.json"]}"#.as_bytes(),
+        r#"{"instructions":"Run the approved browser check using the supplied driver","required_checks":["browser"],"verification_evidence_files":["execution/result.json"]}"#.as_bytes(),
     ] {
-        assert!(cautions.contains(required), "worker prompt omitted: {required}");
-        assert_eq!(cautions.matches(required).count(), 1);
+        let directory = TestDirectory::new();
+        let fixture = seed_report_fixture_until(&directory.0, None, false, true);
+        let args = [
+            "dispatch", "--db", fixture.canonical.to_str().unwrap(), "--cycle-id", "cycle-1",
+            "--record-id", "case14-verification-injection", "--dispatch-id", "case14-verification",
+            "--logical-agent-id", "test", "--purpose", "Run the approved focused verification",
+            "--repo-root", fixture.bootstrap_root.to_str().unwrap(),
+        ].map(str::to_owned);
+        crate::canonical_cycle_entrypoint::run_protected(&args, work.to_vec()).unwrap();
+        let (records, _) = c18_snapshot(&fixture.canonical);
+        let injection = CompleteDelegatedInjection::decode(records.last().unwrap().source().payload()).unwrap();
+        assert!(injection.exact_prompt().starts_with(b"ODY_DELEGATED_PROMPT_V4\n"));
+        let fields = read_delegated_prompt_fields(injection.exact_prompt()).unwrap();
+        let cautions = fields.iter().find(|(key, _)| *key == "cautions").unwrap().1;
+        for required in [
+            "preserve structured results in the same tool execution",
+            "compare identities and hashes inside tool code",
+            "never reconstruct raw bytes from model-visible tool output",
+            "wait on its existing native session for completion or the next required checkpoint",
+            "not the root-only starter/00-05 startup",
+            "outer 60000ms, exec_command 30000ms, empty write_stdin 50000ms",
+            "do not nest subsecond functions.wait polling",
+            "do not add unrequested product README/status/history synchronization",
+            "host Bash hook may omit",
+            "the current verification worker may prepare and use the exact current attempt's declared tmp/runtime directories and parents of declared evidence files",
+            "request the required host execution permission up front",
+            "only when the approved work includes browser verification",
+            "skills/ody_skills/references/browser-verification.md",
+            "keep live-review stdin open through the native session",
+            "EOF before or during required review is missing input, never a passed checkpoint",
+            "retain the closed-input state so pending and subsequent review waits fail",
+            "do not add elapsed-time expiry for execution authority, approval or review input",
+        ] {
+            assert!(cautions.contains(required), "worker prompt omitted: {required}");
+            assert_eq!(cautions.matches(required).count(), 1);
+        }
+        let browser = include_str!("../../../../../skills/ody_skills/references/browser-verification.md");
+        let starter = include_str!("../../../../../ody_doc/sub_agent/test/starter.md");
+        assert!(starter.contains("If there is no browser verification, do not read that detailed guide"));
+        assert!(starter.contains("skills/ody_skills/references/browser-verification.md"));
+        for detail in ["CDP", "viewport", "one bounded verification driver at a fixed path",
+                       "prefix_rule limited to the interpreter and exact driver path",
+                       "pending and subsequent protocol requests"] {
+            assert!(!cautions.contains(detail), "non-browser prompt contains browser detail: {detail}");
+            assert!(!starter.contains(detail), "common starter contains browser detail: {detail}");
+            assert!(browser.contains(detail), "conditional browser reference omitted: {detail}");
+        }
+        // TMPDIR appears in both the concrete environment and the authorized runtime path list.
+        assert!(cautions.contains(".xavi/validation/cycle-1/stage8-attempt8/tmp"));
+        let stop = fields.iter().find(|(key, _)| *key == "stop_criteria").unwrap().1;
+        assert!(stop.contains("inspect completion and exit_code before any dependent action"));
+        assert!(stop.contains("never pass a checkpoint"));
+        assert!(!fields.iter().any(|(key, _)| *key == "orchestra_plan"));
+        crate::canonical_cycle_entrypoint::run_protected(&args, work.to_vec()).unwrap();
+        assert_eq!(c18_snapshot(&fixture.canonical).0, records, "exact replay must preserve stored bytes");
     }
-    // TMPDIR appears in both the concrete environment and the authorized runtime path list.
-    assert!(cautions.contains(".xavi/validation/cycle-1/stage8-attempt8/tmp"));
-    let stop = fields.iter().find(|(key, _)| *key == "stop_criteria").unwrap().1;
-    assert!(stop.contains("inspect completion and exit_code before any dependent action"));
-    assert!(stop.contains("never pass a checkpoint"));
-    assert!(!fields.iter().any(|(key, _)| *key == "orchestra_plan"));
-    crate::canonical_cycle_entrypoint::run_protected(&args, work.to_vec()).unwrap();
-    assert_eq!(c18_snapshot(&fixture.canonical).0, records, "exact replay must preserve stored bytes");
 }
 
 #[test]
@@ -257,7 +262,7 @@ fn case15_unlinked_root_stop_waits_for_input_but_connected_questions_keep_work_a
     }
     let question = c13_hook(&fixture, json!({
         "session_id":"session-old", "turn_id":"received-status-question",
-        "hook_event_name":"UserPromptSubmit", "prompt":"현재 진행 상황을 알려줘",
+        "hook_event_name":"UserPromptSubmit", "prompt":"Tell me the current progress",
     }));
     assert!(question.get("decision").is_none(), "{question}");
     let after_question = c21_f_bytes(&fixture);
@@ -290,12 +295,12 @@ fn case14_delivered_cycle_release_preserves_followup_work_and_allows_maintenance
     let before = c21_f_bytes(&terminal.hook);
     let end = serde_json::to_vec(&serde_json::json!({
         "session_id":"session-old", "turn_id":"later-maintenance-turn",
-        "hook_event_name":"UserPromptSubmit", "prompt":"종료하면 문서 Correction해줘, job_cycle end) 이어서 진행해",
+        "hook_event_name":"UserPromptSubmit", "prompt":"After ending, edit the documents, job_cycle end) then continue",
     }))
     .unwrap();
     let output = String::from_utf8(run_waiting_recovery_prompt(&terminal.hook, &end)).unwrap();
-    assert!(output.contains("Unchanged보수 모드"), "{output}");
-    assert!(output.contains("후속 작업"), "{output}");
+    assert!(output.contains("maintenance"), "{output}");
+    assert!(output.contains("follow-up work"), "{output}");
     assert!(!output.contains("final_user_summary_json"), "{output}");
     assert!(!output.contains("Reply to the user with exactly"), "{output}");
     let after = c21_f_bytes(&terminal.hook);
@@ -345,7 +350,7 @@ fn case14_delivered_cycle_release_preserves_followup_work_and_allows_maintenance
         })).unwrap();
         let response: serde_json::Value = serde_json::from_slice(&run_waiting_recovery_prompt(&terminal.hook, &raw)).unwrap();
         assert_eq!(response["hookSpecificOutput"]["permissionDecision"], "deny", "{response}");
-        assert!(response["systemMessage"].as_str().unwrap().contains("일반모드"));
+        assert!(response["systemMessage"].as_str().unwrap().contains("normal mode"));
     }
     for name in ["spawn_agent", "followup_task", "send_message", "interrupt_agent", "wait_agent", "list_agents", "collaborationwait_agent", "collaboration_list_agents"] {
         let raw = serde_json::to_vec(&json!({
@@ -356,7 +361,7 @@ fn case14_delivered_cycle_release_preserves_followup_work_and_allows_maintenance
         })).unwrap();
         let response: serde_json::Value = serde_json::from_slice(&run_waiting_recovery_prompt(&terminal.hook, &raw)).unwrap();
         assert_eq!(response["hookSpecificOutput"]["permissionDecision"], "deny", "{name}: {response}");
-        assert!(response["systemMessage"].as_str().unwrap().contains("하위 에이전트"));
+        assert!(response["systemMessage"].as_str().unwrap().contains("Sub-agents"));
     }
     let child = serde_json::to_vec(&json!({
         "session_id":"session-old", "turn_id":"old-child-turn", "agent_id":"old-child",
@@ -377,7 +382,7 @@ fn case14_delivered_cycle_release_preserves_followup_work_and_allows_maintenance
     for event in ["SessionStart", "UserPromptSubmit", "Stop"] {
         let raw = serde_json::to_vec(&json!({
             "session_id":"session-old", "turn_id":"later-maintenance-turn",
-            "hook_event_name":event, "prompt":"Ody Unchanged보수", "source":"startup", "stop_hook_active":false,
+            "hook_event_name":event, "prompt":"Ody maintenance", "source":"startup", "stop_hook_active":false,
         })).unwrap();
         assert_continue_response(&run_waiting_recovery_prompt(&terminal.hook, &raw), &raw);
     }
@@ -428,7 +433,7 @@ fn case14_cycle_scope_allows_only_current_root_case_additions_and_common_documen
                 "tool_use_id":format!("scope-{agent:?}-{tool}-{denied}-{}",input), "tool_input":input,
             }));
             assert_eq!(response["hookSpecificOutput"]["permissionDecision"] == "deny", denied, "{response}");
-            if denied { assert!(response["systemMessage"].as_str().unwrap().contains("작업싸이클")); }
+            if denied { assert!(response["systemMessage"].as_str().unwrap().contains("Job cycle")); }
         }
     }
     for (session, agent, denied) in [
@@ -470,7 +475,7 @@ fn case14_cycle_scope_allows_only_current_root_case_additions_and_common_documen
                 "hook_event_name":"PreToolUse", "tool_name":tool,
                 "tool_use_id":format!("case23-dialogue-{agent:?}-{tool}"),
                 "tool_input":if tool == "collaboration.wait_agent" { json!({"timeout_ms":180000}) }
-                    else { json!({"questions":[{"title":"작업 범위를 확인합니다."}]}) },
+                    else { json!({"questions":[{"title":"Confirm the work scope."}]}) },
             }));
             assert_eq!(response["hookSpecificOutput"]["permissionDecision"] == "deny", agent.is_some(), "{response}");
         }
@@ -502,7 +507,7 @@ fn case14_undelivered_terminal_still_requires_its_exact_frozen_summary() {
     let terminal = seed_c21_f_final_close_fixture(&directory.0, "case14-undelivered", INSTALLATION);
     let end = serde_json::to_vec(&serde_json::json!({
         "session_id":"session-old", "turn_id":"later-end-turn",
-        "hook_event_name":"UserPromptSubmit", "prompt":"job_cycle end) 현재 결과를 보존해줘",
+        "hook_event_name":"UserPromptSubmit", "prompt":"job_cycle end) Preserve the current results",
     }))
     .unwrap();
     let output = String::from_utf8(run_waiting_recovery_prompt(&terminal.hook, &end)).unwrap();

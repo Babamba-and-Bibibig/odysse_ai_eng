@@ -1524,46 +1524,15 @@ fn delegated_execution_contract(
              a timestamp written before submitting a command is a request timestamp, not proof \
              of approval or process start; environment assignments and output redirections can \
              require approval of the complete shell command even when the program prefix was \
-             approved; for approved browser checks across viewports or languages, prepare one \
-             bounded verification driver at a fixed path inside the declared current runtime; \
-             configure child cwd, TMPDIR, raw capture and owned server/browser cleanup inside \
-             that driver; retain the required cd to ProjectRoot, then invoke the interpreter \
-             and exact driver path without outer environment assignments or redirections; \
-             request required host permission with prefix_rule limited to the interpreter and \
-             exact driver path, never a broad shell or interpreter prefix; reuse that approved \
-             invocation for the same authorized scope instead of changing the command for \
-             every viewport, language or output file; host approval remains separate and \
-             required, and expanded scope needs its own permission; a bounded driver executes \
-             only the approved checks, preserves the first-failure stop and live-review \
-             checkpoints, and is not a general E2E harness or a measurement-only wrapper; \
-             bind browser checks to the intended product URL and verification session; \
-             when using CDP, select an explicit target, never the first page returned; \
-             other browser protocols use their own session or page identity; \
-             after navigation or reload, observe the destination document or same-document \
-             transition and required app readiness before asserting URL, language or focus; \
-             an existing heading or fixed delay is not readiness evidence; \
-             reuse a supplied or previously inspected verification driver and correct only the \
-             confirmed failed capture/assertion in a new authorized attempt; do not rewrite an \
-             already understood driver or repeat valid PASS checks; for screenshots keep the \
-             viewport fixed, observe settled scrolling and recompute coordinates in that same \
-             viewport before capture; prefer consecutive viewport images when content is taller \
-             than the viewport instead of a long clip using stale coordinates; define required \
-             content from its first heading to its last required text or caption, excluding empty \
-             section padding from visibility assertions; directly inspect all required images \
-             for missing or clipped content, since DOM bounds alone do not prove image coverage; \
+             approved; only when the approved work includes browser verification, first read \
+             skills/ody_skills/references/browser-verification.md under BootstrapRoot; \
+             that reference supplies browser preparation, capture and connection guidance; \
              keep live-review stdin open through the native session, using tty when required; \
              EOF before or during required review is missing input, never a passed checkpoint; \
              retain the closed-input state so pending and subsequent review waits fail; \
-             on unexpected browser disconnect, connection close/error or owned browser exit, \
-             reject pending and subsequent protocol requests; \
-             propagate that failure to active and subsequent review waits; \
-             preserve partial check results before owned cleanup; \
-             handle these events throughout the connection lifetime, \
-             not only during open; distinguish expected cleanup from verification failure; \
              do not add elapsed-time expiry for execution authority, approval or review input; \
-             use platform-correct keyboard events and verify focus; \
-             derive assertions from approved behavior, not incidental wording or exact animated \
-             scroll coordinates; accept equivalent valid producer forms (for example clone && cd \
+             derive assertions from approved behavior, not incidental wording; \
+             accept equivalent valid producer forms (for example clone && cd \
              versus separate shell lines) while checking the required command order; \
              distinguish helper errors from actual product failures; \
              reuse the declared preparation and prior unchanged baselines; compare identities \

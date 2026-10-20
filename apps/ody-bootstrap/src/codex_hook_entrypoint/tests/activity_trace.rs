@@ -330,10 +330,10 @@ fn case13_trace_formal_root_child_calls_replay_and_casual_exclusion() {
         }
         let output: Value =
             serde_json::from_slice(&run_waiting_recovery_prompt(&fixture, &original)).unwrap();
-        assert!(!output.to_string().contains("활동 기록 Failed"));
+        assert!(!output.to_string().contains("Activity logging failed"));
         if name == "Bash" {
             let notice = output["systemMessage"].as_str().unwrap();
-            assert!(notice.contains("명령 Failed: 반환된 종료 코드 1")
+            assert!(notice.contains("Command failed: returned exit code 1")
                 && notice.contains("Bash") && notice.contains(call));
             assert_eq!(output.as_object().unwrap().len(), 1);
         } else if (name == "collaborationfollowup_task" || name == "collaborationsend_message")
@@ -342,7 +342,7 @@ fn case13_trace_formal_root_child_calls_replay_and_casual_exclusion() {
             assert_eq!(output["hookSpecificOutput"]["permissionDecision"], "deny");
         } else if call == "trace-send-error" {
             let notice = output["systemMessage"].as_str().unwrap();
-            assert!(notice.contains("collaborationsend_message 오류 결과 수신")
+            assert!(notice.contains("collaborationsend_message error result received")
                 && notice.contains(call) && notice.contains("Orchestrator"));
             assert_eq!(output.as_object().unwrap().len(), 1);
         } else {
@@ -358,7 +358,7 @@ fn case13_trace_formal_root_child_calls_replay_and_casual_exclusion() {
             assert_eq!(replay, output, "changed raw input has a separate receipt");
         } else {
             assert!(
-                !replay.to_string().contains("활동 기록 Failed"),
+                !replay.to_string().contains("Activity logging failed"),
                 "changed actual input has its own immutable receipt"
             );
         }
@@ -370,7 +370,7 @@ fn case13_trace_formal_root_child_calls_replay_and_casual_exclusion() {
     let message_denials = rows
         .iter()
         .filter(|row| {
-            row.kind_raw == "XaviPreToolDecision" && row.body.contains("Ody send_message 거부")
+            row.kind_raw == "XaviPreToolDecision" && row.body.contains("Ody send_message denied")
         })
         .collect::<Vec<_>>();
     assert_eq!(message_denials.len(), 6);
@@ -441,7 +441,7 @@ fn case13_trace_formal_root_child_calls_replay_and_casual_exclusion() {
             let output: Value =
                 serde_json::from_slice(&run_waiting_recovery_prompt(&fixture, &raw)).unwrap();
             assert!(output.get("decision").is_none() && output.get("continue").is_none());
-            assert!(!output.to_string().contains("활동 기록 Failed"));
+            assert!(!output.to_string().contains("Activity logging failed"));
         }
         let rows =
             SqliteRawEvidenceReader::open_read_only(&path).unwrap().list_cycle("cycle-1").unwrap();
@@ -610,7 +610,7 @@ fn case6_scoped_tool_receipts_survive_turn_attachment_without_granting_authority
     assert_eq!(denied["hookSpecificOutput"]["permissionDecision"], "deny");
     assert_eq!(c21_f_bytes(&fixture), before);
     c13_hook(&fixture, json!({"session_id":"session-old", "turn_id":"turn-delayed-trace",
-        "hook_event_name":"UserPromptSubmit", "prompt":"현재 진행 상황을 알려줘"}));
+        "hook_event_name":"UserPromptSubmit", "prompt":"Tell me the current progress"}));
     let attached = read();
     for raw in received {
         assert_eq!(c13_hook(&fixture, raw), json!({}));
@@ -646,7 +646,7 @@ fn case6_outside_workspace_is_observed_without_formal_authority() {
     for event in ["UserPromptSubmit", "SessionStart", "Stop", "PreCompact", "PostCompact",
         "PermissionRequest", "Interrupt"] {
         let raw = json!({"session_id":"outside-session", "turn_id":"turn-stage4-owner",
-            "hook_event_name":event, "cwd":directory.repository(), "source":"startup", "prompt":"현재 상태를 알려줘",
+            "hook_event_name":event, "cwd":directory.repository(), "source":"startup", "prompt":"Tell me the current status",
             "stop_hook_active":false,"last_assistant_message":"ordinary response", "trigger":"auto",
             "tool_name":"Bash","tool_input":{"command":"cargo test"}});
         let response = c13_hook(&fixture, raw);
@@ -842,7 +842,7 @@ fn case13_followup_review_dispatch_return_and_latest_judgment() {
     let bound_view =
         DelegatedLifecycleService::project_snapshot(&bound_records, bound_state).unwrap();
     let blocked_text = format!(
-        "{}\n필수 입력이 없습니다: 대상 파일 경로가 필요합니다. 수행한 작업은 Approved scope 확인뿐입니다.",
+        "{}\nEssential input is missing: the target file path is required. The only work performed was checking the approved scope.",
         bound_view.injection().unwrap().delegated_return_correlation_line()
     );
     let stop = c18_subagent_raw(
@@ -1202,7 +1202,7 @@ fn case13_followup_failed_post_is_recorded_and_does_not_reopen_dispatch() {
     post["hook_event_name"] = json!("PostToolUse");
     post["tool_response"] = json!({"isError":true,"error":"actual provider transmission error"});
     let response = c13_hook(&fixture, post.clone());
-    assert!(response.to_string().contains("전송 Failed를 기록"), "{response}");
+    assert!(response.to_string().contains("delivery failure recorded"), "{response}");
     let after = c18_snapshot(&fixture.canonical);
     assert_eq!(after.1, state);
     let DurableDelegatedLifecycleView::FollowupPending(pending) =
@@ -1324,7 +1324,7 @@ fn case6_stage8_bound_child_can_verify_but_cannot_write_and_root_cannot_substitu
     assert_eq!(root_response["hookSpecificOutput"]["permissionDecision"], "deny");
     assert!(root_response.to_string().contains("WrongActor"));
     assert!(root_response["systemMessage"].as_str().unwrap().contains("Job cycle mode"));
-    assert!(!root_response.to_string().contains("판단 제출"));
+    assert!(!root_response.to_string().contains("Submit judgment"));
 
     let mut old_child = child("cargo fmt --check", "case6-stage8-old-child-check");
     old_child["turn_id"] = json!("turn-c21-report-close-child-7");
@@ -1656,11 +1656,11 @@ fn case13_trace_storage_failure_preserves_original_post_response() {
                     ordinary.as_object_mut().unwrap().remove("tool_response");
                 }
                 let output = c13_hook(&fixture, ordinary);
-                assert!(output["systemMessage"].as_str().unwrap().contains("활동 기록 Failed"));
+                assert!(output["systemMessage"].as_str().unwrap().contains("Activity logging failed"));
                 assert!(output["hookSpecificOutput"].get("permissionDecision").is_none());
                 if event == "PostToolUse" {
                     assert!(output["hookSpecificOutput"]["additionalContext"]
-                        .as_str().unwrap().contains("원래 도구 결과"));
+                        .as_str().unwrap().contains("Original tool result"));
                 }
             }
         }
@@ -1669,26 +1669,26 @@ fn case13_trace_storage_failure_preserves_original_post_response() {
     let mut outside = raw.clone();
     outside["session_id"] = json!("ordinary-session");
     let outside_response = c13_hook(&fixture, outside);
-    assert!(outside_response["systemMessage"].as_str().unwrap().contains("활동 기록 Failed"));
-    assert!(outside_response["hookSpecificOutput"]["additionalContext"].as_str().unwrap().contains("원래 도구 결과"));
+    assert!(outside_response["systemMessage"].as_str().unwrap().contains("Activity logging failed"));
+    assert!(outside_response["hookSpecificOutput"]["additionalContext"].as_str().unwrap().contains("Original tool result"));
     assert!(outside_response["hookSpecificOutput"].get("permissionDecision").is_none());
     let denied = c13_hook(&fixture, json!({"session_id":"session-old",
         "turn_id":"turn-stage4-owner", "hook_event_name":"PreToolUse",
         "tool_name":"Bash", "tool_use_id":"denied-with-trace-failure",
         "tool_input":{"command":"cargo test"}}));
     assert_eq!(denied["hookSpecificOutput"]["permissionDecision"], "deny");
-    assert!(denied["systemMessage"].as_str().unwrap().contains("활동 기록 Failed"));
+    assert!(denied["systemMessage"].as_str().unwrap().contains("Activity logging failed"));
     let mut message = raw.clone();
     message["tool_name"] = json!("collaborationsend_message");
     message["tool_input"] = json!({"target":"missing-agent","message":"correction"});
     message["tool_response"] = json!({"isError":true,"error":"target not found"});
     let output = c13_hook(&fixture, message);
-    assert!(output["systemMessage"].as_str().unwrap().contains("오류 결과 수신; 활동 기록 Failed"));
+    assert!(output["systemMessage"].as_str().unwrap().contains("error result received; Activity logging failed"));
     assert!(
         output["hookSpecificOutput"]["additionalContext"]
             .as_str()
             .unwrap()
-            .contains("원래 도구 결과")
+            .contains("Original tool result")
     );
     assert!(output["hookSpecificOutput"].get("permissionDecision").is_none());
     for event in ["PermissionRequest", "Interrupt"] {
@@ -1704,7 +1704,7 @@ fn case13_trace_storage_failure_preserves_original_post_response() {
             1,
             "a trace failure must not decide approval or block interruption"
         );
-        assert!(output["systemMessage"].as_str().unwrap().contains("활동 기록 Failed"));
+        assert!(output["systemMessage"].as_str().unwrap().contains("Activity logging failed"));
     }
     let installed = ProjectCodexHookManager::new(&fixture.bootstrap_root)
         .unwrap()

@@ -367,7 +367,7 @@ fn compact_round_trip_preserves_a_pending_permission_gate() {
     let response = route_stop_with_outcome(&stop, Some(&context), &control).unwrap().into_response();
     let encoded: serde_json::Value = serde_json::from_slice(&response.encode(&stop).unwrap()).unwrap();
     assert_eq!(encoded["decision"], "block");
-    assert!(encoded["reason"].as_str().unwrap().contains("권한 결정"));
+    assert!(encoded["reason"].as_str().unwrap().contains("permission decision"));
     assert_eq!(
         recovered.decide_stop(),
         Ok(StopDecision::WorkRemaining {
@@ -752,7 +752,7 @@ fn compact_correlation_mismatch_appends_nothing_and_keeps_stop_closed() {
 fn stage_three_compact_suffix_closes_with_exact_recovery() {
     let database = DisposableDatabase::new("stage-three-settled-suffix");
     seed_waiting_for_approval(database.path());
-    let decision_raw = r#"{"session_id":"session:cycle-control","turn_id":"turn:plan-decision","hook_event_name":"UserPromptSubmit","prompt":"job_cycle continue) 승인"}"#.as_bytes();
+    let decision_raw = r#"{"session_id":"session:cycle-control","turn_id":"turn:plan-decision","hook_event_name":"UserPromptSubmit","prompt":"job_cycle continue) Approved"}"#.as_bytes();
     let pending = source(
         "pending-plan-decision",
         CanonicalStage::UserApproval,
@@ -1224,7 +1224,7 @@ fn matching_fabricated_compact_checkpoints_do_not_settle_a_suffix() {
         CanonicalSourceKind::UserBoundary,
         "turn:plan-decision",
         &["plan-ready", "plan"],
-        r#"{"session_id":"session:cycle-control","turn_id":"turn:plan-decision","hook_event_name":"UserPromptSubmit","prompt":"job_cycle continue) 승인"}"#.as_bytes().to_vec(),
+        r#"{"session_id":"session:cycle-control","turn_id":"turn:plan-decision","hook_event_name":"UserPromptSubmit","prompt":"job_cycle continue) Approved"}"#.as_bytes().to_vec(),
     );
     let pending = StoredCanonicalSource::new(
         NonZeroU64::new(records.last().unwrap().order().get() + 1).unwrap(),

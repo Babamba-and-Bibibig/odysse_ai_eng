@@ -769,10 +769,10 @@ fn append_stage(
              FORMAT_IDENTIFIER\txavi.developer-presentation.v1\nLOCALE\ten-US\nPRESENTATION\n\
              LOGICAL_CYCLE_ID\t{CYCLE_ID}\nREPORT_INPUT_KEY\tfirst:g1-public-boundary\n\
              STAGE\t8\nATTEMPT_SEQUENCE\t1\nSOURCE_RECORD_ID\tstage8-return\n\
-             TRANSFORMATION_STATUS\tAVAILABLE\nONE_LINE_SUMMARY_KO\tVerification results를 Reporting 경계에 연결했다.\n\
-             WORK_PERFORMED_KO\t정확한 검증 반환을 사용했다.\nRATIONALE_KO\t저장된 결과만 채택했다.\n\
-             RESULT_AND_IMPACT_KO\tReporting서 준비를 진행할 수 있다.\nVERIFICATION_KO\t집중 Verification 상태를 보존했다.\n\
-             REMAINING_AND_NEXT_KO\t정확한 게시 경계를 확인한다.\nUNAVAILABLE_REASON\t-\n\
+             TRANSFORMATION_STATUS\tAVAILABLE\nONE_LINE_SUMMARY_KO\tConnected verification results to the reporting boundary.\n\
+             WORK_PERFORMED_KO\tUsed the exact verification return.\nRATIONALE_KO\tAccepted only stored results.\n\
+             RESULT_AND_IMPACT_KO\tReport preparation can proceed.\nVERIFICATION_KO\tPreserved the focused-check status.\n\
+             REMAINING_AND_NEXT_KO\tCheck the exact publication boundary.\nUNAVAILABLE_REASON\t-\n\
              END_PRESENTATION\nXAVI_STAGE9_DEVELOPER_PRESENTATIONS_END_V1"
         ),
     }

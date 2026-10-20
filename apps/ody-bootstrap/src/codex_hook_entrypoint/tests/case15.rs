@@ -182,7 +182,7 @@ fn case15_inline_plan_rejects_extra_stdin_and_replays_without_new_records() {
     let fixture = seed_recovery_fixture(&directory.0, "case15-inline-plan", &"4b".repeat(32), RecoveryFixtureState::OrchestraPlan);
     let installed = ProjectCodexHookManager::new(&fixture.bootstrap_root).unwrap()
         .resolve_dispatch_target().unwrap().executable_path().to_path_buf();
-    let payload = "Planning ' 원문\r\nlast";
+    let payload = "계획 ' 원문\r\nlast";
     let mut argv = case4_plan_argv(&fixture, &installed, payload.as_bytes());
     for flag in ["--stdin-sha256", "--stdin-byte-length", "--plan-sha256", "--plan-byte-length"] {
         let slot = argv.iter().position(|arg| arg == flag).unwrap() + 1;
@@ -223,7 +223,7 @@ fn case15_stored_plan_judgment_preserves_authority_bytes_and_replay() {
         );
         let installed = ProjectCodexHookManager::new(&fixture.bootstrap_root).unwrap()
             .resolve_dispatch_target().unwrap().executable_path().to_path_buf();
-        let payload = "검토한 Planning ' 원문\r\nlast";
+        let payload = "검토한 계획 ' 원문\r\nlast";
         let plan_args = ["plan", "--db", fixture.canonical.to_str().unwrap(), "--cycle-id", "cycle-1",
             "--record-id", "stored-plan", "--revision", "revision-1", "--plan-sha256",
             &Sha256Digest::of_payload(payload.as_bytes()).to_string(), "--plan-byte-length", &payload.len().to_string()]
@@ -336,7 +336,7 @@ fn case15_verification_environment_preserves_the_declared_runtime_paths() {
 
 #[test]
 fn case15_verification_environment_preserves_free_form_work_input_and_replay() {
-    for work in ["기존 일반 텍스트 Verification 지시\nKeep the exact input.", "[\"existing work item\"]"] {
+    for work in ["기존 일반 텍스트 검사 지시\nKeep the exact input.", "[\"existing work item\"]"] {
         let directory = TestDirectory::new();
         let fixture = seed_report_fixture_until(&directory.0, None, false, true);
         let args = ["dispatch", "--db", fixture.canonical.to_str().unwrap(), "--cycle-id", "cycle-1",

@@ -35,7 +35,7 @@ fn case13_known_session_termination_recovers_missing_history_on_actual_stop() {
     let notice = String::from_utf8(run_waiting_recovery_prompt(&fixture, &question)).unwrap();
     assert!(notice.contains("termination record is stored"), "{notice}");
     assert!(notice.contains("terminal History binding and automatic detachment at the actual root Stop"), "{notice}");
-    assert!(!notice.contains("종료하려면 사용자 종료 키워드"));
+    assert!(!notice.contains("To terminate, use the user termination keyword"));
 
     // Preserve a late return even though it can no longer be adopted by a closed attempt.
     let trace = fixture.bootstrap_root.join(".xavi/development_trace.sqlite3");
@@ -59,7 +59,7 @@ fn case13_known_session_termination_recovers_missing_history_on_actual_stop() {
     assert_eq!(fs::read(&trace).unwrap(), retained);
     let stop = c21_f_stop_raw("session-old", "end-turn", false, None);
     let response = run_waiting_recovery_prompt(&fixture, &stop);
-    assert!(!String::from_utf8(response).unwrap().contains("복구 Failed"));
+    assert!(!String::from_utf8(response).unwrap().contains("recovery failed"));
     assert_eq!(c21_f_terminal_event_counts(&fixture), (1, 1));
     let manager = ProjectCodexHookManager::new(&fixture.bootstrap_root).unwrap();
     assert_eq!(manager.resolve_installed_association(INSTALLATION).unwrap(), ProjectHookAssociation::Unbound);

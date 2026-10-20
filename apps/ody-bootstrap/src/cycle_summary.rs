@@ -167,8 +167,8 @@ mod tests {
 
     #[test]
     fn initial_task_is_normalized_after_the_exact_start_marker() {
-        let raw = r#"{"session_id":"session-1","turn_id":"turn-1","hook_event_name":"UserPromptSubmit","prompt":"starter first, job_cycle start)   Rust  사이트\n기본 틀"}"#
+        let raw = r#"{"session_id":"session-1","turn_id":"turn-1","hook_event_name":"UserPromptSubmit","prompt":"starter first, job_cycle start)   Rust  website\nscaffold"}"#
             .as_bytes();
-        assert_eq!(concise_initial_task(raw).unwrap(), "starter first, Rust 사이트 기본 틀");
+        assert_eq!(concise_initial_task(raw).unwrap(), "starter first, Rust website scaffold");
     }
 }

@@ -923,7 +923,7 @@ fn classify_case4_execution(
             admission.snapshot_head_order()
         ),
     };
-    Err(format!("Bash mutation differs from both the live operation and an exact stored replay: {detail}. 현재 상태를 조회한 뒤 판단 근거를 다시 확인하세요.").into())
+    Err(format!("Bash mutation differs from both the live operation and an exact stored replay: {detail}. Query the current state, then review the judgment evidence again.").into())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1159,7 +1159,7 @@ fn reconcile_case4_bash_post(
             return Ok(Some(CodexHookResponse::AddPostToolContext {
                 context: case4_bash_post_diagnostic(
                     observation,
-                    "Ody 명령 실행이 Start됐지만 결과를 확정하지 못했습니다(PartialOrUnknownEffect). 저장된 재실행 금지 상태를 Unchanged합니다. 같은 명령을 다시 실행하지 마세요.",
+                    "Ody command execution started, but its result could not be determined (PartialOrUnknownEffect). The stored re-execution prohibition remains in force. Do not run the same command again.",
                 ),
             }));
         }
@@ -1175,22 +1175,22 @@ fn reconcile_case4_bash_post(
                 Err(error) => {
                     *observations_replayed = Some(false);
                     return Ok(Some(CodexHookResponse::AddPostToolContext {
-                        context: format!("명령 결과는 확정됐으나 활동 기록에 Failed했습니다: {error}"),
-                    }.with_notice("명령 결과 확인 · 활동 기록 Failed")));
+                        context: format!("The command result is confirmed, but activity logging failed: {error}"),
+                    }.with_notice("Command result confirmed · Activity logging failed")));
                 }
             };
             let notice = notice.unwrap_or_else(|| match outcome.admission().operation() {
-                "ResumeClarification" => "사용자 답변으로 작업 재개",
-                _ => "명령 실행 결과 확인",
+                "ResumeClarification" => "Work resumed with the user's answer",
+                _ => "Command execution result confirmed",
             }.to_owned());
             return Ok(Some(CodexHookResponse::Continue.with_notice(notice)));
         }
         if matches!(outcome, BashAdmissionPostOutcome::PreEffectRejected { .. }) {
-            return Ok(Some(CodexHookResponse::Continue.with_notice("보호 명령 Denied before execution 확인")));
+            return Ok(Some(CodexHookResponse::Continue.with_notice("Protected command denial before execution confirmed")));
         }
         if matches!(outcome, BashAdmissionPostOutcome::ConfirmedNoEffect { .. }) {
             return Ok(Some(CodexHookResponse::Continue.with_notice(
-                "판단 기록의 미커밋 확인; 새 실행은 별도 입장 검증 필요",
+                "Judgment record confirmed uncommitted; new execution requires separate admission validation",
             )));
         }
         Ok(Some(CodexHookResponse::Continue))
@@ -1199,7 +1199,7 @@ fn reconcile_case4_bash_post(
         case4_bash_post_diagnostic(
             observation,
             &format!(
-                "Ody 실행 후 확인 훅 자체가 Failed했습니다: {error}\n명령 결과와 실행 상태를 확인하기 전에는 자동으로 재실행하지 마세요."
+                "Ody's post-execution verification hook itself failed: {error}\nUntil the command result and execution state are checked, do not re-execute automatically."
             ),
         )
         .into()
@@ -1216,8 +1216,8 @@ fn case4_bash_post_diagnostic(observation: BashToolObservation<'_>, status: &str
         Some(value) => Some(value.to_string()),
     };
     let mut diagnostic = match original {
-        Some(original) => format!("{status}\n원래 도구 응답:\n{original}"),
-        None => format!("{status}\n원래 오류 미확보: 전달된 도구 응답이 없습니다."),
+        Some(original) => format!("{status}\nOriginal tool response:\n{original}"),
+        None => format!("{status}\nOriginal error unavailable: no tool response was supplied."),
     };
     // The runner may echo the protected command in its output. Never repeat its one-use token.
     if let Ok(arguments) = parse_single_shell_command(observation.command()) {
@@ -2068,7 +2068,7 @@ fn handle_project(
                 replayed = Some(replayed.unwrap_or(true) && items_replayed);
             }
             Ok(None) => {}
-            Err(error) => trace_errors.push(format!("Codex 대화·웹 활동 수집: {error}")),
+            Err(error) => trace_errors.push(format!("Codex conversation and web activity collection: {error}")),
         }
         if let Ok(response) = &response {
             match trace.observe_decision(&input, response) {
@@ -2120,7 +2120,7 @@ fn handle_project(
         Ok(response) => response,
         Err(error) if trace_errors.is_empty() => return Err(error),
         Err(error) => {
-            return Err(format!("{error}\n활동 기록 Failed: {}", trace_errors.join("; ")).into());
+            return Err(format!("{error}\nActivity logging failed: {}", trace_errors.join("; ")).into());
         }
     };
     if input.is_observation_only() && trace.is_none() {
@@ -2140,7 +2140,7 @@ fn handle_project(
         {
             response = CodexHookResponse::AddPostToolContext {
                 context: format!(
-                    "Ody 활동 기록 Failed. 원래 도구 결과는 Unchanged합니다: {}",
+                    "Ody: Activity logging failed. Original tool results are preserved: {}",
                     trace_errors.join("; ")
                 ),
             };
@@ -2150,7 +2150,7 @@ fn handle_project(
             .and_then(|tool| tool.failure_notice())
             .map_or_else(String::new, |notice| format!("{notice}; "));
         response =
-            response.with_notice(format!("{failure}활동 기록 Failed: {}", trace_errors.join("; ")));
+            response.with_notice(format!("{failure}Activity logging failed: {}", trace_errors.join("; ")));
     }
     if let Some(notice) = activity_trace::tool_notice(&input, &response, trace.as_ref()) {
         response = response.with_notice(notice);
@@ -2197,7 +2197,7 @@ fn handle_project_response(
     if input.session_start().is_some() {
         return Ok(active_session_notice(args).unwrap_or_else(|error| {
             CodexHookResponse::Continue.with_notice(stage_notice::with_label(&format!(
-                "Ody Start 상태를 확인하지 못했습니다: {error}. 작업싸이클을 자동 재개하지 않습니다. 기존 연결을 확인한 뒤 수동 복구 {FORMAL_CYCLE_RECOVERY_MARKER} 또는 종료 {FORMAL_CYCLE_END_MARKER}를 선택하세요."
+                "Could not determine Ody startup state: {error}. The job cycle will not resume automatically. Check the existing association, then choose manual recovery {FORMAL_CYCLE_RECOVERY_MARKER} or termination {FORMAL_CYCLE_END_MARKER}."
             ), "Stage Unavailable"))
         }));
     }
@@ -2852,7 +2852,7 @@ fn handle_project_response(
                 Ok(true) => {}
                 Ok(false) => return Ok(CodexHookResponse::Continue),
                 Err(error) if input.subagent_stop().is_some() => {
-                    let reason = format!("Ody 반환 원문 귀속 검증 Failed: {error}");
+                    let reason = format!("Ody return-source attribution verification failed: {error}");
                     return Ok(if input.subagent_stop().is_some_and(|stop| stop.stop_hook_active()) {
                         CodexHookResponse::Continue.with_notice(reason)
                     } else { CodexHookResponse::Block { reason } });
@@ -2905,7 +2905,7 @@ fn handle_project_response(
         if input.stop().is_some() {
             let recovered = recover_returns::inspect(context.database_path(), &root, true)
                 .unwrap_or_else(|error| recover_returns::RecoveryInspection {
-                    notice: format!("반환 원문 복구 Verification Failed: {error}"), failed: true,
+                    notice: format!("Return-source recovery inspection failed: {error}"), failed: true,
                     approval_wait_head: None,
                 });
             let outcome = terminal::route_stop_after_recovery(
@@ -3036,7 +3036,7 @@ fn handle_project_response(
             } else {
                 "AssociationUnavailable"
             };
-            let notice = format!("[Ody] 현재 모드·작업 권한을 확인할 수 없어 접근을 거부합니다 ({category}): {reason}");
+            let notice = format!("[Ody] Access denied because the current mode and work authority cannot be verified ({category}): {reason}");
             Ok(CodexHookResponse::DenyPreTool { reason: notice.clone() }.with_notice(notice))
         } else if input.delegated_dispatch().is_some() {
             Ok(CodexHookResponse::DenyPreTool {
@@ -3073,7 +3073,7 @@ fn casual_recovery_notice_best_effort(
 ) -> CodexHookResponse {
     casual_recovery_notice(args, input).unwrap_or_else(|error| {
         CodexHookResponse::AddUserPromptContext {
-            context: format!("Ody 자동 연결을 Complete하지 못했습니다: {error}. 기존 작업싸이클과 단계 제한은 Unchanged됩니다. 저장된 근거를 확인한 뒤 수동 복구 {FORMAL_CYCLE_RECOVERY_MARKER} 또는 종료 {FORMAL_CYCLE_END_MARKER}를 선택할 수 있습니다. 복구 표식은 절차 요청이며 저장 무결성 오류의 해결을 보장하지 않습니다. 자동 연결 Failed·도구 거부·응답 Stop·사용자 종료를 구분하여 실제 Failed 범위와 필요한 결정을 설명하세요."),
+            context: format!("Ody could not complete automatic attachment: {error}. The existing job cycle and stage restrictions remain in force. After checking stored evidence, you may choose manual recovery {FORMAL_CYCLE_RECOVERY_MARKER} or termination {FORMAL_CYCLE_END_MARKER}. The recovery marker requests a procedure; it does not guarantee resolution of storage-integrity errors. Distinguish automatic attachment failure, tool denial, response Stop and user termination when explaining the actual failure scope and required decisions."),
         }
     })
 }
@@ -3086,7 +3086,7 @@ fn active_session_notice(args: &[String]) -> EntryResult<CodexHookResponse> {
     let installation = options.required_non_blank("installation-id")?;
     if manager.cached_command_is_exactly_disabled(installation)? {
         return Ok(CodexHookResponse::Continue.with_notice(stage_notice::with_label(
-            "Ody 훅이 비활성화되어 작업싸이클 상태를 확인하지 않았습니다. 기존 연결 상태를 확인하기 전에는 작업싸이클을 자동 재개하지 마세요.",
+            "Ody hooks are disabled, so the job cycle state was not checked. Do not resume the job cycle automatically before checking its existing association.",
             "Disabled · Stage not queried",
         )));
     }
@@ -3099,7 +3099,7 @@ fn active_session_notice(args: &[String]) -> EntryResult<CodexHookResponse> {
         }
         ProjectHookAssociation::Pending(cycle) => {
             return Ok(CodexHookResponse::Continue.with_notice(stage_notice::with_label(&format!(
-                "Ody 작업싸이클 {cycle}의 Start 준비가 Complete되지 않았습니다. 작업 설명을 아직 확인할 수 없으며 자동 재개하지 않습니다. 기존 Start 입력과 저장 상태를 확인하세요."
+                "Ody job cycle {cycle}: startup preparation is incomplete. The task description is not yet available, and the cycle will not resume automatically. Check the original start input and stored state."
             ), "Awaiting start")));
         }
         ProjectHookAssociation::Bound(cycle) => (cycle, String::new()),
@@ -3108,7 +3108,7 @@ fn active_session_notice(args: &[String]) -> EntryResult<CodexHookResponse> {
             pending_cycle_id,
         } => (
             active_cycle_id,
-            format!(" 다음 싸이클 {pending_cycle_id}의 Start 준비도 Incomplete입니다."),
+            format!(" Startup preparation for the next job cycle {pending_cycle_id} is also incomplete."),
         ),
     };
     let roots = resolve_hook_project_roots(options.required_non_blank("repo-root")?)?;
@@ -3147,12 +3147,12 @@ fn active_session_notice(args: &[String]) -> EntryResult<CodexHookResponse> {
                 _ => state.attempt().expect("nonterminal cycle has an attempt").stage(),
             };
             format!(
-                "Ody Job cycle mode: Incomplete 싸이클 {cycle}, Stage {}. 첫 실제 User input에서 같은 싸이클을 자동 연결하며 기존 단계·Waiting·제한을 Unchanged합니다.",
+                "Ody job cycle mode: unfinished job cycle {cycle}, Stage {}. The first actual user input automatically attaches the same job cycle while preserving its existing stage, waits and restrictions.",
                 stage.number(),
             )
     };
     Ok(CodexHookResponse::Continue.with_notice(stage_notice::with_label(&format!(
-        "{status} 작업: {}.{pending}",
+        "{status} Task: {}.{pending}",
         cycle_request_summary(snapshot.records()),
     ), &stage_notice::state_label(state))))
 }
@@ -3204,7 +3204,7 @@ fn cycle_request_summary(records: &[StoredCanonicalSource]) -> String {
             }
             (!summary.is_empty()).then_some(summary)
         })
-        .unwrap_or_else(|| "최초 요청 설명을 확인할 수 없습니다".to_owned())
+        .unwrap_or_else(|| "The initial request description is unavailable".to_owned())
 }
 
 fn casual_recovery_notice(
@@ -3311,7 +3311,7 @@ fn casual_recovery_notice(
                 user_continuation::observe(input, &context, &root, &authority, installation_id);
             let candidate = clarification::observe(input, &context, &root).unwrap_or_else(|error| {
                 CodexHookResponse::AddUserPromptContext {
-                    context: format!("Ody 답변 후보를 보관하지 못했습니다: {error}. 저장된 Waiting는 Unchanged됩니다. 원문이나 사용자 이벤트를 만들어 재개하지 마세요."),
+                    context: format!("Ody could not retain the candidate answer: {error}. The stored wait remains in force. Do not fabricate original text or a user event to resume work."),
                 }
             });
             return Ok(match continuation {
@@ -3322,7 +3322,7 @@ fn casual_recovery_notice(
                 Ok(response) => response,
                 Err(error) => CodexHookResponse::AddUserPromptContext {
                     context: format!(
-                        "Ody 보충 입력은 보관되지 않았습니다: {error}. 현재 단계와 권한은 Unchanged됩니다."
+                        "Ody supplementary input was not retained: {error}. The current stage and authority remain unchanged."
                     ),
                 },
             });
@@ -4603,7 +4603,7 @@ fn stage_work_name(stage: CanonicalStage) -> &'static str {
         CanonicalStage::OrchestraPlan => "Overall plan",
         CanonicalStage::UserApproval => "Plan approval",
         CanonicalStage::ImplementationPlanning => "Detailed plan",
-        CanonicalStage::Implementation => "구현",
+        CanonicalStage::Implementation => "Implementation",
         CanonicalStage::Review => "Review",
         CanonicalStage::Correction => "Correction",
         CanonicalStage::Verification => "Verification",
@@ -4775,7 +4775,7 @@ fn route_delegated_dispatch(
         )?;
         delegated.observe_pre_tool_use(state, records.len() as u64, source, boundary)?;
         Ok(Some(format!(
-            "{} 담당 위임 실행 허용 — {}",
+            "Delegated execution authorized for the {} actor — {}",
             stage_work_name(injection.attempt().stage()),
             injection.purpose()
         )))
@@ -4907,9 +4907,9 @@ fn route_delegated_post_in_snapshot(
         DurableDelegatedLifecycleView::EarlyStopReceivedAwaitingPost(_)
             | DurableDelegatedLifecycleView::ResultReceivedUnjudged(_)
     ) {
-        "Actor return 연결 확인 — Orchestrator 검토 Waiting".to_owned()
+        "Actor return correlation confirmed — awaiting orchestrator review".to_owned()
     } else {
-        format!("{} 담당 지시 접수 확인 — 결과 Waiting", stage_work_name(injection.attempt().stage()))
+        format!("{} actor instruction receipt confirmed — awaiting results", stage_work_name(injection.attempt().stage()))
     };
     Ok(CodexHookResponse::Continue.with_notice(notice))
 }
@@ -5034,7 +5034,7 @@ fn route_subagent_start_in_snapshot(
             {
                 return Err("followup Start does not name its dispatched existing worker".into());
             }
-            return Ok(CodexHookResponse::Continue.with_notice("기존 담당의 후속 작업 Start"));
+            return Ok(CodexHookResponse::Continue.with_notice("Existing actor's follow-up work started"));
         }
         DurableDelegatedLifecycleView::DispatchPreObserved(observed) => {
             let injection = observed.reservation().injection();
@@ -5077,7 +5077,7 @@ fn route_subagent_start_in_snapshot(
                 confirm_concurrent_start(database, &source, error)?;
             }
             return Ok(CodexHookResponse::Continue.with_notice(format!(
-                "{} 담당 Start — {}",
+                "{} actor started — {}",
                 stage_work_name(injection.attempt().stage()),
                 injection.purpose()
             )));
@@ -5125,7 +5125,7 @@ fn route_subagent_start_in_snapshot(
                 confirm_concurrent_start(database, &source, error)?;
             }
             return Ok(CodexHookResponse::Continue.with_notice(format!(
-                "{} 담당 Start — {}",
+                "{} actor started — {}",
                 stage_work_name(active_stage),
                 injection.purpose()
             )));
@@ -5254,7 +5254,7 @@ fn route_subagent_stop(
         Ok(receipt) => receipt,
         Err(error) => {
             let reason = format!(
-                "Ody 반환 원문 보관 Failed; canonical 확정 여부를 주장할 수 없습니다: {error}"
+                "Ody failed to retain the original return; canonical commitment cannot be claimed: {error}"
             );
             return Ok(if stop.stop_hook_active() {
                 CodexHookResponse::Continue.with_notice(reason)
@@ -5280,16 +5280,16 @@ fn route_subagent_stop(
             CodexHookResponse::FinalizeSubagentStop.with_notice(if received {
                 "Delegate result received — awaiting orchestrator review"
             } else {
-                "Actor return 보관 — 정식 연결 Waiting"
+                "Actor return retained — awaiting formal correlation"
             })
         }
         Err(error) => {
             let failure = retained_returns::retain_failure(root, &receipt, &error.to_string());
             let extra = failure
                 .err()
-                .map_or_else(String::new, |e| format!("; Failed 관찰 Added 기록 Failed: {e}"));
+                .map_or_else(String::new, |e| format!("; failed to append the failure observation: {e}"));
             CodexHookResponse::FinalizeSubagentStop.with_notice(format!(
-                "Actor return 보관 — 정식 연결 Waiting: {error}{extra}. 원래 실행의 Complete를 확인한 뒤 후속 복구 경계에서 처리합니다."
+                "Actor return retained — awaiting formal correlation: {error}{extra}. After confirming completion of the original execution, process it at a subsequent recovery boundary."
             ))
         }
     })
@@ -6035,8 +6035,8 @@ fn route_user_prompt(
     }
     let response = next_operation_response(database, root)?;
     Ok(response.with_notice(match boundary {
-            UserPromptBoundary::FirstRequest => "정식 요청 채택",
-            UserPromptBoundary::PlanDecision => "Stage 3 사용자 Planning 응답 기록",
+            UserPromptBoundary::FirstRequest => "Formal request accepted",
+            UserPromptBoundary::PlanDecision => "Stage 3 user plan response recorded",
         }))
 }
 

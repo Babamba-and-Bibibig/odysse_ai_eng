@@ -14,7 +14,7 @@ fn case1_stored_clarification_keeps_its_original_action_after_recovery_grammar_c
     let raw = serde_json::to_vec(&answer(
         "session-old",
         "legacy-answer",
-        "기존 답변에 job_cycle restart) 표식이 포함됨",
+        "기존 답변에 1작업싸이클 복구) 표식이 포함됨",
     ))
     .unwrap();
     let source = formal_handoff_source(
@@ -66,7 +66,7 @@ fn case8_restart_retains_first_clarification_answer() {
     ] {
         let fixture = seed_recovery_fixture(&directory.0, name, &installation, fixture_state);
         let (before, state) = c18_snapshot(&fixture.canonical);
-        let prompt = answer("new-root", "first-input", "요청 범위는 현재 Planning의 파일들입니다.");
+        let prompt = answer("new-root", "first-input", "The requested scope is the files in the current plan.");
         let response = activity_trace::c13_hook(&fixture, prompt.clone());
         let (after, after_state) = c18_snapshot(&fixture.canonical);
         assert_eq!(after_state, state);
@@ -121,21 +121,21 @@ fn case8_blocked_restart_waits_for_manual_recovery() {
     for _ in 0..2 {
         let response = activity_trace::c13_hook(&fixture, start.clone());
         let notice = response["systemMessage"].as_str().unwrap();
-        assert!(notice.contains("진행이 중지된 상태"), "{response}");
+        assert!(notice.contains("stopped by an error"), "{response}");
         assert!(notice.contains("waiting recovery fixture"), "{response}");
         assert!(notice.contains(FORMAL_CYCLE_RECOVERY_MARKER));
         assert!(notice.contains(FORMAL_CYCLE_END_MARKER));
         assert_eq!(c21_f_bytes(&fixture), before);
     }
     for session in ["session-old", "new-root"] {
-        let prompt = answer(session, "plain-input", "상태를 알려줘");
+        let prompt = answer(session, "plain-input", "Tell me the status");
         for _ in 0..2 {
             let response = activity_trace::c13_hook(&fixture, prompt.clone());
             assert!(
                 response["hookSpecificOutput"]["additionalContext"]
                     .as_str()
                     .unwrap()
-                    .contains("자동으로 연결하거나 재개하지 않습니다")
+                    .contains("will not be automatically attached or resumed")
             );
             assert_eq!(c21_f_bytes(&fixture), before);
             assert_eq!(
@@ -169,7 +169,7 @@ fn case8_blocked_automatic_intake_rejects_new_source_but_preserves_stored_lineag
         RecoveryFixtureState::BlockedUserRequest,
     );
     let (records, state) = c18_snapshot(&fixture.canonical);
-    let raw = serde_json::to_vec(&answer("new-root", "plain-input", "이전 작업 설명")).unwrap();
+    let raw = serde_json::to_vec(&answer("new-root", "plain-input", "Previous task description")).unwrap();
     let hash = Sha256Digest::of_payload(&raw);
     let source = CanonicalSourceEnvelope::new(
         CanonicalSourceInput {
@@ -281,13 +281,13 @@ fn case8_session_start_always_announces_mode_without_changing_authority() {
         (
             "pending",
             RecoveryFixtureState::Pending,
-            "Start 준비가 Complete되지 않았습니다",
+            "startup preparation is incomplete",
             "b0".repeat(32),
         ),
         (
             "ambiguous",
             RecoveryFixtureState::Ambiguous,
-            "Ody Start 상태를 확인하지 못했습니다",
+            "Could not determine Ody startup state",
             "b1".repeat(32),
         ),
     ] {
@@ -352,8 +352,8 @@ fn case8_same_turn_prompts_preserve_each_input_and_exact_replay() {
     )
     .unwrap();
     let prompts = [
-        answer("session-old", "turn-stage4-owner", "모델 요청만 Interrupted하고 남은 작업은 계속"),
-        answer("session-old", "turn-case8", "기존 결과로 계속"),
+        answer("session-old", "turn-stage4-owner", "Interrupt only the model request and continue the remaining work"),
+        answer("session-old", "turn-case8", "Continue with the existing results"),
         answer(
             "session-old",
             "turn-case8",
@@ -488,13 +488,13 @@ fn case13_candidate_replacement_wrong_turn_and_new_session_require_exact_boundar
             "session_id": "session-new", "hook_event_name": "SessionStart", "source": "startup",
         }),
     );
-    let mut external_answer = answer("session-new", "turn-new", "질문에 대한 답변입니다.");
+    let mut external_answer = answer("session-new", "turn-new", "This answers the question.");
     external_answer["cwd"] = serde_json::json!(directory.repository());
     let notice = case4_run_hook(&fixture, &installed, external_answer);
     assert_eq!(notice, serde_json::json!({"systemMessage":"[Ody] Inspect ordinary input\nCurrent stage: Stage 1/10 · Request intake · stage execution sequence 1 · Waiting"}));
     assert!(!candidate_path.exists());
 
-    let event = answer("session-old", "turn-answer", "첫 번째 답변");
+    let event = answer("session-old", "turn-answer", "First answer");
     let digest = Sha256Digest::of_payload(&serde_json::to_vec(&event).unwrap()).to_string();
     case4_run_hook(&fixture, &installed, event);
     let clarify = command(
@@ -528,7 +528,7 @@ fn case13_candidate_replacement_wrong_turn_and_new_session_require_exact_boundar
     let replacement_notice = case4_run_hook(
         &fixture,
         &installed,
-        answer("session-old", "turn-later", "지금은 다른 작업을 해줘."),
+        answer("session-old", "turn-later", "Do different work for now."),
     );
     let error = execute(&installed, &admitted, b"").unwrap_err().to_string();
     assert!(error.contains("PreEffectRejected"), "{error}; admission: {admitted}");
@@ -549,7 +549,7 @@ fn case13_candidate_replacement_wrong_turn_and_new_session_require_exact_boundar
         answer("session-new", "turn-recovery", FORMAL_CYCLE_RECOVERY_MARKER),
     );
     let history_after_recovery = c21_history_shape(&fixture);
-    let event = answer("session-new", "turn-recovered-answer", "복구한 뒤 실제 질문에 답합니다.");
+    let event = answer("session-new", "turn-recovered-answer", "After recovery, I am answering the actual question.");
     let digest = Sha256Digest::of_payload(&serde_json::to_vec(&event).unwrap()).to_string();
     case4_run_hook(&fixture, &installed, event);
     let clarify = command(
@@ -597,17 +597,17 @@ fn case13_other_states_keep_their_operation_after_plain_continuation() {
         let manager = ProjectCodexHookManager::new(&fixture.bootstrap_root).unwrap();
         let installed = manager.resolve_dispatch_target().unwrap().executable_path().to_path_buf();
         let before = case4_record_count(&fixture);
-        let event = answer("session-old", "turn-casual", "자연어 답변");
+        let event = answer("session-old", "turn-casual", "Natural-language answer");
         let response = case4_run_hook(&fixture, &installed, event.clone());
         assert!(
             response["hookSpecificOutput"]["additionalContext"]
                 .as_str()
                 .unwrap()
-                .contains("보충 입력이 현재 정식 turn에 연결")
+                .contains("supplementary input is now bound to the current formal turn")
         );
         let notice = response["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
         assert!(notice.contains("snapshot"));
-        assert!(notice.contains("최신 head와 argv"));
+        assert!(notice.contains("latest head and argv"));
         assert!(!notice.contains("\"next_operation\""), "do not repeat the full control context");
         assert!(!fixture.canonical.parent().unwrap().join("clarification-candidate.json").exists());
         assert_eq!(case4_record_count(&fixture), before + 1);
@@ -639,7 +639,7 @@ fn case6_late_prompt_cannot_supersede_a_later_explicit_approval_turn() {
     let manager = ProjectCodexHookManager::new(&fixture.bootstrap_root).unwrap();
     let installed = manager.resolve_dispatch_target().unwrap().executable_path().to_path_buf();
     let before = c18_snapshot(&fixture.canonical);
-    let a = answer("session-old", "turn-case6-a", "A 보충 질문");
+    let a = answer("session-old", "turn-case6-a", "A supplementary question");
     let a_raw = serde_json::to_vec(&a).unwrap();
     let admission_store = ody_project_system::codex_hook::BashAdmissionStore::new(
         &fixture.bootstrap_root,
@@ -658,7 +658,7 @@ fn case6_late_prompt_cannot_supersede_a_later_explicit_approval_turn() {
     let b = answer(
         "session-old",
         "turn-case6-b",
-        &format!("{FORMAL_CYCLE_PLAN_DECISION_MARKER} 기존 Planning을 승인합니다."),
+        &format!("{FORMAL_CYCLE_PLAN_DECISION_MARKER} I approve the existing plan."),
     );
     case4_run_hook(&fixture, &installed, b);
     let after_b = c18_snapshot(&fixture.canonical);
@@ -668,7 +668,7 @@ fn case6_late_prompt_cannot_supersede_a_later_explicit_approval_turn() {
 
     case4_run_hook(&fixture, &installed, a);
     assert_eq!(c18_snapshot(&fixture.canonical), after_b);
-    let c = answer("session-old", "turn-case6-c", "B 이후 새 보충");
+    let c = answer("session-old", "turn-case6-c", "New supplementary input after B");
     let c_raw = serde_json::to_vec(&c).unwrap();
     case4_run_hook(&fixture, &installed, c);
     let after_c = c18_snapshot(&fixture.canonical);
@@ -699,7 +699,7 @@ fn case13_stage3_clarification_preserves_the_explicit_plan_approval() {
         answer(
             "session-old",
             "turn-approval",
-            &format!("{FORMAL_CYCLE_PLAN_DECISION_MARKER} Planning은 승인하고 출력 형식을 확인해줘."),
+            &format!("{FORMAL_CYCLE_PLAN_DECISION_MARKER} I approve the plan; please check the output format."),
         ),
     );
     let approval = command(
@@ -736,7 +736,7 @@ fn case13_stage3_clarification_preserves_the_explicit_plan_approval() {
         question,
     )
     .unwrap();
-    let event = answer("session-old", "turn-stage3-answer", "Markdown으로 작성해.");
+    let event = answer("session-old", "turn-stage3-answer", "Write it in Markdown.");
     let raw = serde_json::to_vec(&event).unwrap();
     let digest = Sha256Digest::of_payload(&raw).to_string();
     case4_run_hook(&fixture, &installed, event);

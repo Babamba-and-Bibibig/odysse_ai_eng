@@ -36,7 +36,7 @@ fn tool(turn: &str) -> Value {
 
 fn items() -> Vec<Value> {
     vec![
-        json!({"type":"agentMessage","id":"progress","phase":"commentary","text":"확인 중입니다."}),
+        json!({"type":"agentMessage","id":"progress","phase":"commentary","text":"Checking."}),
         json!({"type":"webSearch","id":"search","query":"Codex hooks",
             "action":{"type":"search","queries":["Codex hooks"]},
             "results":[{"url":"https://learn.chatgpt.com/docs/hooks","text":"actual result"}]}),
@@ -138,7 +138,7 @@ fn case6_app_server_trace_preserves_versions_and_late_authority() {
     hook(
         &fixture,
         json!({"session_id":"session-old","turn_id":"new-formal-turn",
-        "hook_event_name":"UserPromptSubmit","prompt":"진행 상황을 설명해줘"}),
+        "hook_event_name":"UserPromptSubmit","prompt":"Explain the progress"}),
         &mut no_prompt_read,
     );
     let attached = c21_f_bytes(&fixture);
@@ -278,7 +278,7 @@ fn case6_app_server_trace_failure_preserves_decisions_and_stop_collection() {
         response["hookSpecificOutput"]["additionalContext"]
             .as_str()
             .unwrap()
-            .contains("원래 도구 결과")
+            .contains("Original tool result")
     );
     assert!(response["hookSpecificOutput"].get("permissionDecision").is_none());
     let stop = json!({"session_id":"session-old","turn_id":"turn-stage4-owner",

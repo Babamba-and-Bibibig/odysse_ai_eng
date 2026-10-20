@@ -595,7 +595,7 @@ fn project_document_user_end_survives_new_same_session_input() {
     run_waiting_recovery_prompt(&fixture, end.as_bytes());
     let before = records(&fixture);
     let continuation = json!({"hook_event_name":"UserPromptSubmit", "session_id":"session-old",
-        "turn_id":"turn-docs", "prompt":"문서에는 아직 Verification하지 않은 항목도 남겨줘"})
+        "turn_id":"turn-docs", "prompt":"Keep items that have not yet been checked in the documents too"})
     .to_string();
     let response =
         String::from_utf8(run_waiting_recovery_prompt(&fixture, continuation.as_bytes())).unwrap();
@@ -641,7 +641,7 @@ fn project_document_failed_closeout_survives_real_root_continuation() {
     run_waiting_recovery_prompt(&fixture, original_stop.raw());
     let old = docs::pending(&root(&fixture), &records(&fixture), &original_stop).unwrap().unwrap();
     let continuation = json!({"hook_event_name":"UserPromptSubmit", "session_id":"session-old",
-        "turn_id":"turn-docs", "prompt":"Failed 원인도 문서에 남겨줘"})
+        "turn_id":"turn-docs", "prompt":"Record the failure cause in the documents too"})
     .to_string();
     let response =
         String::from_utf8(run_waiting_recovery_prompt(&fixture, continuation.as_bytes())).unwrap();
@@ -718,7 +718,7 @@ fn project_document_user_end_new_session_requires_real_authorization_and_revokes
     run_waiting_recovery_prompt(&fixture, old_end.as_bytes());
     let before = records(&fixture);
     let casual = json!({"hook_event_name":"UserPromptSubmit", "session_id":"session-new",
-        "turn_id":"turn-casual", "prompt":"현황 알려줘"})
+        "turn_id":"turn-casual", "prompt":"Tell me the current status"})
     .to_string();
     let response =
         String::from_utf8(run_waiting_recovery_prompt(&fixture, casual.as_bytes())).unwrap();
@@ -753,7 +753,7 @@ fn project_document_existing_formal_handoff_carries_pending_normal_closeout() {
     let input = c21_f_stop_input("session-old", "turn-old", false, None);
     docs::prepare(&root(&fixture), &records(&fixture), &input, "normal", "normal result").unwrap();
     let handoff = json!({"hook_event_name":"UserPromptSubmit", "session_id":"session-new",
-        "turn_id":"turn-new", "prompt":"현재 진행을 이어서 확인해줘"})
+        "turn_id":"turn-new", "prompt":"Continue checking the current progress"})
     .to_string();
     run_waiting_recovery_prompt(&fixture, handoff.as_bytes());
     let new_stop = c21_f_stop_input("session-new", "turn-new", true, None);

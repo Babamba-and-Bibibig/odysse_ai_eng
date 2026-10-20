@@ -868,7 +868,7 @@ fn plan_decision_entry_replays_exact_and_rejects_changed_action_or_link() {
         CanonicalRole::User,
         CanonicalSourceKind::UserBoundary,
         &["plan-ready", "plan"],
-        r#"{"session_id":"case13-session","turn_id":"turn:pending","hook_event_name":"UserPromptSubmit","prompt":"job_cycle continue) 승인"}"#.as_bytes().to_vec(),
+        r#"{"session_id":"case13-session","turn_id":"turn:pending","hook_event_name":"UserPromptSubmit","prompt":"job_cycle continue) Approved"}"#.as_bytes().to_vec(),
     );
     control.capture_plan_decision("case13-cycle", &pending).unwrap();
     let approval = CanonicalSourceEnvelope::new(

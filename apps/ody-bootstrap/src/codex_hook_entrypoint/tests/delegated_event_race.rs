@@ -78,7 +78,7 @@ fn stop_input(fixture: &WaitingRecoveryFixture) -> CodexHookInput {
     let (records, state) = c18_snapshot(&fixture.canonical);
     let view = DelegatedLifecycleService::project_snapshot(&records, state).unwrap();
     let payload = format!(
-        "{}\n원래 담당의 Complete 반환\n",
+        "{}\nCompleted return from the original actor\n",
         view.injection().unwrap().delegated_return_correlation_line()
     );
     CodexHookInput::parse(c18_subagent_raw(

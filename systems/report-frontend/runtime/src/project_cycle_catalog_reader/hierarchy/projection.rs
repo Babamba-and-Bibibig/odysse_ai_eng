@@ -2582,12 +2582,12 @@ mod tests {
             "SOURCE_RECORD_ID\tjudgment-a\n",
             "SOURCE_RECORD_ID\trationale-a\n",
             "TRANSFORMATION_STATUS\tAVAILABLE\n",
-            "ONE_LINE_SUMMARY_KO\t구현 결과와 Orchestrator 판단을 함께 정리했다.\n",
-            "WORK_PERFORMED_KO\t하위 에이전트가 구현 결과를 반환했다.\n",
-            "RATIONALE_KO\tOrchestrator는 저장된 근거를 바탕으로 결과를 채택했다.\n",
-            "RESULT_AND_IMPACT_KO\t승인된 변경이 다음 Review 단계로 전달됐다.\n",
-            "VERIFICATION_KO\t이 시점에는 별도 Verification results가 기록되지 않았다.\n",
-            "REMAINING_AND_NEXT_KO\t다음 단계에서 변경 내용을 Review한다.\n",
+            "ONE_LINE_SUMMARY_KO\tSummarized the implementation results and orchestrator judgment together.\n",
+            "WORK_PERFORMED_KO\tThe sub-agent returned implementation results.\n",
+            "RATIONALE_KO\tThe orchestrator accepted the results based on stored evidence.\n",
+            "RESULT_AND_IMPACT_KO\tThe approved changes were passed to the next review stage.\n",
+            "VERIFICATION_KO\tNo separate verification results were recorded at this point.\n",
+            "REMAINING_AND_NEXT_KO\tReview the changes in the next stage.\n",
             "UNAVAILABLE_REASON\t-\n",
             "END_PRESENTATION\n",
             "PRESENTATION\n",
@@ -2603,7 +2603,7 @@ mod tests {
             "RESULT_AND_IMPACT_KO\t-\n",
             "VERIFICATION_KO\t-\n",
             "REMAINING_AND_NEXT_KO\t-\n",
-            "UNAVAILABLE_REASON\t원문만으로 의미를 정확히 보존한 설명을 만들 수 없다.\n",
+            "UNAVAILABLE_REASON\tThe original alone cannot support an explanation that accurately preserves its meaning.\n",
             "END_PRESENTATION\n",
             "XAVI_STAGE9_DEVELOPER_PRESENTATIONS_END_V1",
         );
@@ -2654,7 +2654,7 @@ mod tests {
         );
         assert_eq!(
             second.unavailable_reason(),
-            Some("원문만으로 의미를 정확히 보존한 설명을 만들 수 없다."),
+            Some("The original alone cannot support an explanation that accurately preserves its meaning."),
         );
         assert!(entries.is_empty());
 

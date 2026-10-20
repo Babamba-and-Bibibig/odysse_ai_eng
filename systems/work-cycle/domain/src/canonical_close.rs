@@ -2475,7 +2475,7 @@ mod tests {
         ] {
             let body = final_report.user_summary_input();
             let current = observation.compose_v1(body).unwrap();
-            assert!(current.starts_with(&format!("{body}\n\nOdy HTML Reporting서")));
+            assert!(current.starts_with(&format!("{body}\n\nOdy HTML report")));
             for frozen in [current, format!("{body}\n\n{legacy_suffix}")] {
                 let value = FinalReportEvidence::new_current(
                     final_state, final_report.input.clone(), observation.clone(), frozen.clone(),

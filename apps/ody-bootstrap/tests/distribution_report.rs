@@ -57,7 +57,7 @@ impl Drop for Installation {
 fn case1_distribution_report_starts_reuses_serves_and_stops_the_actual_worker() {
     let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let path =
-        std::env::temp_dir().join(format!("ody Reporting서 '격리' {}-{unique}", std::process::id()));
+        std::env::temp_dir().join(format!("ody 보고서 '격리' {}-{unique}", std::process::id()));
     fs::create_dir(&path).unwrap();
     let installation = Installation(fs::canonicalize(path).unwrap());
     let root = &installation.0;
