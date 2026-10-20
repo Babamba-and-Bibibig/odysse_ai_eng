@@ -239,6 +239,7 @@ fn decode_judgment(value: &str) -> CycleCatalogReadResult<JudgmentKind> {
         "interrupted-handoff-ready" => Ok(JudgmentKind::InterruptedHandoffReady),
         "final-close-ready" => Ok(JudgmentKind::FinalCloseReady),
         "user-terminated" => Ok(JudgmentKind::UserTerminated),
+        "failure-terminated" => Ok(JudgmentKind::FailureTerminated),
         "verification-correction-required" => Ok(JudgmentKind::VerificationCorrectionRequired),
         _ => Err(integrity("canonical judgment wire value is unsupported")),
     }

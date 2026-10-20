@@ -386,7 +386,7 @@ pub(super) fn observe(
         })
     } else {
         Ok(CodexHookResponse::AddUserPromptContext {
-            context: "Original Ody supplementary input saved. Formal authority binding is pending; answer the question and check status again before the next control execution.".to_owned(),
+            context: "Ody supplementary input's original text was retained and formal authority binding was deferred. If a control request is in flight, check its actual result first. If FinalClose succeeds, deliver the frozen final response without another status query. A new turn or plain ‘continue’ cannot resume a terminal job cycle. Only while nonterminal, use the existing status query before the next control execution to obtain the latest head and argv.".to_owned(),
         })
     }
 }

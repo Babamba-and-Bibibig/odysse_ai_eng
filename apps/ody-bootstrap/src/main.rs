@@ -63,6 +63,9 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     if args.first().is_some_and(|value| value == "memory") {
         return short_term_memory_entrypoint::run(&args[1..]);
     }
+    if args.first().is_some_and(|value| value == "project-docs") {
+        return codex_hook_entrypoint::project_documents::run(&args[1..]);
+    }
     if args.first().is_some_and(|value| value == "project") {
         let command = args.get(1).ok_or("missing project command: expected connect")?;
         return project_profile_entrypoint::run(command, &args[2..]);
@@ -80,7 +83,7 @@ pub(crate) fn is_help_request(args: &[String]) -> bool {
     let flag = |value: &str| matches!(value, "help" | "--help" | "-h");
     match args {
         [value] => flag(value),
-        [group, value] => matches!(group.as_str(), "cycle" | "memory" | "hook" | "report" | "project" | "trace") && flag(value),
+        [group, value] => matches!(group.as_str(), "cycle" | "memory" | "hook" | "report" | "project" | "trace" | "project-docs") && flag(value),
         [group, command, value] => group == "memory" && matches!(command.as_str(), "save" | "list" | "read") && flag(value),
         _ => false,
     }
@@ -188,6 +191,7 @@ fn print_help() {
          \n  hook status --repo-root <path>\
          \n  hook disable|rollback --repo-root <path>\
          \n  memory save|list|read --repo-root <path> --session-id <id> [--task <name>] [--input-json <notes>] [--query <text>] [--id <hash>] [--sections remaining,next_action|all] [--scope <saved-scope|all(list-only)>]\
+         \n  project-docs status|finish --repo-root <path> --cycle-id <id> --session-id <id> --turn-id <id> [--input-json <document-review>]\
          \n  cycle status --db <path> --cycle-id <id> [--repo-root <path>] [--format actionable|full] [--known-work-input-sha256 <64hex>]\
          \n  cycle context|verify|summary --db <path> --cycle-id <id>\
          \n    context --delegated-review --repo-root <BootstrapRoot> [--instruction-content inline|references]\

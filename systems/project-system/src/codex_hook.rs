@@ -26,6 +26,8 @@ use ody_domain::canonical_evidence::{
 };
 
 pub mod activity;
+#[cfg(all(test, unix))]
+mod control_lock_tests;
 pub mod product_effect;
 pub mod storage;
 pub mod workspace_scope;
@@ -1494,9 +1496,9 @@ pub fn route_stop_with_outcome(
     Ok(match inspection.decision() {
         Ok(decision @ StopDecision::WorkRemaining { current_stage, remaining_stages }) => {
             let response = if inspection.pending_permission().is_some() {
-                CodexHookResponse::Continue.with_notice(
-                    "Awaiting the user’s execution permission decision. The job cycle has not completed or ended.",
-                )
+                CodexHookResponse::Block {
+                    reason: "Waiting for the user's execution permission decision. Authorized work remains; do not end with a final response. Wait for the actual decision on the existing request. This grants no authority to reissue requests, automatically approve or retry commands with unknown effects.".into(),
+                }
             } else if matches!(
                 inspection.state().view(),
                 ody_domain::canonical_cycle::CycleStateView::Blocked(_)
@@ -2448,6 +2450,14 @@ pub struct BashAdmissionStore {
 /// A short cycle-wide lock held only while a control boundary is checked and committed.
 pub struct CycleControlLock {
     _file: File,
+}
+
+impl Drop for CycleControlLock {
+    fn drop(&mut self) {
+        // A concurrent spawn can briefly inherit this open-file description. Its descriptor
+        // must not extend a completed control boundary until the child reaches exec/close.
+        let _ = fs2::FileExt::unlock(&self._file);
+    }
 }
 
 impl BashAdmissionStore {

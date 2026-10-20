@@ -207,11 +207,9 @@ impl CanonicalSourceCommit {
                     "interruption judgment requires the interruption control gate",
                 ));
             }
-            PersistedCycleAction::Judgment(judgment)
-                if judgment.kind() == JudgmentKind::UserTerminated =>
-            {
+            PersistedCycleAction::Judgment(judgment) if judgment.kind().is_termination() => {
                 return Err(CanonicalCommitValidationError::SourceSemanticMismatch(
-                    "user termination requires the dedicated close gate",
+                    "terminal interruption requires the dedicated close gate",
                 ));
             }
             PersistedCycleAction::Judgment(_) => {}
@@ -329,7 +327,7 @@ impl CanonicalSourceCommit {
             PersistedCycleAction::Judgment(judgment)
                 if matches!(
                     judgment.kind(),
-                    JudgmentKind::InterruptReceived | JudgmentKind::UserTerminated
+                    JudgmentKind::InterruptReceived | JudgmentKind::UserTerminated | JudgmentKind::FailureTerminated
                 )
         ) {
             return Err(CanonicalCommitValidationError::SourceSemanticMismatch(
@@ -434,6 +432,26 @@ impl CanonicalSourceCommit {
         {
             return Err(CanonicalCommitValidationError::SourceSemanticMismatch(
                 "user termination requires one typed nonterminal-to-FinalClose action",
+            ));
+        }
+        Self::with_action_internal(expected_previous_order, before, after, source, action)
+    }
+
+    pub(crate) fn failure_termination_with_action(
+        expected_previous_order: u64,
+        before: CycleState,
+        after: CycleState,
+        source: CanonicalSourceEnvelope,
+        action: PersistedCycleAction,
+    ) -> Result<Self, CanonicalCommitValidationError> {
+        if !matches!(&action, PersistedCycleAction::Judgment(judgment)
+            if judgment.kind() == JudgmentKind::FailureTerminated
+            && judgment.next() == ody_domain::canonical_cycle::NextDecision::FinalClose)
+            || source.kind() != CanonicalSourceKind::FinalClose
+            || after.view() != CycleStateView::FinalClose
+        {
+            return Err(CanonicalCommitValidationError::SourceSemanticMismatch(
+                "failure close requires its exact terminal action",
             ));
         }
         Self::with_action_internal(expected_previous_order, before, after, source, action)
@@ -681,6 +699,21 @@ fn validate_direct_lineage_with_authority(
     prior: &[StoredCanonicalSource],
     authority: Option<&RecoveryAuthority>,
 ) -> Result<(), CanonicalCommitValidationError> {
+    if matches!(record.action(), Some(PersistedCycleAction::Judgment(action)) if action.kind() == JudgmentKind::FailureTerminated)
+    {
+        let evidence = ody_domain::canonical_close::FailureTerminationEvidenceV1::decode(
+            record.source().payload(),
+        )
+        .map_err(|_| lineage_mismatch("invalid failure close payload"))?;
+        return crate::services::close_lifecycle_service::validate_failure_termination_source(
+            prior,
+            crate::services::canonical_evidence_service::replay_ordered_records(prior)
+                .map_err(|_| lineage_mismatch("invalid failure close prefix"))?,
+            record.source(),
+            &evidence,
+        )
+        .map_err(|_| lineage_mismatch("invalid failure close lineage or runtime provenance"));
+    }
     if crate::services::code_change_evidence::is_record(record) {
         return crate::services::code_change_evidence::validate_record(record, prior)
             .map_err(|_| lineage_mismatch("invalid code evidence lineage or content"));
@@ -1063,7 +1096,7 @@ fn checkpoint_from_durable_prefix(records: &[StoredCanonicalSource]) -> Option<C
         if matches!(
             record.action(),
             Some(PersistedCycleAction::Judgment(action))
-                if action.kind() == JudgmentKind::UserTerminated
+                if action.kind().is_termination()
         ) {
             pending_permission = None;
             continue;
@@ -1123,7 +1156,7 @@ fn checkpoint_from_durable_prefix(records: &[StoredCanonicalSource]) -> Option<C
                         return false;
                     };
                     match record.source().related_source_record_ids() {
-                        related if action.kind() == JudgmentKind::UserTerminated => {
+                        related if action.kind().is_termination() => {
                             related.iter().any(|related| related == candidate.source().record_id())
                         }
                         [related] => related == candidate.source().record_id(),
@@ -1948,6 +1981,29 @@ fn validate_judgment_source(
         before.attempt().ok_or(CanonicalCommitValidationError::SourceSemanticMismatch(
             "judgment source requires an active cycle attempt",
         ))?;
+    if judgment.kind() == JudgmentKind::FailureTerminated {
+        let evidence =
+            ody_domain::canonical_close::FailureTerminationEvidenceV1::decode(source.payload())
+                .map_err(|_| {
+                    CanonicalCommitValidationError::SourceSemanticMismatch(
+                        "invalid failure close evidence",
+                    )
+                })?;
+        if source.stage() != attempt.stage()
+            || source.role() != CanonicalRole::Orchestra
+            || source.kind() != CanonicalSourceKind::FinalClose
+            || !evidence.matches_state(before)
+            || source.cycle_id() != evidence.cycle_id()
+            || source.related_source_record_ids() != evidence.reviewed_source_record_ids()
+            || evidence.reason() != judgment.rationale()
+            || evidence.judgment() != (judgment.kind(), judgment.next())
+        {
+            return Err(CanonicalCommitValidationError::SourceSemanticMismatch(
+                "failure close source and action differ",
+            ));
+        }
+        return Ok(());
+    }
     if judgment.kind() == JudgmentKind::UserTerminated {
         return validate_user_termination_judgment_source(
             before,
@@ -2119,7 +2175,7 @@ fn validate_control_source(
     }
     let expected = match kind {
         PersistedControlKind::CodeChangeEvidence => {
-            if payload != crate::services::code_change_evidence::projection(source.payload()) {
+            if payload != crate::services::code_change_evidence::projection_from_hash(source.payload_hash()) {
                 return Err(lineage_mismatch("code evidence projection differs from exact bytes"));
             }
             (CanonicalRole::Codegen, CanonicalSourceKind::RuntimeBoundary)

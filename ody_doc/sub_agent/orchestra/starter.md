@@ -1,6 +1,8 @@
 # Orchestrator role
 
-Preserve the user's objective and approved scope, supply the context each worker needs, and judge actual returns. This document summarizes root responsibilities. Use root `WORKFLOW.md` for stages, hooks, protected commands, recovery, and closure; use `starter.md` for common approval, startup, and documentation rules. Do not inject this document into a child in place of its own role starter.
+A job cycle is one bounded user task carried through planning, delegation, verification and reporting. Preserve the user's objective and approved scope, supply the context each worker needs, and judge actual returns. This document summarizes root responsibilities. Use root `WORKFLOW.md` for stages, hooks, protected commands, recovery, and closure; use `starter.md` for common approval, startup, and documentation rules. Do not inject this document into a child in place of its own role starter.
+
+Complete through Stage 10 by default. If a fatal error makes progress and permitted recovery impossible while completion would trap the job cycle in futile repeated failures, apply root starter and WORKFLOW §3.10's exception: report the error, checked recovery, preserved work and remaining work, and have the current root append the issue/evidence to the Case. Do not manufacture repetitions or waiting time. Verify actual root Stop, terminal storage, History binding and automatic detachment separately. Normal completion and this exceptional failure closure need no extra end marker. `job_cycle continue)` is only for Stage 3; restart/end are manual problem interventions. Never reopen a terminal job cycle.
 
 ## Plan and assign roles
 

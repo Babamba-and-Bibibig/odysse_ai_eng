@@ -2,7 +2,8 @@
 
 use super::*;
 mod interruption;
-type InterruptionObserver = dyn Fn(&str, &str, &str) -> EntryResult<Option<Vec<u8>>>;
+use ody_project_system::codex_app_server::WorkerTurnObservation;
+type WorkerObserver = dyn Fn(&str, &str, &str) -> EntryResult<Option<WorkerTurnObservation>>;
 use serde_json::json;
 use ody_application::services::delegated_lifecycle_service::return_ingestion::CompletedReturnOutcome;
 use ody_application::services::{
@@ -24,6 +25,12 @@ use ody_project_system::codex_return_source::{
 pub(super) struct RecoveryInspection {
     pub notice: String,
     pub failed: bool,
+    pub approval_wait_head: Option<(u64, Sha256Digest)>,
+}
+
+enum RecoveryObservation {
+    Recovered(String),
+    HostApprovalWait { notice: String, head: (u64, Sha256Digest) },
 }
 
 /// Called only after the hook has verified the current formal root turn. The
@@ -44,6 +51,7 @@ pub(super) fn after_wait_notification(
     ).unwrap_or_else(|error| RecoveryInspection {
         notice: format!("Failed to recover original execution evidence after the wait notification: {error}. The original tool result and failure records are preserved"),
         failed: true,
+        approval_wait_head: None,
     });
     if recovered.notice.is_empty() { return Ok(None); }
     let guidance = match next_operation_response(database, root) {
@@ -64,7 +72,7 @@ pub(super) fn inspect(
     let sessions = codex_sessions_root()?;
     inspect_with_observer(database, root, inspect_native, &sessions,
         Some(&|agent, parent, turn| {
-            ody_project_system::codex_app_server::read_interrupted_turn(agent, parent, turn)
+            ody_project_system::codex_app_server::read_worker_turn(agent, parent, turn)
         }))
 }
 
@@ -100,7 +108,7 @@ pub(super) fn run_with_observer(
     root: &RootContext<'_>,
     inspect_native: bool,
     sessions: &Path,
-    observer: Option<&InterruptionObserver>,
+    observer: Option<&WorkerObserver>,
 ) -> EntryResult<String> {
     inspect_with_observer(database, root, inspect_native, sessions, observer)
         .map(|result| result.notice)
@@ -111,16 +119,17 @@ pub(super) fn inspect_with_observer(
     root: &RootContext<'_>,
     inspect_native: bool,
     sessions: &Path,
-    observer: Option<&InterruptionObserver>,
+    observer: Option<&WorkerObserver>,
 ) -> EntryResult<RecoveryInspection> {
     // Terminal outcomes are frozen. Late returns remain in raw evidence and
     // cannot be adopted into an attempt that no longer exists.
     if open_evidence_read_only(database)?.replay_cycle(root.cycle_id)?.is_terminal() {
-        return Ok(RecoveryInspection { notice: String::new(), failed: false });
+        return Ok(RecoveryInspection { notice: String::new(), failed: false, approval_wait_head: None });
     }
     let rows = trace_rows(root)?;
     let mut notices = Vec::new();
     let mut failed = false;
+    let mut approval_wait_head = None;
     if recover_retained_post(database, root, &rows)? {
         notices.push("보관된 원래 Post를 연결했습니다; 담당 작업은 재실행하지 않았습니다".into());
     }
@@ -239,8 +248,14 @@ pub(super) fn inspect_with_observer(
         }
     }
     for (injection_id, input) in candidates {
-        match recover_one(database, root, sessions, &injection_id, input.as_ref(), None, observer) {
-            Ok(Some(notice)) => notices.push(notice),
+        match recover_one(database, root, sessions, &injection_id, input.as_ref(), None, observer, &rows) {
+            Ok(Some(RecoveryObservation::Recovered(notice))) => notices.push(notice),
+            Ok(Some(RecoveryObservation::HostApprovalWait { notice, head })) => {
+                if current_injection_id.as_deref() == Some(injection_id.as_str()) {
+                    approval_wait_head = Some(head);
+                }
+                notices.push(notice);
+            }
             Ok(None) => notices.push(format!("반환 수신 Waiting: {injection_id}; 원래 실행의 Complete 또는 선택된 원문이 아직 확인되지 않습니다")),
             Err(error) => {
                 failed |= current_injection_id.as_deref() == Some(injection_id.as_str());
@@ -248,7 +263,7 @@ pub(super) fn inspect_with_observer(
             }
         }
     }
-    Ok(RecoveryInspection { notice: notices.join("\n"), failed })
+    Ok(RecoveryInspection { notice: notices.join("\n"), failed, approval_wait_head })
 }
 
 fn recover_retained_post(
@@ -452,7 +467,10 @@ fn recover_retained(
     if selected.len() != 1 {
         return Err("retained completion cannot identify one exact original execution".into());
     }
-    recover_one(database, root, sessions, injection_id, None, selected.pop(), None)
+    Ok(recover_one(database, root, sessions, injection_id, None, selected.pop(), None, &[])?
+        .map(|result| match result {
+            RecoveryObservation::Recovered(notice) | RecoveryObservation::HostApprovalWait { notice, .. } => notice,
+        }))
 }
 
 fn recover_one(
@@ -462,8 +480,9 @@ fn recover_one(
     injection_id: &str,
     retained: Option<&CodexHookInput>,
     completed: Option<SelectedCompletion>,
-    observer: Option<&InterruptionObserver>,
-) -> EntryResult<Option<String>> {
+    observer: Option<&WorkerObserver>,
+    rows: &[RawEvidenceRecord],
+) -> EntryResult<Option<RecoveryObservation>> {
     let records = open_evidence_read_only(database)?.read_cycle(root.cycle_id)?;
     let injection_source = records
         .iter()
@@ -476,10 +495,11 @@ fn recover_one(
         && r.source().related_source_record_ids() == [pre.record_id()]) else {
         if let Some(stored) = records.iter().find(|row| runtime_recovery_service::decode(row).ok().flatten()
             .is_some_and(|d| matches!(d.event, RuntimeRecoveryEvent::NonExecutionProof(p) if p.pre_id == pre.record_id()))) {
-            return Ok(Some(format!("실행 전 생성 거부 증거가 저장돼 있습니다. 재시도에는 root 검토가 필요합니다: {}", stored.source().record_id())));
+            return Ok(Some(RecoveryObservation::Recovered(format!("실행 전 생성 거부 증거가 저장돼 있습니다. 재시도에는 root 검토가 필요합니다: {}", stored.source().record_id()))));
         }
         return match ody_project_system::codex_return_source::select_creation_rejection(sessions, injection_source, pre, None)? {
-            Some((proof, evidence)) => retain_non_execution(database, root, proof, evidence).map(Some),
+            Some((proof, evidence)) => retain_non_execution(database, root, proof, evidence)
+                .map(|notice| Some(RecoveryObservation::Recovered(notice))),
             None => Ok(None),
         };
     };
@@ -532,8 +552,18 @@ fn recover_one(
                     _ => None,
                 };
                 if let Some(bound) = bound.filter(|b| b.runtime_agent_id() == agent)
-                    && let Some(evidence) = observer(&agent, bound.runtime_session_id(), &turn)?
+                    && let Some(observation) = observer(&agent, bound.runtime_session_id(), &turn)?
                 {
+                    let evidence = match observation {
+                        WorkerTurnObservation::Interrupted(evidence) => evidence,
+                        WorkerTurnObservation::WaitingOnApproval => {
+                            let head = records.last().ok_or("approval wait lacks its canonical head")?;
+                            return Ok(Some(RecoveryObservation::HostApprovalWait {
+                                notice: approval_wait_notice(rows, bound.runtime_session_id(), &agent, &turn),
+                                head: (head.order().get(), head.source().envelope_hash()),
+                            }));
+                        }
+                    };
                     let id = interruption::retain(
                         database,
                         root,
@@ -546,9 +576,9 @@ fn recover_one(
                         &turn,
                         evidence,
                     )?;
-                    return Ok(Some(format!(
+                    return Ok(Some(RecoveryObservation::Recovered(format!(
                         "담당 turn Interrupted을 기록했습니다: {id}; 도구 효과는 미확정입니다. 원래 부모 세션에서 기존 효과와 남은 지시를 Continue로 검토하면 같은 담당을 재접속할 수 있습니다"
-                    )));
+                    ))));
                 }
             }
             return Ok(None);
@@ -560,9 +590,9 @@ fn recover_one(
         SelectedCompletion::WithoutReturn(proof, evidence) => {
             let issue = proof.source_issue.clone();
             let id = retain_execution_end(database, root, &records, proof, evidence)?;
-            return Ok(Some(format!(
+            return Ok(Some(RecoveryObservation::Recovered(format!(
                 "원래 실행의 종료 증거를 보관했습니다: {id}; 반환 복구 불가: {issue}; 기존 효과와 남은 작업에 대한 root 검토가 필요합니다"
-            )));
+            ))));
         }
     };
     if selected.proof.agent_type == ProvenanceRef::Unavailable {
@@ -590,14 +620,68 @@ fn recover_one(
         combined.extend_from_slice(&selected.source.original_evidence);
         selected.source.original_evidence = combined;
     }
-    Ok(Some(match incorporate(database, root, &records, selected)? {
+    Ok(Some(RecoveryObservation::Recovered(match incorporate(database, root, &records, selected)? {
         CompletedReturnOutcome::Received(id) => {
             format!("원래 Complete 반환을 canonical에 편입했습니다: {id}")
         }
         CompletedReturnOutcome::HistoricalProof(id) => {
             format!("이전 attempt의 Complete 증거를 보관했습니다: {id}")
         }
-    }))
+    })))
+}
+
+pub(super) fn approval_wait_notice(rows: &[RawEvidenceRecord], parent: &str, agent: &str, turn: &str) -> String {
+    let detail = (|| -> EntryResult<String> {
+        let mut inputs = Vec::<CodexHookInput>::new();
+        for row in rows.iter().filter(|row| matches!(row.kind_raw.as_str(), "PermissionRequest" | "PreToolUse" | "PostToolUse")) {
+            let input = CodexHookInput::read_stored(row.body.as_bytes())?;
+            if input.runtime_session_id() != parent || input.runtime_turn_id() != Some(turn)
+                || input.observed_runtime_agent_id() != Some(agent) { continue; }
+            if row.content_hash.as_deref() != Some(Sha256Digest::of_payload(row.body.as_bytes()).to_string().as_str()) {
+                return Err("request body hash unverified".into());
+            }
+            let bytes = input.storage_bytes()?;
+            if !inputs.iter().any(|previous| previous.matches_stored(&bytes).unwrap_or(false)) {
+                inputs.push(input);
+            }
+        }
+        let requests = inputs.iter().filter(|input| input.event_name() == "PermissionRequest").collect::<Vec<_>>();
+        // write_stdin is transport for an existing exec, not a new PreToolUse.
+        // Report the latest observed request without claiming it is the pending UI item.
+        if let Some(latest) = requests.last() {
+            let request: serde_json::Value = serde_json::from_slice(latest.raw())?;
+            if request["tool_name"] == "write_stdin" {
+                let args = &request["tool_input"];
+                let field = |name| args[name].as_str().filter(|value| !value.trim().is_empty())
+                    .ok_or("stdin request's individual approval/original call identity unverified");
+                let approval = field("approval_id")?;
+                let original = field("parent_call_id")?;
+                let session = args["session_id"].as_u64().ok_or("stdin native session unverified")?;
+                let chars = args["chars"].as_str().ok_or("stdin input unverified")?;
+                let pres = inputs.iter().filter(|input| input.is_pre_tool_use()
+                    && input.tool_activity().is_some_and(|tool| tool.call_id == original && tool.tool_name == "Bash")).count();
+                if pres != 1 { return Err("could not uniquely correlate the stdin request with the original execution Pre".into()); }
+                if inputs.iter().any(|input| input.is_post_tool_use() && input.tool_activity()
+                    .is_some_and(|tool| tool.call_id == original && tool.tool_name == "Bash")) {
+                    return Err("the original execution's tool result is already available; not identified as a current pending request".into());
+                }
+                return Ok(format!("Observed {} requests for approval from the same delegate and turn. The last received request was write_stdin: individual approval ID {approval}, original execution call {original}, native session {session}, input {} bytes. Prefix approval for the original execution does not prove approval or display of this individual stdin request. Whether this request is currently a pending UI item is unconfirmed", requests.len(), chars.len()));
+            }
+        }
+        let [request] = requests.as_slice() else { return Err("could not identify a unique request in the same turn".into()); };
+        let pre = ody_project_system::codex_hook::correlate_permission_request(request, &inputs)?;
+        let tool = pre.tool_activity().ok_or("original Pre tool unverified")?;
+        if inputs.iter().any(|input| input.is_post_tool_use() && input.tool_activity()
+            .is_some_and(|post| post.tool_name == tool.tool_name && post.call_id == tool.call_id)) {
+            return Err("the recorded request's tool result is already available; not identified as a current pending request".into());
+        }
+        let request: serde_json::Value = serde_json::from_slice(request.raw())?;
+        Ok(format!("Recorded request: {} / call {} / command {} / description {}. Direct linkage to the host request ID is unconfirmed",
+            tool.tool_name, tool.call_id,
+            request["tool_input"]["command"].as_str().unwrap_or("unverified"),
+            request["tool_input"]["description"].as_str().unwrap_or("unverified")))
+    })().unwrap_or_else(|error| format!("Request detail correlation unverified: {error}"));
+    format!("The host confirmed delegate {agent}, turn {turn} is waiting for an approval response (waitingOnApproval). {detail}. Delivery to the user's screen, approval/refusal and cancellation are unconfirmed; this is not evidence of actual verification progress, interruption or completion. Tell the user the request details and check the formal host response path. Do not automatically approve, reissue the same request or rerun the delegate")
 }
 
 fn incorporate(

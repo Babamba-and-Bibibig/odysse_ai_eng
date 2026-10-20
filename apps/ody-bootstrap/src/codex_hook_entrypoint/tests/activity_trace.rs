@@ -476,9 +476,9 @@ fn case13_trace_formal_root_child_calls_replay_and_casual_exclusion() {
             assert_eq!(
                 output["systemMessage"],
                 if event == "PermissionRequest" {
-                    "[Ody] Awaiting execution permission"
+                    "[Ody] Host execution permission request received (decision and user response unconfirmed)\nCurrent stage: Stage 4/10 · Detailed plan · stage execution sequence 4"
                 } else {
-                    "[Ody] User interruption request received"
+                    "[Ody] User interruption request received\nCurrent stage: Stage 4/10 · Detailed plan · stage execution sequence 4"
                 }
             );
         }
@@ -583,7 +583,9 @@ fn case6_scoped_tool_receipts_survive_turn_attachment_without_granting_authority
             if event == "PostToolUse" {
                 raw["tool_response"] = json!({"exit_code":0,"result":"actual result"});
             }
-            assert_eq!(c13_hook(&fixture, raw.clone()), json!({}));
+            let first = c13_hook(&fixture, raw.clone());
+            assert!(first["hookSpecificOutput"].get("permissionDecision").is_none(), "{first}");
+            assert!(first.get("decision").is_none(), "{first}");
             assert_eq!(c13_hook(&fixture, raw.clone()), json!({}));
             received.push(raw);
         }
@@ -910,7 +912,9 @@ fn case13_followup_review_dispatch_return_and_latest_judgment() {
     ))
     .unwrap();
     assert_ne!(output["hookSpecificOutput"]["permissionDecision"], "deny", "{output}");
-    assert_eq!(output, json!({"systemMessage":"[Ody] Allow follow-up instruction based on reviewed result"}));
+    let notice = output["systemMessage"].as_str().unwrap();
+    assert!(notice.contains("Allow follow-up instruction based on reviewed result"));
+    assert!(notice.contains("followup-call-1") && notice.contains(original.bound().runtime_agent_id()));
     let claimed = c18_snapshot(&fixture.canonical);
     assert!(
         matches!(DelegatedLifecycleService::project_snapshot(&claimed.0, state).unwrap(), DurableDelegatedLifecycleView::FollowupPending(p) if p.pre().is_some())
@@ -952,7 +956,7 @@ fn case13_followup_review_dispatch_return_and_latest_judgment() {
     assert_eq!(output["continue"], false, "{output}");
     assert_eq!(
         output,
-        json!({"continue":false,"systemMessage":"[Ody] 담당 결과 도착 — Orchestrator 검토 Waiting"})
+        json!({"continue":false,"systemMessage":"[Ody] Delegate result received — awaiting orchestrator review\nCurrent stage: Stage 4/10 · Detailed plan · stage execution sequence 4"})
     );
     let (returned, same_state) = c18_snapshot(&fixture.canonical);
     assert_eq!(same_state, state);
@@ -994,7 +998,9 @@ fn case13_followup_review_dispatch_return_and_latest_judgment() {
     post["hook_event_name"] = json!("PostToolUse");
     post["tool_response"] = json!({});
     let receipt = c13_hook(&fixture, post.clone());
-    assert_eq!(receipt, json!({"systemMessage":"[Ody] Follow-up instruction receipt confirmed"}));
+    let notice = receipt["systemMessage"].as_str().unwrap();
+    assert!(notice.contains("Follow-up instruction receipt confirmed"));
+    assert!(notice.contains("followup-call-1") && notice.contains(original.bound().runtime_agent_id()));
     let after_post = c18_snapshot(&fixture.canonical);
     run_waiting_recovery_prompt(&fixture, &serde_json::to_vec(&post).unwrap());
     run_waiting_recovery_prompt(&fixture, &serde_json::to_vec(&stop).unwrap());
@@ -1037,22 +1043,21 @@ fn case13_followup_review_dispatch_return_and_latest_judgment() {
     let (installed, mut judge_input) = c13_admit_input(
         &fixture,
         &contract,
-        final_text.as_bytes(),
+        b"",
         "latest-result-judgment",
         "judge-final-result",
     );
     let protected =
         parse_single_shell_command(judge_input["tool_input"]["command"].as_str().unwrap()).unwrap();
     with_test_hook_executable(&installed, || {
-        run_protected_cycle_with_io(&protected[2..], &mut Cursor::new(final_text.as_bytes()))
+        // The current command selects the exact stored return; no retranscribed stdin.
+        run_protected_cycle_with_io(&protected[2..], &mut Cursor::new(b""))
     })
     .unwrap();
     judge_input["hook_event_name"] = json!("PostToolUse");
     judge_input["tool_response"] = json!({"exit_code":0});
-    assert_eq!(
-        case4_run_hook(&fixture, &installed, judge_input.clone()),
-        json!({"systemMessage":"[Ody] Detailed plan accepted — ready to implement"})
-    );
+    let judged_notice = case4_run_hook(&fixture, &installed, judge_input.clone());
+    assert!(judged_notice["systemMessage"].as_str().unwrap().contains("Detailed plan accepted — ready to implement"));
     assert_eq!(case4_run_hook(&fixture, &installed, judge_input), json!({}));
     let (judged, next_state) = c18_snapshot(&fixture.canonical);
     assert_eq!(next_state.attempt().unwrap().stage(), CanonicalStage::Implementation);
@@ -1643,6 +1648,7 @@ fn case13_trace_storage_failure_preserves_original_post_response() {
                 ordinary["turn_id"] = json!(turn);
                 ordinary["hook_event_name"] = json!(event);
                 ordinary["tool_name"] = json!(name);
+                ordinary["cwd"] = json!(fixture.project_root);
                 if name == "Read" {
                     ordinary["tool_input"] = json!({"file_path":"README.md"});
                 }

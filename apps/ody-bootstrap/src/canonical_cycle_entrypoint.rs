@@ -1115,7 +1115,16 @@ fn reserve_dispatch_with(
     let (expected_output, cautions, key_information, success_criteria, stop_criteria) =
         delegated_execution_contract(attempt.stage(), reporter_contract_version)?;
     let cautions = format!(
-        "{cautions}; job cycle shell commands must explicitly start with cd to ProjectRoot \
+        "{cautions}; you are the assigned delegate: read the complete role_starter_path and \
+         current task, not the root-only starter/00-05 startup; when only your own command is \
+         pending, await its existing native session and keep the outer functions.exec yield \
+         longer than the native wait (current tool examples: outer 60000ms, exec_command \
+         30000ms, empty write_stdin 50000ms); do not nest subsecond functions.wait polling \
+         around a running native wait; short stdin writes and actual review checkpoints may \
+         need short waits; inspect actual new output and never pass required live review \
+         automatically; do not add unrequested product README/status/history synchronization \
+         to a code or copy change; required Ody records and requested documentation remain; \
+         job cycle shell commands must explicitly start with cd to ProjectRoot \
          (BootstrapRoot/project) for the subject program: the host Bash hook may omit the \
          exec tool's workdir; common Ody documents and role instructions are read-only; Ody \
          databases, reports, instructions/returns and verification records stay in BootstrapRoot \
@@ -2404,6 +2413,9 @@ fn final_close_with_input(
     };
     let base_evidence = FinalReportEvidence::new(state, final_input.clone())?;
     let turn_id = durable_root_turn(prefix, &authority)?;
+    crate::codex_hook_entrypoint::project_documents::require_normal_closeout(
+        bootstrap_root, project_root, cycle_id, prefix, authority.runtime_session_id(), turn_id,
+    )?;
     let base_source = source(
         record_id,
         cycle_id,

@@ -33,7 +33,8 @@ fn case13_known_session_termination_recovers_missing_history_on_actual_stop() {
         "prompt":"what remains?"
     })).unwrap();
     let notice = String::from_utf8(run_waiting_recovery_prompt(&fixture, &question)).unwrap();
-    assert!(notice.contains("종료 입력은 이미 저장"), "{notice}");
+    assert!(notice.contains("termination record is stored"), "{notice}");
+    assert!(notice.contains("terminal History binding and automatic detachment at the actual root Stop"), "{notice}");
     assert!(!notice.contains("종료하려면 사용자 종료 키워드"));
 
     // Preserve a late return even though it can no longer be adopted by a closed attempt.
