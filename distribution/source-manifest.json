@@ -10,7 +10,7 @@
     "Cargo.lock": "d35ec06d7d78b5a4445bdc3ed0256381b1c17c3be234ece6da4edf44c9099998",
     "Cargo.toml": "e108eb274ad53fd180ef59853dd966b18ba4dcd3c2eaba00c60e4501c56bfba7",
     "LICENSE": "77833b5fe149e73f38d3d76bf85fd7a9c618c7f86c7578088c9777a1b02d65b7",
-    "README.md": "2d75b5e7d90fe5fafe89eeb66b107712b6f2903ee181d73e7cd79fed35cbb362",
+    "README.md": "3fccb172e685fa5a6f0aa917c30a06629a6b5bb0f98076aee834fddf2f0ee515",
     "THIRD_PARTY_NOTICES": "8b48ca43a0a8fc52874152290788b4f5b2531671353b6ee9f022e4717c4b41b4",
     "WORKFLOW.md": "677730012cfd4e4f55e42b0522e9fa869e681acf8bf87dafe9238bdb9395b24a",
     "apps/ody-bootstrap/Cargo.toml": "ee6e756ee72152ce8253324e97a31f59d3278708ae7392ecc7d303d7eb0acf4b",
@@ -92,7 +92,7 @@
     "ody_doc/03_case_history.md": "56b8f10483cc50f44a929da2d376a48eca3b99080f36d689118f3345b609f252",
     "ody_doc/03_defects_and_cases.md": "1db02ff6f4ed0fe8ddbc4ae3db55a4d45f16089f89803ddba2f5974d5c8d655f",
     "ody_doc/04_next_session_work.md": "d7859595f907f9cbe02cdaccb06163d8cb48fdc21ac0a3114aa849e7c2265656",
-    "ody_doc/05_read_before_path_that.md": "3519ce3a8b692117b321a999cca81c494f53fee147ce0b6fe9c689d67f38dbbb",
+    "ody_doc/05_read_before_path_that.md": "6d3f440befd4f5182f3d0f556ad61d06b9d58c8910cbb1ed36292805e49e2503",
     "ody_doc/sub_agent/code/starter.md": "a94df33cdd010b0cbd33ecacb271f4b504fc56f15eefb8d08005a3c78d66042e",
     "ody_doc/sub_agent/correction/starter.md": "f29d590adedfae4030aadf449f4404a11af8a30e6b442c852b21bbfdba548de3",
     "ody_doc/sub_agent/orchestra/starter.md": "2d5a75b8f8c74e7446f1d1f2ed30e8a46012e92f84dc53908c1ad4afb6f08933",
@@ -117,7 +117,7 @@
     "skills/ody-maintenance-docs/references/document-system.md": "6d0f5b367a2a0e113cfd8c40c00e30780d8f3a6d8ef168f88db17db67c64e3b1",
     "skills/ody_skills/SKILL.md": "4aa383acf2f8f38d7affab5049fcddc3b299e69b346c1da54c3eedc5f18de841",
     "skills/ody_skills/references/browser-verification.md": "4085beff8724621b9a69105f9877a9be269b2406b1ad95bd21a6b429a14fe53e",
-    "start.command": "f46ca6b8673cc18a06eb988c3e9b85fefe3eeb682f546da98b29a8bbf4416dd2",
+    "start.command": "029452a5c1857bc34ad82522e0d33f4ab5f7e5fe4fdac38637e2175406d2f68f",
     "starter.md": "6c0a0821588603b267138ad3c3411a58687c0c774a64afb7fd21d26444c6c5f6",
     "systems/evidence-db/Cargo.toml": "b3b4201165b25b374ea42d87c7efd4f22b292895df500a7b6194e2fb8688a97b",
     "systems/evidence-db/src/canonical_evidence/lock_diagnostics.rs": "e917b853bee323781605f6cf10f0f38c893076a4e9cb031f0cf5b1932dbf74e9",
@@ -601,10 +601,10 @@
     "systems/work-cycle/domain/src/raw_evidence.rs": "3a1f8b35799ff61d54e06b38becf28e4909f19a3a2539a12721fc47b97a05973",
     "systems/work-cycle/domain/tests/project_history_lifecycle.rs": "af37ae77bc2c7d483d6004bd1a233c2e424816acad28af8f6ac9fdd6cc544413",
     "systems/work-cycle/domain/tests/project_history_projection.rs": "9853eff43df301924732a0d15d5bbec07a9391914f8afa15db8a4c149b2c033c",
-    "시작.command": "52fdd3df60f5a9fd4cd63c158145b137d88b35e521bb4553a5fb94e692647c34"
+    "시작.command": "c81edfe67d28295299ba7d70d102476d7f0172f3303351650caf0fd4b555b197"
   },
   "source_kind": "reviewed-snapshot",
-  "source_review_sha256": "bd01f802a540a91841472edc6145fc672f6dcce29f98c3cf1907623d4398df21",
-  "source_snapshot_sha256": "6a9c9db9349de1f8bbdcacd95ddcfa8364f4a0fe9fbf54d894f719caa20367f9",
+  "source_review_sha256": "2454c387fcdca4640e03355081c31ea81778e4775c69e934bbea51c86196dd95",
+  "source_snapshot_sha256": "f83368220e9d1a502bf100d2b2800530d1f3e3c77cfcc6859fbb8d0dd1f0a6ba",
   "version": "0.1.0"
 }

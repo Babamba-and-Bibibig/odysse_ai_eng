@@ -40,11 +40,11 @@ Clone this repository into the directory that will remain your Ody workspace, th
 bash start.command
 ```
 
-This command checks the required tools, builds the locked source into this workspace's `target/release/ody`, creates an empty independent `project/` repository if needed, and installs Ody hooks. A failed build stops before installation settings change. It creates your local `.xavi/` and `.codex/` state; those directories are not supplied by the publisher. In Codex, trust this workspace and review the installed hooks with `/hooks` as described in the [official hook guide](https://learn.chatgpt.com/docs/hooks). Follow the fresh-session notice, then ask Codex to read `starter.md`. A successful install does not by itself prove that the host has loaded the hooks and native subagent tools.
+This command checks the required tools, builds the locked source into this workspace's `target/release/ody`, prepares an independent `project/` repository if needed, and installs Ody hooks. It initializes the repository when the project directory is empty or contains only the nine default `doc/` files whose hashes exactly match the release manifest, preserving those documents. A failed build stops before installation settings change. It creates your local `.xavi/` and `.codex/` state; those directories are not supplied by the publisher. In Codex, trust this workspace and review the installed hooks with `/hooks` as described in the [official hook guide](https://learn.chatgpt.com/docs/hooks). Follow the fresh-session notice, then ask Codex to read `starter.md`. A successful install does not by itself prove that the host has loaded the hooks and native subagent tools.
 
 For a build without installation, use `cargo build --release --locked -p ody-bootstrap`.
 
-An existing nonempty `project/` without its own Git repository is not adopted automatically. Preserve your files and prepare their repository deliberately. Never copy another user's `.xavi/`, `.codex/`, installation receipt, or databases into this workspace.
+A `project/` without its own Git repository is not adopted automatically if default documents were changed or removed, or if extra files or linked files are present. Preserve your files and prepare their repository deliberately. Rerunning the launcher retains an existing independent repository and user documents without resetting them to templates. Never copy another user's `.xavi/`, `.codex/`, installation receipt, or databases into this workspace.
 
 ### Open an HTML report
 
