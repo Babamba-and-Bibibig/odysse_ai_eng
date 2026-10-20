@@ -275,7 +275,7 @@ fn case8_session_start_always_announces_mode_without_changing_authority() {
         (
             "waiting",
             RecoveryFixtureState::UserApproval,
-            "Ody Job cycle mode",
+            "Ody job cycle mode",
             "af".repeat(32),
         ),
         (

@@ -1582,7 +1582,7 @@ fn recovery_plan_mismatch_fails_before_canonical_append() {
             .require_canonical_append_allowed()
             .unwrap_err()
             .to_string()
-            .contains("rejected before canonical append")
+            .contains("cross-session recovery rejected before canonical append")
     );
 
     let directory = TestDirectory::new();
@@ -1640,7 +1640,7 @@ fn recovery_plan_mismatch_fails_before_canonical_append() {
         },
     )
     .unwrap_err();
-    assert!(direct_error.to_string().contains("rejected before canonical append"));
+    assert!(direct_error.to_string().contains("cross-session recovery rejected before canonical append"));
     assert_eq!(fs::read(&fixture.canonical).unwrap(), canonical_before);
     assert_eq!(fs::read(&history_path).unwrap(), history_before);
 
@@ -1661,7 +1661,7 @@ fn recovery_plan_mismatch_fails_before_canonical_append() {
     })
     .unwrap_err();
 
-    assert!(error.to_string().contains("rejected before canonical append"));
+    assert!(error.to_string().contains("cross-session recovery rejected before canonical append"));
     assert!(output.is_empty());
     assert_eq!(fs::read(&fixture.canonical).unwrap(), canonical_before);
     assert_eq!(fs::read(&history_path).unwrap(), history_before);
@@ -1885,7 +1885,7 @@ fn c21_f0d_independently_seeded_structural_mismatch_is_mutation_free() {
     let error =
         bind_terminal_history(&mismatch_stop, &mismatch.hook.canonical, "cycle-1", &mismatch_root)
             .unwrap_err();
-    assert!(error.to_string().contains("existing terminal preparation differs"));
+    assert!(error.to_string().contains("existing terminal preparation differs from canonical FinalClose"));
     assert_eq!(c21_f_lifecycle(&mismatch).phase(), LifecyclePhaseV1::TerminalPrepared);
     assert_eq!(c21_f_bytes(&mismatch.hook), mismatch_before);
 }

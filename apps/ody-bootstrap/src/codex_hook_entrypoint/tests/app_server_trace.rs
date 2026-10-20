@@ -86,10 +86,10 @@ fn case6_app_server_trace_excludes_same_turn_prefix_before_admission() {
     assert_eq!(rows.len(), 3);
     assert!(rows.iter().all(|row| !row.body.contains("outside-cycle")));
     let missing = hook(&fixture, input.clone(), &mut |_, _| Ok(items()));
-    assert!(missing["systemMessage"].as_str().unwrap().contains("exact cycle admission"));
+    assert!(missing["systemMessage"].as_str().unwrap().contains("Codex snapshot lacks the exact cycle admission message"));
     snapshot.push(admission);
     let ambiguous = hook(&fixture, input, &mut |_, _| Ok(snapshot.clone()));
-    assert!(ambiguous["systemMessage"].as_str().unwrap().contains("ambiguous cycle admission"));
+    assert!(ambiguous["systemMessage"].as_str().unwrap().contains("Codex snapshot has ambiguous cycle admission messages"));
     assert_eq!(read_rows(), rows);
     assert_eq!(c21_f_bytes(&fixture), before);
 }
@@ -230,7 +230,7 @@ fn case6_app_server_trace_retains_early_child_without_granting_authority() {
     child["agent_id"] = start["agent_id"].clone();
     let missing =
         hook(&fixture, child.clone(), &mut |_, _| panic!("unknown child must not be queried"));
-    assert!(missing["systemMessage"].as_str().unwrap().contains("no received Start"));
+    assert!(missing["systemMessage"].as_str().unwrap().contains("child activity has no received Start or verified child thread binding"));
     activity_trace::c13_hook(&fixture, start.clone());
     let mut reads = 0;
     hook(&fixture, child.clone(), &mut |thread, turn| {

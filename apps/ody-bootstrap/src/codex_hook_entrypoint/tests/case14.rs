@@ -350,7 +350,7 @@ fn case14_delivered_cycle_release_preserves_followup_work_and_allows_maintenance
         })).unwrap();
         let response: serde_json::Value = serde_json::from_slice(&run_waiting_recovery_prompt(&terminal.hook, &raw)).unwrap();
         assert_eq!(response["hookSpecificOutput"]["permissionDecision"], "deny", "{response}");
-        assert!(response["systemMessage"].as_str().unwrap().contains("normal mode"));
+        assert!(response["systemMessage"].as_str().unwrap().contains("Normal mode"));
     }
     for name in ["spawn_agent", "followup_task", "send_message", "interrupt_agent", "wait_agent", "list_agents", "collaborationwait_agent", "collaboration_list_agents"] {
         let raw = serde_json::to_vec(&json!({

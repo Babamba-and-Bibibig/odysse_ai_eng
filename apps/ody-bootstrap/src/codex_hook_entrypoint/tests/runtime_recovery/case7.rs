@@ -124,7 +124,7 @@ fn case7_interrupted_without_final_resumes_same_worker_and_admits_only_actual_ne
     let directory = TestDirectory::new();
     let (fixture, sessions, child) = incomplete(&directory);
     let (before, state) = c18_snapshot(&fixture.canonical);
-    assert!(recover(&fixture, &sessions).contains("Interrupted"));
+    assert!(recover(&fixture, &sessions).contains("interruption"));
     let observed = c18_snapshot(&fixture.canonical).0;
     assert_eq!(observed.len(), before.len() + 1);
     assert!(matches!(
@@ -253,12 +253,12 @@ fn case7_repeated_interruption_keeps_prior_result_lineage() {
     let pre = activity_trace::c13_followup_pre(original.bound(), "normal-followup");
     assert_ne!(c13_hook(&fixture, pre.clone())["hookSpecificOutput"]["permissionDecision"], "deny");
     append_followup(&sessions, &child, &pre, "interrupted-followup", 20, None);
-    assert!(recover(&fixture, &sessions).contains("Interrupted"));
+    assert!(recover(&fixture, &sessions).contains("interruption"));
     let continuation = continued(&fixture, "continue-followup");
     assert_eq!(continuation.previous().unwrap(), &original);
     let pre = admit(&fixture, &continuation, "second-followup");
     append_followup(&sessions, &child, &pre, "interrupted-again", 30, None);
-    assert!(recover(&fixture, &sessions).contains("Interrupted"));
+    assert!(recover(&fixture, &sessions).contains("interruption"));
     let continuation = continued(&fixture, "continue-again");
     let pre = admit(&fixture, &continuation, "third-followup");
     let text = format!(
@@ -482,7 +482,7 @@ fn case15_failed_host_without_native_completion_remains_unresolved_and_resumes_s
     assert!(recover_returns::run_with_observer(&fixture.canonical, &c18_root(&fixture), true,
         &sessions, Some(&move |agent, parent, turn| failed(agent, parent, turn)
             .map(|value| value.map(ody_project_system::codex_app_server::WorkerTurnObservation::Interrupted))))
-        .unwrap().contains("Interrupted"));
+        .unwrap().contains("interruption"));
     let (rows, state) = c18_snapshot(&fixture.canonical);
     assert!(runtime_recovery_service::current_execution_end(&rows, state).unwrap().is_none());
     assert!(submit_review(&fixture, &review_payload(&fixture,"RetryStage","Ended"), "false-end").is_err());

@@ -1011,7 +1011,7 @@ mod tests {
             &reporter_input,
         )
         .expect_err("a conflicting existing reporter input must fail closed");
-        assert!(error.to_string().contains("exact readback differs"));
+        assert!(error.to_string().contains("Stage 9 reporter input exact readback differs from its file handoff"));
     }
 
     #[test]

@@ -595,8 +595,7 @@ fn case16_evidence_guidance_reaches_root_and_worker_without_changing_replay() {
         assert!(cautions.contains(&format!("effective verification_evidence_files relative to the current evidence directory: {expected}")));
         assert!(cautions.contains("clone && cd"));
         // These instructions must reach the actual role prompt, not only key_information.
-        for required in ["recompute coordinates", "consecutive viewport images",
-            "excluding empty section padding", "directly inspect all required images",
+        for required in ["skills/ody_skills/references/browser-verification.md",
             "internal saved-prefix notices do not prove user approval UI"] {
             assert!(cautions.contains(required), "missing delivered instruction: {required}");
         }

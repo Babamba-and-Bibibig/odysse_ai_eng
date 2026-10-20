@@ -798,7 +798,7 @@ fn case3_non_execution_proof_rejects_wrong_identity_and_lineage() {
         // Framing/hash/source checks pass; rejection must come from original dispatch lineage.
         runtime_recovery_service::validate_source(before.1, &source, &data).unwrap();
         let error = service.append(before.1, before.0.len() as u64, source, data).unwrap_err();
-        assert!(error.to_string().contains("rejection does not prove non-execution"), "{error}");
+        assert!(error.to_string().contains("rejection does not prove non-execution of the selected original dispatch"), "{error}");
         assert_eq!(c18_snapshot(&database), before);
     }
     service.append(before.1, before.0.len() as u64, valid.source().clone(), projection).unwrap();

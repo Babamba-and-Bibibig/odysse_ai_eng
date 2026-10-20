@@ -1096,7 +1096,7 @@ fn prompt_file_rejects_hash_mismatch_and_redirected_cache_paths() {
         Sha256Digest::of_payload(b"injection"),
     )
     .unwrap_err();
-    assert!(error.to_string().contains("expected SHA-256"));
+    assert!(error.to_string().contains("canonical exact prompt differs from its expected SHA-256"));
     assert!(!files.directory.join(".xavi").exists());
 
     crate::delegated_prompt_file::materialize(&files.directory, prompt, hash).unwrap();
@@ -1425,7 +1425,7 @@ fn blocked_stage8_accepted_for_report_is_rejected_without_append() {
         next,
     )
     .expect_err("Blocked Verification cannot enter ReportClose through the nondelegated gate");
-    assert!(error.to_string().contains("does not accept another judgment"));
+    assert!(error.to_string().contains("the current cycle state does not accept another judgment"));
 
     let store = SqliteCanonicalEvidenceStore::open_existing(database.path()).unwrap();
     assert_eq!(store.read_cycle("case13-cycle").unwrap(), before_records);

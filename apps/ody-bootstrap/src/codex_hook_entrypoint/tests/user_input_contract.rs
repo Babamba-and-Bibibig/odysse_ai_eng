@@ -609,7 +609,7 @@ fn clarification_observation_selection_and_judgment_have_separate_authority() {
         matches!(resumed.1.view(), CycleStateView::Active(attempt) if attempt.stage() == CanonicalStage::UserRequest && attempt.sequence().get() == 2)
     );
     let post = h.post_event("turn-answer", "select-answer", &selected, 0);
-    h.assert_notice(&h.hook(post.clone()), &selected, "select-answer", "Resume work using the user's answer");
+    h.assert_notice(&h.hook(post.clone()), &selected, "select-answer", "Work resumed with the user's answer");
     assert_eq!(h.hook(post), json!({}));
     let replay = h.admitted("turn-answer", "select-replay", &clarify);
     h.execute(&replay, b"").unwrap();

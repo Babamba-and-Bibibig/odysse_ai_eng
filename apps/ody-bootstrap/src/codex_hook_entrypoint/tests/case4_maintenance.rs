@@ -150,7 +150,7 @@ fn case4_notice_pairs_the_actual_call_and_decision_and_suppresses_replay() {
         "cargo test",
         "case4-denied-build",
         "Receiving work directory:",
-        "Decision: Denied before execution",
+        "Decision: denied before execution",
         "WrongActor",
     ] {
         assert!(notice.contains(text), "missing {text}: {notice}");
