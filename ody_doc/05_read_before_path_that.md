@@ -2,6 +2,8 @@
 
 This public guide records behavior to preserve, not private development history or new authority. Cycle-control and progress-report guards explicitly unlock at guard completion so duplicated/inherited descriptors cannot prolong completed work; live/new-owner exclusivity remains intact. Do not apply this lifetime rule to report-server lifecycle locks intentionally handed to workers. Reuse only successful validation/decoding from the exact borrowed immutable snapshot/prefix; independent reads, changed heads and actual byte/diff checks remain mandatory. Before a related change, identify the direct producer, stored representation, caller, and consumer in [the source map](00_base_code_structrue.md). Read the relevant item; do not reload every historical document. Register an actual defect and concrete plan in 03 before implementation, update only affected guards with real findings, and distinguish source checks from live host verification.
 
+Assign new Case numbers from the current active list under [starter's Case reporting and numbering rules](../starter.md#case-report-and-numbering), starting at Case1 when the list is empty. Distinguish historical evidence by its original number, date and history link; restarting numbering does not justify deleting it or treating it as a new issue.
+
 ## Protected behavior
 
 - [05-01. Distinct inputs can share a session and turn](#guard-05-01)
