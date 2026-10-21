@@ -78,7 +78,29 @@ Full authority, role, recovery, and final-delivery rules are in [WORKFLOW.md](WO
 
 ## Updates and local data
 
-Keep using this language edition. Preserve your changes and local data before updating the source. Run `bash start.command` again to build and install the updated source. The installer reuses the existing installation identity when supported. An update is not permission to delete databases, replace local configuration, or rewrite history. Do not swap language editions over an existing installation or translate stored evidence.
+Run these commands in a regular terminal from your edition folder. The updater uses the official repository for the same language without calling an AI model.
+
+```sh
+./ody update
+./ody update -project_doc
+./ody update -ody_doc
+./ody update -project_doc -ody_doc
+```
+
+The default updates **Ody source and package configuration only**, preserving the entire project and Ody documents. `-project_doc` resets only the nine initial project documents; `-ody_doc` resets only release-owned Ody documents, including the README, startup/closeout/workflow instructions, role guides, and skill documents. These options **replace the selected documents with barebone templates**. Additional user documents, product code, and the project's Git repository are preserved. Original files are backed up under `.xavi/updates/<id>/before/`, with the original root Git index in `index.before` beside that directory.
+
+Formally end any attached job cycle and stop Codex and other file editors first. Local Ody source edits, conflicts, or a different language remote stop the update without automatic overwrites. When Ody is already installed, the updater completes any required build before refreshing that installation while retaining its identity. It does not perform a first installation or initialize a project. Rerun the same command after an interruption; keep backups and existing locks. Databases, personal settings, and records are preserved. Use `./ody`; `/ody` would name a file at the OS root.
+
+For older editions without this tool, verify that origin is the **official repository for the same language**, then bootstrap only the updater from the edition folder instead of running a full `git pull`:
+
+```sh
+git fetch --no-tags origin main &&
+ody_bootstrap_file=$(mktemp ./.ody-update.XXXXXX) &&
+git show origin/main:ody > "$ody_bootstrap_file" &&
+python3 "$ody_bootstrap_file" update
+```
+
+After success, use `./ody update`. You may remove the one-time `.ody-update.*` file after checking it. Git fetch receives the release commit, but the updater does not apply unselected documents to your working folder.
 
 `distribution/source-manifest.json` identifies the engine source and generated files. [Architecture](ody_doc/00_base_code_structrue.md), [protected behavior](ody_doc/05_read_before_path_that.md), and [current limitations](ody_doc/03_defects_and_cases.md) support independent maintenance.
 
