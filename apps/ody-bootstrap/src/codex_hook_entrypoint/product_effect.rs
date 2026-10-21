@@ -38,7 +38,10 @@ pub(super) fn root_case_or_dialogue(
             input, snapshot.state().view(), snapshot.records().last().map(|record| record.source()),
         );
     Ok(Some(if allowed {
-        CodexHookResponse::Continue
+        // Dialogue remains usable even if a delegation projection is unavailable.
+        // Reuse this validated snapshot: native wait takes this early route.
+        delegation_control::wait_input(input, cycle_id, &snapshot, bootstrap_root)
+            .ok().flatten().unwrap_or(CodexHookResponse::Continue)
     } else {
         CodexHookResponse::DenyPreTool { reason: "Ody case recording and user dialogue require the durable current root; no project execution authority is granted".to_owned() }
     }))

@@ -1,4 +1,4 @@
-//! Five-minute reporting at actual root events. No timer, wakeup, or workflow authority.
+//! Evidence-gated reporting at root events. Time alone never creates another report.
 
 use super::*;
 use fs2::FileExt;
@@ -96,14 +96,34 @@ impl ActivityTrace {
             Err(error) => return Err(error.into()),
         }
         let guard = ProgressReportLock(guard);
-        let event_id =
-            format!("ody-progress-v1-{}-{slot}", Sha256Digest::of_payload(self.cycle.as_bytes()));
-        if self.path.try_exists()?
-            && RawEvidenceReadService::new(SqliteRawEvidenceReader::open_read_only(&self.path)?)
-                .show_cycle_event(&self.cycle, &event_id)?
-                .is_some()
-        {
-            return Ok(None);
+        let cycle_hash = Sha256Digest::of_payload(self.cycle.as_bytes());
+        let event_id = format!("ody-progress-v2-{cycle_hash}-{slot}");
+        let reader = self.path.try_exists()?.then(|| {
+            SqliteRawEvidenceReader::open_read_only(&self.path).map(RawEvidenceReadService::new)
+        }).transpose()?;
+        let mut previous = None;
+        let mut evidence = None;
+        if let Some(reader) = &reader {
+            // v1 receipts remain immutable and still suppress their delivered slot.
+            for id in [&event_id, &format!("ody-progress-v1-{cycle_hash}-{slot}")] {
+                if reader.show_cycle_event(&self.cycle, id)?.is_some() { return Ok(None); }
+            }
+            previous = reader.latest_cycle_kind(&self.cycle, "ProgressReportContextDelivered", None)?;
+            for kind in ["PostToolUse", "PermissionRequest"] {
+                if let Some(candidate) = reader.latest_cycle_kind(&self.cycle, kind,
+                    Some(("progress_evidence", "progress_scope", "progress_delivery")))? {
+                    let metadata: Value = serde_json::from_str(&candidate.metadata_json_raw)?;
+                    let actual = CodexHookInput::parse(candidate.body.as_bytes())?;
+                    if metadata["producer"] != "codex_hook"
+                        || metadata["actor_status"] == "scope_only"
+                        || actual.progress_evidence_identity().is_none() {
+                        return Err("progress evidence does not match its original observation".into());
+                    }
+                    if evidence.as_ref().is_none_or(|old: &ody_domain::raw_evidence::RawEvidenceRecord| old.row_id < candidate.row_id) {
+                        evidence = Some(candidate);
+                    }
+                }
+            }
         }
         // Routing may have advanced/closed the cycle since ActivityTrace was resolved.
         let snapshot = open_evidence_read_only(&self.database)?.read_cycle_snapshot(&self.cycle)?;
@@ -115,12 +135,23 @@ impl ActivityTrace {
         }
         let head =
             snapshot.records().last().ok_or("progress reporting requires a canonical head")?;
+        let head_hash = head.source().envelope_hash().to_string();
+        let evidence_cursor = evidence.as_ref().map_or(0, |row| row.row_id);
+        if let Some(previous) = &previous {
+            let metadata: Value = serde_json::from_str(&previous.metadata_json_raw)?;
+            // A v1 report described the then-observed state; never rewrite its receipt.
+            let consumed = metadata["evidence_row_id"].as_i64().unwrap_or(previous.row_id);
+            if metadata["head"] == head.source().record_id()
+                && metadata["head_hash"] == head_hash
+                && evidence_cursor <= consumed {
+                return Ok(None);
+            }
+        }
         let stage = super::super::stage_notice::state_label(snapshot.state());
-        let tool = input.tool_activity().map(|tool| tool.tool_name).unwrap_or("User input");
+        let evidence_label = evidence.as_ref().map_or("Formal job state".to_owned(), |row| row.summary.clone());
         let context = format!(
-            "Five-minute progress report — an actual event has arrived ({} minutes since job cycle start). Current {stage}. Event received: {} / {tool}. Using this event and already verified work results, report the current work, actual results since the previous report, evidence for delay/waiting, and remaining work to the user in 2–4 sentences. Do not infer PASS or delegate completion from a tool return or approval request; state that the delay cause is unconfirmed when unknown. If the wait is unchanged, briefly say there is no new progress; do not add source/log queries or reprinting, delegate interruption, or re-execution. During long execution or approval waits, reports are not guaranteed on schedule; report at the next actual event. Preserve original tool results, current authority, stage and return review.",
+            "Five-minute progress report — this actual event has undelivered evidence ({} minutes since the job cycle started). Current stage: {stage}. Report evidence: {evidence_label}. Using evidence already received, report only changes since the previous report in work, results, reasons for waiting and remaining work to the user in 2–4 sentences. After the initial wait notice, if the state is unchanged, do not report elapsed time, wait timeouts or repeated parent statements as new progress. Do not infer PASS or delegate completion merely from a tool return or approval request. Do not add source/log rereads or reprints, delegate interruption or re-execution. Preserve normal approval waits and continue handling original tool results, current authority, stages and return review as before.",
             elapsed / 60_000_000_000,
-            input.event_name(),
         );
         Ok(Some(ProgressReport {
             _guard: guard,
@@ -135,7 +166,9 @@ impl ActivityTrace {
                 metadata_json: json!({"producer":"codex_hook", "slot":slot.to_string(),
                     "session":input.runtime_session_id(), "turn":input.runtime_turn_id(),
                     "event":input.event_name(), "input_hash":Sha256Digest::of_payload(input.raw()).to_string(),
-                    "head":head.source().record_id(), "head_hash":head.source().envelope_hash().to_string(),
+                    "head":head.source().record_id(), "head_hash":head_hash,
+                    "evidence_row_id":evidence_cursor,
+                    "evidence_event_id":evidence.as_ref().map(|row| row.event_id.as_str()),
                     "started_at":self.report_started_at.map(|value| value.to_string())}).to_string(),
                 received_at: format!("unix-nanos:{now}"),
             },
