@@ -125,7 +125,7 @@ pub(crate) fn render(contract: &NextOperationContract, context: RenderContext<'_
          \"snapshot\":{{\"cycle_id\":{},\"head_order\":{},\"head_hash\":{}}},\
          \"state\":{},\"stage\":{},\"attempt\":{},{},\"stdin_delivery_instructions\":{},\
          \"project_shell_command_usage\":\"Apply project_shell_command_prefix to project program commands. Read common Ody documents and prompt files by absolute path; do not prepend the project prefix to BootstrapRoot-relative document reads. Git document queries must explicitly select BootstrapRoot with -C. Submit official Ody executable/argv as a standalone command, without cd, environment wrappers or redirection. For actionable use its argv/argv_bindings directly; only the full view has a separate inline_input object.\",\
-         \"refresh_argv\":{},\"refresh_argv_bindings\":{},\"launch\":{},\"delegation_recovery\":{},\"initial_review\":{},\"followup_review\":{},\"followup_launch\":{},\"prepared_instruction\":{},\"omission_report\":{},\"delegated_review_argv\":{},\"runtime_recovery\":{},\"runtime_recovery_context\":{},\"observed_timing\":{}}}",
+         \"refresh_argv\":{},\"refresh_argv_bindings\":{},\"launch\":{},\"delegation_recovery\":{},\"initial_review\":{},\"followup_review\":{},\"followup_launch\":{},\"prepared_instruction\":{},\"omission_report\":{},\"delegated_review_argv\":{},\"runtime_recovery\":{},\"runtime_recovery_context\":{},\"observed_timing\":{},\"verification_view\":{}}}",
         json_string(contract.cycle_id()),
         contract.snapshot_head_order(),
         json_string(&contract.snapshot_head_hash().to_string()),
@@ -187,6 +187,7 @@ pub(crate) fn render(contract: &NextOperationContract, context: RenderContext<'_
         runtime_recovery.as_ref().map_or_else(|| "null".to_owned(), auxiliary),
         serde_json::json!(contract.runtime_recovery_context()).to_string(),
         serde_json::json!(contract.observed_timing()).to_string(),
+        serde_json::json!(contract.verification_view()).to_string(),
     )
 }
 
@@ -297,6 +298,16 @@ pub(crate) fn render_actionable(
     value["details_argv"] = serde_json::json!(details.argv);
     value["details_argv_bindings"] =
         serde_json::from_str(&json_array(details.bindings.iter().map(render_binding)))?;
+    if let Some(checks) = value["verification_view"]["checks"].as_array_mut() {
+        for check in checks {
+            if let Some(check) = check.as_object_mut() {
+                if let Some(inputs) = check.remove("inputs") {
+                    check.insert("inputs_sha256".into(), serde_json::json!(Sha256Digest::of_payload(inputs.to_string().as_bytes()).to_string()));
+                }
+            }
+        }
+        value["verification_view"]["input_detail"] = serde_json::json!("Use the already reviewed check inputs; details_argv restores their full identities when needed. Hashes do not replace impact review.");
+    }
     serde_json::to_string(&value)
 }
 

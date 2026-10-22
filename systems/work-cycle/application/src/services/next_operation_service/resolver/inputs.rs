@@ -115,6 +115,7 @@ pub(in crate::services::next_operation_service) fn for_operation(
             if current_stage != Some(CanonicalStage::ReportClose) {
                 let mut constraints = vec!["exact non-blank UTF-8 delegated work input"];
                 if current_stage == Some(CanonicalStage::Verification) {
+                    constraints.push(crate::services::selective_verification::INPUT_GUIDANCE);
                     constraints.push(crate::services::control_boundary_service::VERIFICATION_EVIDENCE_PATH_CONTRACT);
                     constraints.push(crate::services::control_boundary_service::VERIFICATION_RUNTIME_PATH_CONTRACT);
                 }

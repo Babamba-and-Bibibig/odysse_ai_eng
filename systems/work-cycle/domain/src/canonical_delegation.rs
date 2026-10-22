@@ -77,6 +77,13 @@ On the next line emit one JSON object, without Markdown fences:
 {\"schema\":\"xavi.stage8-report-evidence.v1\",\"scope\":\"actual coverage, targets and counts with distinct denominators\",\"limitations\":\"excluded, unrun and unverified scope\",\"checks\":[{\"id\":\"exact matrix check-id\",\"name\":\"task-specific check name from the plan\",\"method\":\"actual method and target, or why it did not run\",\"actual_result\":\"observed result and comparison with the expected result\"}],\"artifacts\":[{\"path\":\"exact declared BootstrapRoot-relative evidence file path\",\"sha256\":\"SHA-256 of the retained file bytes\"}]}
 Include exactly one checks entry per matrix row. The matrix alone owns PASS/FAIL/UNRUN. Record only observed facts and explain missing information; do not infer whole-product coverage from check counts. Bind each actually retained declared evidence file to its own path and digest, computed together by the tool. Artifacts may be empty when no evidence files were produced. Preserve original command/output bytes in those files; do not copy entire logs into the return.";
 
+/// Optional per-check adoption contract; historical V1/V2 bytes remain unchanged.
+pub const STAGE8_SELECTIVE_CHECK_MATRIX_OUTPUT_CONTRACT: &str = "ODY_STAGE8_SELECTIVE_CHECK_MATRIX_CONTRACT_V1
+After the required correlation line, emit XAVI_STAGE8_CHECK_MATRIX_V1, one CHECK<TAB>id<TAB>PASS|FAIL|UNRUN row for EVERY required check, and XAVI_STAGE8_CHECK_MATRIX_END_V1, each separated by LF.
+Then emit one xavi.stage8-report-evidence.v1 JSON object with scope, limitations, checks and artifacts as in the existing report contract. Each check has id, name, method, actual_result and basis. For an adopted PASS, basis is {\"kind\":\"adopted\",\"source\":<the exact direct original source reference in the plan>}; for a newly executed check {\"kind\":\"executed\"}; otherwise {\"kind\":\"unrun\"}.
+Add verification:{\"schema\":\"ody.stage8-execution.v1\",\"frozen_before\":<actual whole-attempt input identities>,\"frozen_after\":<actual whole-attempt input identities>,\"executed\":[<check IDs in actual execution order>]}.
+Read the bound current work plan. Verify the entire frozen source/envelope/binary before and after execution; never weaken the whole-input guard. Validate adoptions before new execution and preserve their separate source. Run only execution_order, stopping new execution at the first required FAIL; all remaining new checks stay UNRUN. An available existing binary is not a new release build. Preparation does not run format/regression/release. Do not copy old status files or claim an adopted result ran in this attempt. Preserve original FAILs in their original returns. Record each retained artifact's declared path and actual SHA-256; empty artifacts are allowed.";
+
 /// Exact future Stage 5/7 JSON output contract for typed code-change metadata.
 pub const LEGACY_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT: &str = "XAVI_STAGE_CODE_CHANGE_SET_CONTRACT_V1
 LINE_ENDING\tLF
@@ -333,7 +340,7 @@ impl Stage9ReporterContractVersion {
 /// Exact state of one Stage 8 verification check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Stage8CheckState {
-    /// The check ran and satisfied its declared result contract.
+    /// A successful result satisfies the contract; explicit adoption distinguishes its original execution.
     Pass,
     /// The check ran and failed its declared result contract.
     Fail,
@@ -379,9 +386,39 @@ pub struct Stage8CheckMatrix {
     rows: Vec<Stage8CheckRow>,
     outcome: Stage8CheckMatrixOutcome,
     detailed_raw_evidence: Vec<u8>,
+    execution_summary: Option<Stage8ExecutionSummary>,
+}
+
+/// Verified counts with separate denominators for this attempt and prior successful execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stage8ExecutionSummary {
+    /// Checks actually executed in this attempt, including its first failure.
+    pub executed: usize,
+    /// Prior PASS results adopted with direct source and impact evidence.
+    pub adopted: usize,
+    /// Required checks not executed or still undetermined.
+    pub unrun: usize,
 }
 
 impl Stage8CheckMatrix {
+    /// Attaches the application-validated provenance counts without changing the raw return.
+    #[must_use]
+    pub fn with_execution_summary(mut self, summary: Stage8ExecutionSummary) -> Result<Self, DelegationError> {
+        let passes = self.rows.iter().filter(|row| row.state == Stage8CheckState::Pass).count();
+        let unrun = self.rows.iter().filter(|row| row.state == Stage8CheckState::Unrun).count();
+        if summary.adopted > passes || summary.unrun != unrun
+            || summary.executed.checked_add(summary.adopted).and_then(|n| n.checked_add(summary.unrun)) != Some(self.rows.len()) {
+            return Err(DelegationError::InvalidStage8CheckMatrix);
+        }
+        self.execution_summary = Some(summary);
+        Ok(self)
+    }
+
+    /// Historical returns have no provenance counts; absence is not zero execution.
+    #[must_use]
+    pub const fn execution_summary(&self) -> Option<Stage8ExecutionSummary> {
+        self.execution_summary
+    }
     /// Returns the one-or-more exact matrix rows.
     #[must_use]
     pub fn rows(&self) -> &[Stage8CheckRow] {
@@ -1107,6 +1144,14 @@ impl CompleteDelegatedInjection {
         }
         self.declares_exact_correlated_output(STAGE8_CHECK_MATRIX_OUTPUT_CONTRACT)
             || self.declares_exact_correlated_output(LEGACY_STAGE8_CHECK_MATRIX_OUTPUT_CONTRACT)
+            || self.declares_selective_verification_contract()
+    }
+
+    /// Only explicitly selected new verification instructions use per-check adoption semantics.
+    #[must_use]
+    pub fn declares_selective_verification_contract(&self) -> bool {
+        self.attempt.stage() == CanonicalStage::Verification
+            && self.declares_exact_correlated_output(STAGE8_SELECTIVE_CHECK_MATRIX_OUTPUT_CONTRACT)
     }
 
     /// Returns whether this Stage 5/7 injection declares the exact code-change-set contract.
@@ -2717,7 +2762,7 @@ fn decode_stage8_check_matrix(
     } else {
         Stage8CheckMatrixOutcome::Pass
     };
-    Ok(Stage8CheckMatrix { rows, outcome, detailed_raw_evidence })
+    Ok(Stage8CheckMatrix { rows, outcome, detailed_raw_evidence, execution_summary: None })
 }
 
 fn decode_stage9_developer_presentations(

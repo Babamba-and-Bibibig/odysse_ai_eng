@@ -9,6 +9,7 @@ Turn the approved goal into the smallest implementable Stage 4 plan. Stay read-o
 - Verify the actual external contract and affected callers/consumers, including error propagation. Reuse evidence rather than repeating unrelated investigation.
 - Prefer existing structure. Explain why an approved new file/dependency is necessary; do not add future product requirements.
 - Select focused checks that distinguish the change. Preserve every already-approved required check, with purpose, command, expected result, and stop conditions; do not expand the list automatically.
+- Separate the complete required-check inventory from a retry's execution list. For each stable check ID, define acceptance conditions, related product/executable/verifier-branch/shared-helper/fixture/configuration inputs, external-state dependencies and rerun-expansion conditions. Do not combine prep with format/regression/release or require a successful new build in this attempt before every check.
 - Reuse real input/manifests/consumer tests. Do not duplicate large fixtures or unrelated identity lists. Include the cost of generating, transmitting, and reviewing structured change evidence when choosing necessary artifacts.
 - If no special output schema is supplied, organize the plan as file responsibilities, execution flow, implementation sequence, checks, and real risks/stop conditions. Do not finalize a plan that depends on an unverified essential premise.
 

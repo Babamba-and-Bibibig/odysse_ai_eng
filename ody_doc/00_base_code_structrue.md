@@ -55,6 +55,7 @@ Both normal mode and job cycle mode permit reading stored originals for current,
 | Change area | Direct source |
 | --- | --- |
 | Current operations and permitted choices | `systems/work-cycle/application/src/services/next_operation_service.rs` and its directory; `apps/ody-bootstrap/src/next_operation_renderer.rs` |
+| Per-check evidence and selective execution | `systems/work-cycle/application/src/services/selective_verification.rs` and delegated follow-up return boundaries. Validate the current complete inventory, direct PASS sources, change review, execution order and returns; dispatch, current views, judgment/replay and Stage9/HTML consume the same evidence. Recovery ReturnProof can block reuse but cannot authorize PASS adoption. See [selective verification and product-verifier integration](verification-reuse.md). |
 | Formal instructions/returns/recovery | `systems/work-cycle/domain/src/canonical_delegation.rs`, `canonical_interruption.rs`, `canonical_recovery/`; application delegation/recovery services |
 | Hooks, authority, scope, and actual notices | `systems/project-system/src/codex_hook.rs`, `codex_hook/`; `apps/ody-bootstrap/src/codex_hook_entrypoint.rs` and its directory |
 | Progress reports and formal delegated waits | `activity_trace/progress_report.rs`, `delegation_control::wait_input`; distinguish new canonical state, undelivered actual results and confirmed actual Post consumption under [05-09](05_read_before_path_that.md#guard-05-09). |

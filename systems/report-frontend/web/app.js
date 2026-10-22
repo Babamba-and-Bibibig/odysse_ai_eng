@@ -1723,6 +1723,10 @@
     }
     const outcome = checkLabels[matrix.outcome] || `UNKNOWN (${text(matrix.outcome)})`;
     renderFacts(section, "facts", [["Result of this attempt", outcome], ["Number of verification groups", values(matrix.rows).length]]);
+    if (isRecord(matrix.execution_summary)) {
+      const summary = matrix.execution_summary;
+      renderFacts(section, "facts", [["Newly executed", summary.executed], ["Adopted prior PASS", summary.adopted], ["Unrun / undetermined", summary.unrun]]);
+    }
     const detail = stage8ReportDetails(matrix);
     if (detail) renderFacts(section, "facts", [["Actual verification scope", detail.scope], ["Excluded, unverified, and limited areas", detail.limitations]]);
     else add(section, "p", "summary-unavailable", "This return has no data connecting individual verification names, methods, and actual results. Check the recorded decision and the explanations and originals below.");
@@ -1739,7 +1743,9 @@
       add(name, "strong", null, check?.name || "Verification name unavailable");
       add(name, "small", "check-id", row.check_id);
       add(entry, "td", null, check?.method || "Cannot determine from records");
-      add(entry, "td", null, check?.actual_result || "Cannot determine from records");
+      const resultCell = add(entry, "td", null, check?.actual_result || "Cannot determine from records");
+      if (check?.basis?.kind === "adopted") add(resultCell, "small", null, `Adopted prior PASS · ${text(check.basis.source?.record_id)}`);
+      else if (check?.basis?.kind === "executed") add(resultCell, "small", null, "Executed in this attempt");
       add(add(entry, "td"), "span", `check-state ${whitelistedClass("check-state", row.state, checkLabels)}`, checkLabels[row.state] || "Unavailable");
     });
     if (cycle && attempt) sourceDisclosure(section, "View verification return and evidence files", cycle, attempt.orchestration_exchange?.agent_return);

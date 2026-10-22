@@ -1,0 +1,747 @@
+//! Opt-in, per-check verification evidence. The canonical injection and raw return remain
+//! the only storage. Preparation is a pure projection, not an execution or permission cache.
+
+use super::delegated_lifecycle_service::followup;
+use crate::ports::canonical_evidence_store::StoredCanonicalSource;
+use ody_domain::canonical_cycle::CanonicalStage;
+use ody_domain::canonical_delegation::{
+    CompleteDelegatedInjection, DelegatedAttempt, DelegatedDispatchPhase, Stage8CheckMatrix,
+    Stage8CheckState,
+};
+use ody_domain::canonical_evidence::{CanonicalRole, CanonicalSourceKind, PersistedCycleAction};
+use ody_domain::canonical_recovery::runtime::{CompletedReturnSource, RuntimeRecoveryEvent};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+type Result<T> = std::result::Result<T, String>;
+
+/// Explicit selection; ordinary UTF-8 and historical JSON do not opt in.
+pub const REQUEST_SCHEMA: &str = "ody.stage8-work-request.v1";
+const PLAN_SCHEMA: &str = "ody.stage8-work-plan.v1";
+const RESULT_SCHEMA: &str = "ody.stage8-execution.v1";
+
+/// Current root input guidance, shared by dispatch and next-operation.
+pub const INPUT_GUIDANCE: &str = "For per-check reuse, compose a fresh ody.stage8-work-request.v1 object from the current task and complete required check list; see ody_doc/verification-reuse.md. Separate execute/adopt/undetermined and execution_order. Do not copy previous instructions or nested verification objects. Review actual changes, direct callers and external-state dependencies; hashes alone are not an impact review. Preparation and a usable existing binary do not imply format, regression or release execution. Legacy free-form work input remains supported.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceRef {
+    record_id: String,
+    order: u64,
+    payload_sha256: String,
+    envelope_sha256: String,
+}
+
+impl SourceRef {
+    fn of(record: &StoredCanonicalSource) -> Self {
+        Self {
+            record_id: record.source().record_id().into(),
+            order: record.order().get(),
+            payload_sha256: record.source().payload_hash().to_string(),
+            envelope_sha256: record.source().envelope_hash().to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    // Identifies the product/binary/check branch/helper/fixture/config and the exact hash scope.
+    key: String,
+    sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+enum Action {
+    Execute,
+    Adopt { source: SourceRef },
+    Undetermined,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Check {
+    id: String,
+    acceptance: String,
+    inputs: Vec<Input>,
+    environment_sensitive: bool,
+    action: Action,
+    reason: String,
+    // All relevant canonical changes between the original execution and this dispatch cutoff.
+    reviewed_changes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    cycle_id: String,
+    attempt: u64,
+    session: String,
+    turn: String,
+    cutoff: SourceRef,
+    approval: SourceRef,
+    plan: SourceRef,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuntimePaths {
+    #[serde(rename = "TMPDIR", default, skip_serializing_if = "Option::is_none")]
+    temporary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    runtime_root: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    input_roots: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    output_roots: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Work {
+    schema: String,
+    current_task: String,
+    change_summary: String,
+    // Whole attempt inputs stay frozen even when only one check-specific input changed.
+    frozen_inputs: Vec<Input>,
+    checks: Vec<Check>,
+    execution_order: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    verification_evidence_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    runtime_paths: Option<RuntimePaths>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    binding: Option<Binding>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Execution {
+    schema: String,
+    frozen_before: Vec<Input>,
+    frozen_after: Vec<Input>,
+    executed: Vec<String>,
+}
+
+fn decode(text: &str) -> Result<Option<Work>> {
+    let Ok(value) = serde_json::from_str::<Value>(text) else { return Ok(None) };
+    if !matches!(value.get("schema").and_then(Value::as_str), Some(REQUEST_SCHEMA | PLAN_SCHEMA)) {
+        return Ok(None);
+    }
+    // Decode from the original bytes so duplicate keys are errors, not last-value-wins.
+    serde_json::from_str(text)
+        .map(Some)
+        .map_err(|error| format!("selective verification input: {error}"))
+}
+
+/// Selects the explicit version without interpreting arbitrary caller JSON as a new contract.
+pub fn is_declared(text: &str) -> bool {
+    serde_json::from_str::<Value>(text).ok().is_some_and(|v| {
+        matches!(v.get("schema").and_then(Value::as_str), Some(REQUEST_SCHEMA | PLAN_SCHEMA))
+    })
+}
+
+fn require(condition: bool, detail: &str) -> Result<()> {
+    if condition { Ok(()) } else { Err(detail.into()) }
+}
+
+fn nonblank(text: &str) -> bool {
+    !text.trim().is_empty() && !text.contains('\0')
+}
+
+fn inputs_valid(inputs: &[Input]) -> bool {
+    !inputs.is_empty()
+        && inputs.iter().all(|input| {
+            nonblank(&input.key)
+                && input.sha256.len() == 64
+                && input.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+        && inputs.iter().map(|input| &input.key).collect::<BTreeSet<_>>().len() == inputs.len()
+}
+
+fn same_inputs(a: &[Input], b: &[Input]) -> bool {
+    let map = |items: &[Input]| {
+        items.iter().map(|item| (item.key.clone(), item.sha256.clone())).collect::<BTreeMap<_, _>>()
+    };
+    inputs_valid(a) && inputs_valid(b) && map(a) == map(b)
+}
+
+fn shape(work: &Work) -> Result<()> {
+    require(
+        nonblank(&work.current_task) && nonblank(&work.change_summary),
+        "current task and change review are required",
+    )?;
+    require(
+        inputs_valid(&work.frozen_inputs),
+        "whole-attempt source/envelope/binary inputs are required",
+    )?;
+    require(
+        ["source", "envelope", "binary"]
+            .iter()
+            .all(|key| work.frozen_inputs.iter().any(|i| i.key == *key)),
+        "frozen inputs must cover whole source, envelope and binary (or explicit absence)",
+    )?;
+    require(!work.checks.is_empty(), "the complete required check list must not be empty")?;
+    let mut ids = BTreeSet::new();
+    for check in &work.checks {
+        require(
+            !check.id.is_empty()
+                && check.id.trim() == check.id
+                && !check.id.chars().any(char::is_control)
+                && ids.insert(&check.id),
+            "required check IDs are blank, duplicate or invalid",
+        )?;
+        require(
+            nonblank(&check.acceptance) && nonblank(&check.reason) && inputs_valid(&check.inputs),
+            "each check needs acceptance, related inputs and an actual impact decision",
+        )?;
+        require(
+            check.reviewed_changes.iter().collect::<BTreeSet<_>>().len()
+                == check.reviewed_changes.len(),
+            "duplicate change review reference",
+        )?;
+    }
+    let runs = work
+        .checks
+        .iter()
+        .filter(|c| c.action == Action::Execute)
+        .map(|c| &c.id)
+        .collect::<BTreeSet<_>>();
+    require(
+        work.execution_order.iter().collect::<BTreeSet<_>>() == runs
+            && work.execution_order.len() == runs.len(),
+        "execution order must contain exactly the checks selected for new execution",
+    )
+}
+
+fn latest(
+    records: &[StoredCanonicalSource],
+    kind: CanonicalSourceKind,
+) -> Result<&StoredCanonicalSource> {
+    records
+        .iter()
+        .rev()
+        .find(|record| record.source().kind() == kind)
+        .ok_or_else(|| format!("missing canonical {kind:?}"))
+}
+
+fn source<'a>(
+    records: &'a [StoredCanonicalSource],
+    reference: &SourceRef,
+) -> Result<&'a StoredCanonicalSource> {
+    let record = records
+        .iter()
+        .find(|record| record.source().record_id() == reference.record_id)
+        .ok_or("referenced verification source is absent")?;
+    require(SourceRef::of(record) == *reference, "verification source hash/order was changed")?;
+    Ok(record)
+}
+
+fn plan(injection: &CompleteDelegatedInjection) -> Result<Option<Work>> {
+    if !injection.declares_selective_verification_contract() {
+        return Ok(None);
+    }
+    let work = decode(injection.stage_work_input())?
+        .ok_or("selective contract has no current work plan")?;
+    require(
+        work.schema == PLAN_SCHEMA && work.binding.is_some(),
+        "selective contract requires the bound work plan",
+    )?;
+    shape(&work)?;
+    Ok(Some(work))
+}
+
+fn return_injection(
+    records: &[StoredCanonicalSource],
+    record: &StoredCanonicalSource,
+) -> Result<CompleteDelegatedInjection> {
+    require(
+        followup::is_return(record)
+            && record.source().stage() == CanonicalStage::Verification
+            && record.source().role() == CanonicalRole::Test,
+        "reuse source is not an actual Stage 8 return",
+    )?;
+    // Both initial and followup returns preserve the injection as the first direct relation.
+    let id = record
+        .source()
+        .related_source_record_ids()
+        .first()
+        .ok_or("return has no injection owner")?;
+    let owner = records
+        .iter()
+        .find(|candidate| candidate.source().record_id() == id)
+        .ok_or("return injection is absent")?;
+    require(
+        owner.order() < record.order()
+            && owner.source().kind() == CanonicalSourceKind::InjectionBundle,
+        "return injection cutoff/owner is invalid",
+    )?;
+    let injection =
+        CompleteDelegatedInjection::decode(owner.source().payload()).map_err(|e| e.to_string())?;
+    require(
+        injection.cycle_id() == record.source().cycle_id()
+            && record.source().runtime().logical_agent_id().value()
+                == Some(injection.logical_agent_id())
+            && record.source().runtime().parent_logical_agent_id().value()
+                == Some(injection.expected_logical_parent_id()),
+        "return belongs to another cycle or owner",
+    )?;
+    Ok(injection)
+}
+
+fn changes(records: &[StoredCanonicalSource], after: u64) -> Vec<String> {
+    records
+        .iter()
+        .filter(|r| {
+            r.order().get() > after
+                && (super::code_change_evidence::is_record(r)
+                    || matches!(
+                        r.source().kind(),
+                        CanonicalSourceKind::UserBoundary
+                            | CanonicalSourceKind::OrchestraPlan
+                            | CanonicalSourceKind::UserApproval
+                    )
+                    || ((followup::is_return(r)
+                        || super::runtime_recovery_service::decode(r).ok().flatten().is_some_and(
+                            |data| matches!(data.event, RuntimeRecoveryEvent::ReturnProof(_)),
+                        ))
+                        && matches!(
+                            r.source().stage(),
+                            CanonicalStage::Implementation | CanonicalStage::Correction
+                        )))
+        })
+        .map(|r| r.source().record_id().to_owned())
+        .collect()
+}
+
+// A retained completion may veto reuse, but is never an adopted PASS or an accepted matrix.
+// Its execution/owner authority is still validated by canonical recovery at this same prefix.
+fn observed_matrix(
+    records: &[StoredCanonicalSource],
+    row: &StoredCanonicalSource,
+) -> Result<Option<Stage8CheckMatrix>> {
+    if row.source().stage() != CanonicalStage::Verification {
+        return Ok(None);
+    }
+    if followup::is_return(row) {
+        return return_injection(records, row)?
+            .decode_stage8_check_matrix_return(row.source().payload())
+            .map(Some)
+            .map_err(|e| e.to_string());
+    }
+    let Some(data) = super::runtime_recovery_service::decode(row).map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    let RuntimeRecoveryEvent::ReturnProof(proof) = data.event else { return Ok(None) };
+    let owner = records
+        .iter()
+        .find(|r| r.source().record_id() == proof.injection_id)
+        .ok_or("retained return has no original injection")?;
+    require(
+        owner.order() < row.order()
+            && owner.source().kind() == CanonicalSourceKind::InjectionBundle
+            && owner.source().payload_hash() == proof.injection_hash
+            && row.source().payload_hash() == data.source_hash,
+        "retained return source identity differs",
+    )?;
+    let injection =
+        CompleteDelegatedInjection::decode(owner.source().payload()).map_err(|e| e.to_string())?;
+    require(
+        injection.cycle_id() == row.source().cycle_id(),
+        "retained return crosses cycle scope",
+    )?;
+    let body = CompletedReturnSource::decode(row.source().payload()).map_err(|e| e.to_string())?;
+    require(
+        ody_domain::canonical_evidence::Sha256Digest::of_payload(&body.final_payload)
+            == proof.final_hash,
+        "retained final differs from its recorded hash",
+    )?;
+    injection
+        .decode_stage8_check_matrix_return(&body.final_payload)
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
+fn reuse_blockers(records: &[StoredCanonicalSource], after: u64, check_id: &str) -> Vec<Value> {
+    records
+        .iter()
+        .filter(|r| r.order().get() > after)
+        .filter_map(|row| {
+            let reason = match observed_matrix(records, row) {
+                Ok(Some(matrix))
+                    if matrix.rows().iter().any(|r| {
+                        r.check_id() == check_id && r.state() == Stage8CheckState::Fail
+                    }) =>
+                {
+                    "newer-fail"
+                }
+                Err(_) => "unclassifiable-verification",
+                _ => return None,
+            };
+            Some(json!({"source":SourceRef::of(row),"reason":reason}))
+        })
+        .collect()
+}
+
+fn validate_selection(work: &Work, records: &[StoredCanonicalSource]) -> Result<()> {
+    shape(work)?;
+    let approval = latest(records, CanonicalSourceKind::UserApproval)?;
+    // Once execution may have started, keep the entire required set under this approval.
+    // An unexecuted instruction still permits the existing, authorized Revise path.
+    for record in
+        records.iter().rev().filter(|r| r.source().kind() == CanonicalSourceKind::InjectionBundle)
+    {
+        let injection = CompleteDelegatedInjection::decode(record.source().payload())
+            .map_err(|e| e.to_string())?;
+        if injection.approval_evidence_record_id() == approval.source().record_id()
+            && records.iter().any(|r| {
+                r.source().related_source_record_ids().first().map(String::as_str)
+                    == Some(record.source().record_id())
+                    && (followup::is_return(r)
+                        || matches!(r.action(),
+                        Some(PersistedCycleAction::DelegatedDispatch(action))
+                        if action.boundary().phase() == DelegatedDispatchPhase::PreToolUse))
+            })
+            && let Some(previous) = plan(&injection)?
+        {
+            require(
+                work.checks.iter().map(|c| &c.id).collect::<BTreeSet<_>>()
+                    == previous.checks.iter().map(|c| &c.id).collect(),
+                "retry changed the complete required check list under the same approval",
+            )?;
+            break;
+        }
+    }
+    for check in &work.checks {
+        let Action::Adopt { source: reference } = &check.action else { continue };
+        require(
+            !check.environment_sensitive,
+            "external/GUI/OS-sensitive checks require current execution, not local hash reuse",
+        )?;
+        let origin = source(records, reference)?;
+        let injection = return_injection(records, origin)?;
+        require(
+            injection.approval_evidence_record_id() == approval.source().record_id()
+                && injection.cycle_id() == approval.source().cycle_id(),
+            "PASS reuse crosses cycle or approval scope",
+        )?;
+        let original = plan(&injection)?.ok_or("historical PASS has no per-check input contract; preserve it but do not automatically adopt it")?;
+        let matrix = injection
+            .decode_stage8_check_matrix_return(origin.source().payload())
+            .map_err(|e| e.to_string())?;
+        validate_matrix(&original, &matrix)?;
+        // A corrected explanation may be the direct source, but not a same-attempt rerun
+        // that hid an earlier failed item while leaving another item FAIL.
+        for earlier in records.iter().filter(|r| {
+            r.order() < origin.order()
+                && followup::is_return(r)
+                && r.source().related_source_record_ids().first()
+                    == origin.source().related_source_record_ids().first()
+        }) {
+            require(
+                !followup::would_replace_actual_failure(
+                    &injection,
+                    earlier.source().payload(),
+                    origin.source().payload(),
+                ),
+                "PASS source replaced an actual failure in the same attempt",
+            )?;
+        }
+        let before = original
+            .checks
+            .iter()
+            .find(|c| c.id == check.id)
+            .ok_or("original check ID is absent")?;
+        require(
+            before.action == Action::Execute
+                && !before.environment_sensitive
+                && matrix
+                    .rows()
+                    .iter()
+                    .any(|row| row.check_id() == check.id && row.state() == Stage8CheckState::Pass),
+            "adoption must point directly to the original successful execution, never another adoption",
+        )?;
+        require(
+            before.acceptance == check.acceptance && same_inputs(&before.inputs, &check.inputs),
+            "acceptance or related product/binary/check/helper/fixture/config inputs changed",
+        )?;
+        require(
+            check.reviewed_changes == changes(records, origin.order().get()),
+            "impact review does not cover the changes since the original PASS",
+        )?;
+        for later in records.iter().filter(|r| r.order() > origin.order()) {
+            require(
+                !matches!(
+                    later.source().kind(),
+                    CanonicalSourceKind::UserApproval | CanonicalSourceKind::OrchestraPlan
+                ),
+                "intervening approval/plan change invalidates the old PASS even after A-B-A",
+            )?;
+        }
+        let blockers = reuse_blockers(records, origin.order().get(), &check.id);
+        require(
+            blockers.is_empty(),
+            &format!(
+                "newer FAIL or unclassifiable verification blocks old PASS reuse: {}",
+                blockers
+                    .iter()
+                    .filter_map(|b| b["source"]["record_id"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+/// Checks caller input before protected dispatch starts. Legacy bytes are not transformed.
+pub fn preflight(text: &str, records: &[StoredCanonicalSource]) -> Result<()> {
+    if let Some(work) = decode(text)? {
+        require(
+            work.schema == REQUEST_SCHEMA && work.binding.is_none(),
+            "compose a fresh request; do not submit a previous bound plan",
+        )?;
+        validate_selection(&work, records)?;
+    }
+    Ok(())
+}
+
+/// Produces a fresh, bounded instruction from current decisions and canonical references.
+pub fn prepare(
+    text: &str,
+    records: &[StoredCanonicalSource],
+    attempt: DelegatedAttempt,
+    session: &str,
+    turn: &str,
+) -> Result<String> {
+    preflight(text, records)?;
+    let Some(mut work) = decode(text)? else { return Ok(text.into()) };
+    require(
+        attempt.stage() == CanonicalStage::Verification,
+        "selective verification requires Stage 8",
+    )?;
+    let cutoff = records.last().ok_or("dispatch has no canonical cutoff")?;
+    work.schema = PLAN_SCHEMA.into();
+    work.binding = Some(Binding {
+        cycle_id: cutoff.source().cycle_id().into(),
+        attempt: attempt.sequence().get(),
+        session: session.into(),
+        turn: turn.into(),
+        cutoff: SourceRef::of(cutoff),
+        approval: SourceRef::of(latest(records, CanonicalSourceKind::UserApproval)?),
+        plan: SourceRef::of(latest(records, CanonicalSourceKind::OrchestraPlan)?),
+    });
+    serde_json::to_string(&work).map_err(|e| e.to_string())
+}
+
+/// Validates the saved plan at reservation and exact replay using that injection's prior prefix.
+pub fn validate_injection(
+    injection: &CompleteDelegatedInjection,
+    records: &[StoredCanonicalSource],
+) -> Result<()> {
+    require(
+        !is_declared(injection.stage_work_input())
+            || injection.declares_selective_verification_contract(),
+        "explicit selective work input lacks its declared return contract",
+    )?;
+    let Some(work) = plan(injection)? else { return Ok(()) };
+    let binding = work.binding.as_ref().ok_or("plan binding is absent")?;
+    require(
+        binding.cycle_id == injection.cycle_id()
+            && binding.attempt == injection.attempt().sequence().get()
+            && binding.session == injection.expected_runtime_session_id()
+            && binding.turn == injection.expected_runtime_turn_id(),
+        "verification plan owner/cycle/attempt differs from the injection",
+    )?;
+    require(
+        records.last().is_some_and(|r| SourceRef::of(r) == binding.cutoff)
+            && source(records, &binding.approval)?.source().record_id()
+                == injection.approval_evidence_record_id()
+            && source(records, &binding.plan)?.source().record_id()
+                == injection.orchestra_plan_record_id(),
+        "verification plan cutoff/approval/plan differs from current authority",
+    )?;
+    validate_selection(&work, records)
+}
+
+fn validate_matrix(
+    work: &Work,
+    matrix: &Stage8CheckMatrix,
+) -> Result<ody_domain::canonical_delegation::Stage8ExecutionSummary> {
+    require(
+        matrix.rows().len() == work.checks.len()
+            && work
+                .checks
+                .iter()
+                .all(|check| matrix.rows().iter().any(|row| row.check_id() == check.id)),
+        "return omitted or added a required check",
+    )?;
+    let details: Value =
+        serde_json::from_slice(matrix.detailed_raw_evidence()).map_err(|e| e.to_string())?;
+    require(
+        details["schema"] == "xavi.stage8-report-evidence.v1"
+            && details["scope"].as_str().is_some_and(nonblank)
+            && details["limitations"].as_str().is_some_and(nonblank),
+        "return needs observed coverage and limitations",
+    )?;
+    let execution: Execution =
+        serde_json::from_value(details["verification"].clone()).map_err(|e| e.to_string())?;
+    require(
+        execution.schema == RESULT_SCHEMA
+            && same_inputs(&work.frozen_inputs, &execution.frozen_before)
+            && same_inputs(&work.frozen_inputs, &execution.frozen_after),
+        "whole attempt source/envelope/binary changed during verification",
+    )?;
+    require(
+        work.execution_order.starts_with(&execution.executed),
+        "new execution must follow the selected order without repeats",
+    )?;
+    let checks = details["checks"].as_array().ok_or("return details omit checks")?;
+    let artifacts =
+        details["artifacts"].as_array().ok_or("return details omit artifact bindings")?;
+    let binding = work.binding.as_ref().ok_or("return work has no binding")?;
+    let declared = work
+        .verification_evidence_files
+        .iter()
+        .map(|name| {
+            format!(
+                ".xavi/validation/{}/stage8-attempt{}/{name}",
+                binding.cycle_id, binding.attempt
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    let mut artifact_paths = BTreeSet::new();
+    for artifact in artifacts {
+        let path = artifact["path"].as_str().ok_or("artifact has no path")?;
+        let digest = artifact["sha256"].as_str().ok_or("artifact has no digest")?;
+        require(
+            declared.contains(path)
+                && artifact_paths.insert(path)
+                && digest.len() == 64
+                && digest.bytes().all(|b| b.is_ascii_hexdigit()),
+            "artifact is undeclared, duplicated or has an invalid digest",
+        )?;
+    }
+    require(checks.len() == work.checks.len(), "return details have missing or duplicate checks")?;
+    for check in &work.checks {
+        let entries = checks
+            .iter()
+            .filter(|entry| entry["id"].as_str() == Some(&check.id))
+            .collect::<Vec<_>>();
+        require(entries.len() == 1, "return detail check ID is missing or duplicated")?;
+        let entry = entries[0];
+        require(
+            ["name", "method", "actual_result"]
+                .iter()
+                .all(|key| entry[*key].as_str().is_some_and(nonblank)),
+            "check details need the actual method and result",
+        )?;
+        let row = matrix
+            .rows()
+            .iter()
+            .find(|row| row.check_id() == check.id)
+            .ok_or("check row is absent")?;
+        let expected = match &check.action {
+            Action::Adopt { source } => {
+                require(
+                    row.state() == Stage8CheckState::Pass,
+                    "a validated adoption must remain distinct PASS evidence",
+                )?;
+                json!({"kind":"adopted", "source":source})
+            }
+            Action::Execute if execution.executed.contains(&check.id) => {
+                require(row.state() != Stage8CheckState::Unrun, "executed check cannot be UNRUN")?;
+                json!({"kind":"executed"})
+            }
+            _ => {
+                require(
+                    row.state() == Stage8CheckState::Unrun,
+                    "unexecuted or undetermined check must remain UNRUN",
+                )?;
+                json!({"kind":"unrun"})
+            }
+        };
+        require(
+            entry["basis"] == expected,
+            "return mixes adopted PASS and new execution or changes its origin",
+        )?;
+    }
+    let first_fail = execution.executed.iter().position(|id| {
+        matrix
+            .rows()
+            .iter()
+            .any(|row| row.check_id() == id && row.state() == Stage8CheckState::Fail)
+    });
+    require(
+        first_fail.is_none_or(|index| index + 1 == execution.executed.len()),
+        "new execution continued after the first required FAIL",
+    )?;
+    Ok(ody_domain::canonical_delegation::Stage8ExecutionSummary {
+        executed: execution.executed.len(),
+        adopted: work.checks.iter().filter(|c| matches!(c.action, Action::Adopt { .. })).count(),
+        unrun: matrix.rows().iter().filter(|row| row.state() == Stage8CheckState::Unrun).count(),
+    })
+}
+
+/// Shared by acceptance, next-operation diagnostics and replay. Historical matrices are unchanged.
+pub fn validate_return(
+    injection: &CompleteDelegatedInjection,
+    payload: &[u8],
+) -> Result<Stage8CheckMatrix> {
+    let matrix = injection.decode_stage8_check_matrix_return(payload).map_err(|e| e.to_string())?;
+    if let Some(work) = plan(injection)? {
+        let summary = validate_matrix(&work, &matrix)?;
+        return matrix.with_execution_summary(summary).map_err(|e| e.to_string());
+    }
+    Ok(matrix)
+}
+
+/// Read-only current check view; no historical instruction body or nested adoption is emitted.
+pub fn current_view(records: &[StoredCanonicalSource]) -> Result<Option<Value>> {
+    let Some(owner) = records.iter().rev().find(|r| {
+        r.source().kind() == CanonicalSourceKind::InjectionBundle
+            && r.source().stage() == CanonicalStage::Verification
+    }) else {
+        return Ok(None);
+    };
+    let injection =
+        CompleteDelegatedInjection::decode(owner.source().payload()).map_err(|e| e.to_string())?;
+    let Some(work) = plan(&injection)? else { return Ok(None) };
+    // Include interruption/Pre links as well as both return formats. The existing selector
+    // follows explicit successor links; neither row order nor a raw RuntimeBoundary is authority.
+    let lineage = records
+        .iter()
+        .filter(|r| {
+            r.source().related_source_record_ids().iter().any(|id| id == owner.source().record_id())
+        })
+        .collect::<Vec<_>>();
+    let latest_return = followup::select_result(&lineage).map_err(|e| e.to_string())?;
+    let matrix =
+        latest_return.map(|r| validate_return(&injection, r.source().payload())).transpose();
+    let validation_error = matrix.as_ref().err().cloned();
+    let matrix = matrix.ok().flatten();
+    let checks = work.checks.iter().map(|check| {
+        let state = matrix.as_ref().and_then(|m| m.rows().iter().find(|r| r.check_id() == check.id)).map(|r| format!("{:?}", r.state()));
+        let origin = if state.as_deref() == Some("Pass") { match &check.action {
+            Action::Execute => latest_return.map(SourceRef::of),
+            Action::Adopt { source } => Some(source.clone()),
+            Action::Undetermined => None,
+        }} else { None };
+        let changed = origin.as_ref().map(|r| changes(records, r.order));
+        let blocked = origin.as_ref().map(|r| reuse_blockers(records, r.order, &check.id)).unwrap_or_default();
+        json!({"id":check.id,"state":state,"action":match check.action { Action::Execute => "execute", Action::Adopt { .. } => "adopt", Action::Undetermined => "undetermined" },"origin":origin,
+            "changes_to_review":changed,"reuse_blocked_by":blocked,"acceptance":check.acceptance,"inputs":check.inputs,
+            "environment_sensitive":check.environment_sensitive})
+    }).collect::<Vec<_>>();
+    Ok(Some(
+        json!({"schema":"ody.current-verification.v1","instruction_record_id":owner.source().record_id(),
+        "return_record_id":latest_return.map(|r| r.source().record_id()),"checks":checks,
+        "validation_error":validation_error,"input_guidance":INPUT_GUIDANCE}),
+    ))
+}
+
+#[cfg(test)]
+mod tests;
