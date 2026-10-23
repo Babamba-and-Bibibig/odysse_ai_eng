@@ -1,0 +1,390 @@
+//! Exact, resumable Stage 8 execution. A committed claim is consumed even if its reply is lost.
+
+use crate::CliOptions;
+use ody_application::services::{
+    canonical_evidence_service::CanonicalEvidenceService,
+    control_boundary_service::{self, ControlBoundaryService},
+    delegated_lifecycle_service::DelegatedLifecycleService,
+    selective_verification::managed::{
+        self,
+        execution::{self, Event},
+    },
+};
+use ody_domain::canonical_evidence::{CanonicalSourceKind, Sha256Digest};
+use ody_evidence_db::CanonicalEvidenceStoreFactory;
+use ody_project_system::{
+    project_codex_hooks::{ProjectCodexHookManager, ProjectHookState},
+    verification_inputs,
+};
+use serde_json::json;
+use std::{
+    error::Error,
+    fs,
+    path::Path,
+    process::{Command, Stdio},
+};
+
+type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+
+pub(crate) fn is_command(args: &[String]) -> bool {
+    args.get(1).is_some_and(|s| s == "verification")
+        && matches!(args.get(2).map(String::as_str), Some("prepare" | "run" | "status" | "result"))
+}
+
+pub(crate) fn matches_scope(args: &[String], root: &Path, injection: Option<&str>) -> bool {
+    let Ok(options) = CliOptions::parse(&args[3..]) else { return false };
+    options.value("repo-root").and_then(|s| fs::canonicalize(s).ok()).as_deref() == Some(root)
+        && (args.get(2).is_some_and(|s| s == "prepare" || s == "status")
+            || injection.is_some() && options.value("injection-record-id") == injection)
+}
+
+fn timestamp() -> Result<String> {
+    Ok(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos().to_string())
+}
+
+/// Creates only a new exact output; neither an old output nor a symlink is overwritten.
+fn output(root: &Path, relative: &str) -> Result<fs::File> {
+    let path = root.join(relative);
+    let parent = path.parent().ok_or("output parent absent")?;
+    directory(root, parent.strip_prefix(root)?)?;
+    Ok(fs::OpenOptions::new().write(true).create_new(true).open(path)?)
+}
+
+fn directory(root: &Path, relative: &Path) -> Result<()> {
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        let std::path::Component::Normal(name) = component else {
+            return Err("invalid output path".into());
+        };
+        current.push(name);
+        match fs::create_dir(&current) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+        let meta = fs::symlink_metadata(&current)?;
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err("output parent is not a plain directory".into());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run(args: &[String]) -> Result<()> {
+    let action = args.first().ok_or("expected prepare, run, status or result")?;
+    let options = CliOptions::parse(&args[1..])?;
+    options.ensure_only(&[
+        "repo-root",
+        "input-json",
+        "injection-record-id",
+        "check-id",
+        "run-id",
+        "scope",
+        "limitations",
+    ])?;
+    let roots =
+        crate::project_context::resolve_project_roots(options.required_non_blank("repo-root")?)?;
+    let root = roots.bootstrap_root().as_path();
+    let project = roots.project_root().as_path();
+    let status = ProjectCodexHookManager::new(root)?.status()?;
+    if status.state() != ProjectHookState::Configured || status.pending_cycle_id().is_some() {
+        return Err("managed verification requires the verified installed association".into());
+    }
+    let cycle = status.active_cycle_id().ok_or("managed verification requires an active job cycle")?;
+    if !cycle.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+        return Err("invalid cycle identity".into());
+    }
+    let database = root.join(".xavi/cycles").join(cycle).join("canonical.sqlite3");
+    let reader = CanonicalEvidenceService::new(
+        CanonicalEvidenceStoreFactory::new().open_read_only(&database)?,
+    );
+    let snapshot = reader.read_cycle_snapshot(cycle)?;
+    let records = snapshot.records();
+    let authority = ControlBoundaryService::recovery_authority_from_snapshot(records)?;
+    if Path::new(authority.repository_root()) != project {
+        return Err("project differs from job cycle authority".into());
+    }
+    if action == "status" {
+        let receipt = execution::status(records, options.required_non_blank("run-id")?)?
+            .ok_or("run is absent")?;
+        println!("{}", execution::view(&receipt));
+        return Ok(());
+    }
+    if action == "prepare" {
+        if !snapshot.state().attempt().is_some_and(|a| a.stage().number() == 8) {
+            return Err("prepare requires the current Stage 8 attempt".into());
+        }
+        let raw = options.required_non_blank("input-json")?;
+        if managed::request_definition(raw)?.is_none() {
+            return Err("prepare expects a fresh v2 definition".into());
+        }
+        let captured = verification_inputs::prepare_request(raw, project)?;
+        println!("{}", managed::review(&captured, records)?);
+        return Ok(());
+    }
+    let injection_id = options.required_non_blank("injection-record-id")?;
+    let owner = records
+        .iter()
+        .find(|r| {
+            r.source().record_id() == injection_id
+                && r.source().kind() == CanonicalSourceKind::InjectionBundle
+        })
+        .ok_or("instruction absent")?;
+    let injection = ody_domain::canonical_delegation::CompleteDelegatedInjection::decode(
+        owner.source().payload(),
+    )?;
+    if action == "result" && !managed::is_managed(injection.stage_work_input()) {
+        options.ensure_only(&["repo-root", "injection-record-id", "input-json"])?;
+        DelegatedLifecycleService::executing_code_binding(records, injection_id)?;
+        let result = ody_application::services::selective_verification::result::assemble(
+            owner, records, options.required_non_blank("input-json")?,
+            |path| artifact_digest(root, path).map_err(|e| e.to_string()),
+        )?;
+        println!("{result}");
+        return Ok(());
+    }
+    let definition = managed::definition(&injection)?.ok_or("instruction does not select v2")?;
+    if action == "result" {
+        options.ensure_only(&["repo-root", "injection-record-id", "scope", "limitations"])?;
+        let scope = options.required_non_blank("scope")?;
+        let limitations = options.required_non_blank("limitations")?;
+        for receipt in records.iter().filter(|r| execution::is_record(r)).map(execution::decode) {
+            let receipt = receipt?;
+            if receipt.injection_record_id != injection_id {
+                continue;
+            }
+            if let Event::Finished { artifacts, .. } = receipt.event {
+                for artifact in artifacts {
+                    let path = root.join(&artifact.path);
+                    if path.canonicalize()? != path
+                        || Sha256Digest::of_payload(&fs::read(path)?).to_string() != artifact.sha256
+                    {
+                        return Err("actual execution output changed; preserve the original receipt and inspect the discrepancy".into());
+                    }
+                }
+            }
+        }
+        let after = verification_inputs::capture(project, &definition)?;
+        managed::matches_snapshot(&injection, &after)?;
+        if execution::status(records, &execution::run_id(&injection, execution::RESULT_CHECK))?
+            .is_none()
+        {
+            let binding = DelegatedLifecycleService::executing_code_binding(records, injection_id)?;
+            let writer = CanonicalEvidenceService::new(
+                CanonicalEvidenceStoreFactory::new().open_existing(&database)?,
+            );
+            execution::append(
+                &writer,
+                records,
+                snapshot.state(),
+                owner,
+                binding,
+                execution::RESULT_CHECK,
+                Event::Sealed { after },
+                &timestamp()?,
+            )?;
+        }
+        let latest = reader.read_cycle_snapshot(cycle)?;
+        println!(
+            "{}",
+            managed::result(
+                &injection,
+                latest.records(),
+                scope,
+                limitations
+            )?
+        );
+        return Ok(());
+    }
+    if action != "run" {
+        return Err("unsupported verification command".into());
+    }
+    let check_id = options.required_non_blank("check-id")?;
+    let id = execution::run_id(&injection, check_id);
+    // A retransmission is a query, including after the actor or attempt has changed.
+    if let Some(existing) = execution::status(records, &id)? {
+        println!("{}", execution::view(&existing));
+        return Ok(());
+    }
+    let binding = DelegatedLifecycleService::executing_code_binding(records, injection_id)?;
+    let check =
+        definition.checks.iter().find(|c| c.id == check_id).ok_or("unknown required check")?;
+    managed::allow_start(&injection, records, check_id)?;
+    let declared = control_boundary_service::verification_evidence_files(
+        injection.stage_work_input(),
+        cycle,
+        injection.attempt().sequence().get(),
+    )?;
+    let runtime = control_boundary_service::verification_runtime_directories(
+        injection.stage_work_input(),
+        root.to_str().ok_or("invalid root")?,
+        cycle,
+        injection.attempt().sequence().get(),
+    );
+    ody_project_system::codex_hook::workspace_scope::verification_command(
+        root,
+        project,
+        &check.command,
+        &declared,
+        &runtime,
+    )?;
+    // A valid project path is not permission for the Test delegate to modify product files.
+    // Apply the same effect gate as direct host execution to the actual registered argv.
+    let program = verification_inputs::executable(project, &check.command.program)?;
+    let workdir = verification_inputs::project_path(project, &check.command.cwd)?;
+    if let ody_project_system::codex_hook::product_effect::ProductEffectObservation::Known(
+        effects,
+    ) = ody_project_system::codex_hook::product_effect::classify_literal_command(
+        program.to_str().ok_or("invalid verification executable path")?,
+        &check.command.args,
+        &workdir,
+        project,
+    ) {
+        control_boundary_service::product_effect_gate(
+            snapshot.state(),
+            control_boundary_service::ProductEffectActor::CurrentDelegate,
+            &effects,
+        )
+        .map_err(|reason| format!("managed verification command rejected: {reason}"))?;
+    }
+    let before = verification_inputs::capture(project, &definition)?;
+    managed::matches_snapshot(&injection, &before)?;
+    let writer = CanonicalEvidenceService::new(
+        CanonicalEvidenceStoreFactory::new().open_existing(&database)?,
+    );
+    let claim = execution::append(
+        &writer,
+        records,
+        snapshot.state(),
+        owner,
+        binding,
+        check_id,
+        Event::Reserved { before },
+        &timestamp()?,
+    );
+    match claim {
+        Ok(true) => {}
+        result => {
+            let latest = reader.read_cycle_snapshot(cycle)?;
+            if let Some(existing) = execution::status(latest.records(), &id)? {
+                println!("{}", execution::view(&existing));
+                return Ok(());
+            }
+            return Err(result
+                .err()
+                .unwrap_or_else(|| "start claim was not newly committed".into())
+                .into());
+        }
+    }
+    // Retry a fact append only against a freshly verified canonical head; never retry spawn.
+    let record = |event: Event| -> Result<()> {
+        let mut last = None;
+        let captured = timestamp()?;
+        for _ in 0..2 {
+            let fresh = reader.read_cycle_snapshot(cycle)?;
+            match execution::append(
+                &writer,
+                fresh.records(),
+                fresh.state(),
+                owner,
+                binding,
+                check_id,
+                event.clone(),
+                &captured,
+            ) {
+                Ok(_) => return Ok(()),
+                Err(e) => last = Some(e),
+            }
+        }
+        Err(last.unwrap().into())
+    };
+    let paths = execution::output_names(check_id).map(|name| {
+        format!(".xavi/validation/{cycle}/stage8-attempt{}/{name}", injection.attempt().sequence())
+    });
+    let spawn = || -> Result<std::process::Child> {
+        for path in &runtime {
+            directory(root, Path::new(path))?;
+        }
+        let stdout = output(root, &paths[0])?;
+        let stderr = output(root, &paths[1])?;
+        // Narrow the capture-to-spawn window after output preparation. The whole manifest
+        // is still checked on completion; no filesystem snapshot is an OS write lock.
+        managed::matches_snapshot(
+            &injection,
+            &verification_inputs::capture(project, &definition)?,
+        )?;
+        Ok(Command::new(verification_inputs::executable(project, &check.command.program)?)
+            .args(&check.command.args)
+            .current_dir(verification_inputs::project_path(project, &check.command.cwd)?)
+            .env_clear()
+            .envs(&check.command.environment)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(stdout))
+            .stderr(Stdio::from(stderr))
+            .spawn()?)
+    };
+    let mut child = match spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            record(Event::NotStarted { error: e.to_string() })?;
+            return Err(e);
+        }
+    };
+    let pid = child.id();
+    let start_error = record(Event::Started { pid }).err();
+    // Even if the Started append loses a race, this is still the one known child.
+    // A failed wait remains unresolved; PID absence must never manufacture completion.
+    let outcome = child.wait()?;
+    let after = verification_inputs::capture(project, &definition);
+    let mut errors = after.as_ref().err().map(ToString::to_string).into_iter().collect::<Vec<_>>();
+    let mut artifacts = Vec::new();
+    for path in &paths {
+        match fs::read(root.join(path)) {
+            Ok(bytes) => artifacts.push(execution::Artifact {
+                path: path.clone(),
+                sha256: Sha256Digest::of_payload(&bytes).to_string(),
+            }),
+            Err(error) => errors.push(format!("actual output unavailable at {path}: {error}")),
+        }
+    }
+    let error = (!errors.is_empty()).then(|| errors.join("; "));
+    if let Err(error) = record(Event::Finished {
+        pid,
+        exit_code: outcome.code(),
+        after: after.ok(),
+        artifacts,
+        error,
+    }) {
+        eprintln!(
+            "{}",
+            json!({"run_id":id,"pid":pid,"exit_code":outcome.code(),
+            "completion_commit":"unconfirmed","instruction":"query the existing run; do not restart"})
+        );
+        return Err(error);
+    }
+    let latest = reader.read_cycle_snapshot(cycle)?;
+    println!(
+        "{}",
+        json!({"run":execution::status(latest.records(), &id)?.as_ref().map(execution::view),
+        "start_record_warning":start_error.map(|e|e.to_string())})
+    );
+    Ok(())
+}
+
+/// Evidence assembly only reads exact declared files; symlink components are not evidence.
+fn artifact_digest(root: &Path, relative: &str) -> Result<String> {
+    let mut path = root.to_path_buf();
+    for component in Path::new(relative).components() {
+        let std::path::Component::Normal(name) = component else {
+            return Err("artifact path must be bootstrap-relative".into());
+        };
+        path.push(name);
+        if fs::symlink_metadata(&path)?.file_type().is_symlink() {
+            return Err("artifact path contains a symbolic link".into());
+        }
+    }
+    if !fs::metadata(&path)?.is_file() {
+        return Err("artifact must be a regular file".into());
+    }
+    Ok(Sha256Digest::of_payload(&fs::read(path)?).to_string())
+}

@@ -22,7 +22,7 @@ pub(super) fn root_case_or_dialogue(
     let dialogue = input.tool_activity().is_some_and(|tool| {
         matches!(tool.tool_name,
             "request_user_input" | "request_user_input_async" | "clock.sleep" | "clocksleep"
-                | "collaboration.wait_agent" | "collaborationwait_agent")
+                ) || tool.delegated_wait_outcome().is_some()
     });
     let case_addition = ody_project_system::codex_hook::product_effect::is_case_document_addition(input, bootstrap_root);
     if !dialogue && !case_addition {
@@ -38,13 +38,29 @@ pub(super) fn root_case_or_dialogue(
             input, snapshot.state().view(), snapshot.records().last().map(|record| record.source()),
         );
     Ok(Some(if allowed {
-        // Dialogue remains usable even if a delegation projection is unavailable.
-        // Reuse this validated snapshot: native wait takes this early route.
+        // Ordinary dialogue is independent of delegation. A native wait must
+        // consume the current recovery/return state before optional normalization.
         delegation_control::wait_input(input, cycle_id, &snapshot, bootstrap_root)
-            .ok().flatten().unwrap_or(CodexHookResponse::Continue)
+            ?.unwrap_or(CodexHookResponse::Continue)
     } else {
         CodexHookResponse::DenyPreTool { reason: "Ody case recording and user dialogue require the durable current root; no project execution authority is granted".to_owned() }
     }))
+}
+
+pub(super) fn managed_execution_gate(input: &CodexHookInput, snapshot: &CanonicalCycleSnapshot) -> EntryResult<Option<CodexHookResponse>> {
+    if input.is_pre_tool_use() && input.bash_pre_tool().is_some()
+        && snapshot.state().attempt().is_some_and(|a| a.stage() == CanonicalStage::Verification)
+    {
+        let view = DelegatedLifecycleService::project_snapshot(snapshot.records(), snapshot.state())?;
+        if view.injection().is_some_and(|i| ody_application::services::selective_verification::managed::is_managed(i.stage_work_input()))
+            && !ody_project_system::codex_hook::workspace_scope::managed_read_only(input)
+        {
+            return Ok(Some(CodexHookResponse::DenyPreTool {
+                reason: "This Stage 8 uses per-check execution records. Run checks with the injected verification run command; for redelivery or uncertain completion, query the existing run with verification status.".into(),
+            }));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn pre(
@@ -56,11 +72,12 @@ pub(super) fn pre(
     project_root: &Path,
     mut scope_denial: Option<CodexHookResponse>,
 ) -> EntryResult<Option<CodexHookResponse>> {
-    let no_effects = std::collections::BTreeSet::new();
-    let effects = match observation {
-        ProductEffectObservation::Known(effects) => effects,
-        _ if scope_denial.is_none() => return Ok(None),
-        _ => &no_effects,
+    let code_stage = snapshot.state().attempt().is_some_and(|attempt|
+        matches!(attempt.stage(), CanonicalStage::Implementation | CanonicalStage::Correction));
+    let mut effects = match observation {
+        ProductEffectObservation::Known(effects) => effects.clone(),
+        _ if scope_denial.is_none() && !code_stage => return Ok(None),
+        _ => std::collections::BTreeSet::new(),
     };
     let records = snapshot.records();
     let state = snapshot.state();
@@ -75,6 +92,10 @@ pub(super) fn pre(
     } else {
         ProductEffectActor::NonCurrent
     };
+    let code_injection = delegate.as_ref().and_then(|view| view.injection())
+        .filter(|injection| code_stage && injection.stage_code_change_contract_version()
+            == Some(ody_domain::project_report::StageCodeChangeVersion::V3))
+        .map(|injection| injection.encode());
     let verification = state.attempt().is_some_and(|attempt| attempt.stage() == CanonicalStage::Verification);
     let mut declared = Vec::new();
     let mut runtime = Vec::new();
@@ -120,10 +141,39 @@ pub(super) fn pre(
     if scope_denial.is_some() {
         return Ok(scope_denial);
     }
+    let code_paths = if code_injection.is_some() {
+        match ody_project_system::codex_hook::product_effect::explicit_code_write_paths(
+            input, bootstrap_root, project_root,
+        ) {
+            Ok(paths) => paths,
+            Err(reason) => return Ok(Some(code_capture_denial(&reason))),
+        }
+    } else { std::collections::BTreeSet::new() };
+    if !code_paths.is_empty() { effects.insert(ProductEffect::DirectWrite); }
     if effects.is_empty() {
         return Ok(None);
     }
-    let Err(reason) = product_effect_gate(state, actor, effects) else { return Ok(None) };
+    let Err(reason) = product_effect_gate(state, actor, &effects) else {
+        if let Some(encoded) = code_injection.filter(|_| !code_paths.is_empty()) {
+            let injection = records.iter().find(|record|
+                record.source().kind() == CanonicalSourceKind::InjectionBundle
+                    && record.source().payload() == encoded)
+                .ok_or("code write injection is missing")?;
+            let binding = DelegatedLifecycleService::executing_code_binding(records, injection.source().record_id())?;
+            let (before, _) = ody_application::services::code_change_evidence::before_files(
+                records, injection.source().record_id(), binding.source().record_id(),
+            )?;
+            let missing = code_paths.iter().filter(|path| !before.iter().any(|file| &file.path == *path))
+                .cloned().collect::<Vec<_>>();
+            if !missing.is_empty() {
+                return Ok(Some(code_capture_denial(&format!(
+                    "Actual edit targets without a first before for the current actor and attempt: {}. ProjectRoot={}",
+                    missing.join(", "), project_root.display(),
+                ))));
+            }
+        }
+        return Ok(None);
+    };
     let stage = state.attempt().map_or(0, |attempt| attempt.stage().number());
     let explanation = match reason {
         "WrongActor" => "Only the current formal execution actor may perform this program operation",
@@ -144,6 +194,11 @@ pub(super) fn pre(
         "[Ody · job cycle mode] Execution denied: {explanation}. Current stage: {stage}, requester: {actor_name}, operation: {work}. Diagnostic: {reason}. Read currently permitted operations to identify the formal actor and next action."
     );
     Ok(Some(CodexHookResponse::DenyPreTool { reason: notice.clone() }.with_notice(notice)))
+}
+
+fn code_capture_denial(reason: &str) -> CodexHookResponse {
+    let notice = format!("[Ody · code-change evidence] Denied before editing: {reason}. Supply the actual ProjectRoot-relative path and intent(modify/create/delete) to the injected code-evidence capture, verify the successful first before, then perform the same edit. Do not reconstruct a lost original from the current file or HEAD.");
+    CodexHookResponse::DenyPreTool { reason: notice.clone() }.with_notice(notice)
 }
 
 pub(super) fn current_child(

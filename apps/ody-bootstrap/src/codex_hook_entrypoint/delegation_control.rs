@@ -87,14 +87,48 @@ pub(super) fn wait_input(
     snapshot: &ody_application::services::canonical_evidence_service::CanonicalCycleSnapshot,
     bootstrap_root: &Path,
 ) -> EntryResult<Option<CodexHookResponse>> {
-    use ody_application::services::next_operation_service::{ExpectedEffect, NextOperationDisposition, OfficialBoundary};
     use ody_project_system::codex_hook::activity::DelegatedWaitOutcome;
+    if input.tool_activity().and_then(|tool| tool.delegated_wait_outcome())
+        != Some(DelegatedWaitOutcome::Pending) { return Ok(None); }
+    // A failed state read cannot silently become a new long wait. Optional
+    // receive-window normalization still leaves malformed/disabled settings alone.
+    Ok(wait_input_checked(input, cycle_id, snapshot, bootstrap_root)
+        .unwrap_or_else(|error| Some(CodexHookResponse::DenyPreTool {
+            reason: format!("Ody additional delegated wait denied: could not verify the current actor's state: {error}. Check the original evidence and recovery guidance"),
+        })))
+}
+
+fn wait_input_checked(
+    input: &CodexHookInput,
+    cycle_id: &str,
+    snapshot: &ody_application::services::canonical_evidence_service::CanonicalCycleSnapshot,
+    bootstrap_root: &Path,
+) -> EntryResult<Option<CodexHookResponse>> {
+    use ody_application::services::next_operation_service::{ExpectedEffect, NextOperationDisposition, OfficialBoundary};
     let Some(tool) = input.tool_activity() else { return Ok(None) };
-    if tool.delegated_wait_outcome() != Some(DelegatedWaitOutcome::Pending)
-        || input.observed_runtime_agent_id().is_some()
-        || snapshot.state().is_terminal()
-        || root_formal_turn_status_in_records(input, snapshot.records()) != RootFormalTurnStatus::Current {
+    if input.observed_runtime_agent_id().is_some() {
         return Ok(None);
+    }
+    if snapshot.state().is_terminal() || matches!(snapshot.state().view(), CycleStateView::Blocked(_)) {
+        return Ok(Some(CodexHookResponse::DenyPreTool { reason: "Cannot wait for the actor again in a job cycle that has terminated or requires recovery".into() }));
+    }
+    // Ordinary Stage 3/user approval waiting is not a delegated execution.
+    if DelegatedAttempt::from_active(snapshot.state()).is_err() { return Ok(None); }
+    if root_formal_turn_status_in_records(input, snapshot.records()) != RootFormalTurnStatus::Current {
+        return Ok(Some(CodexHookResponse::DenyPreTool { reason: "Delegated waits are permitted only in the current formal root turn".into() }));
+    }
+    let contract = NextOperationService::project_snapshot(cycle_id, snapshot)?;
+    if contract.disposition() != NextOperationDisposition::AwaitExternalBoundary
+        || contract.operation().is_some()
+        || !matches!(contract.effect(), ExpectedEffect::AwaitExternalBoundary(
+            OfficialBoundary::DelegatedPost | OfficialBoundary::DelegatedReturn)) {
+        return Ok(Some(CodexHookResponse::DenyPreTool { reason:
+            "Handle the current instruction, return review and recovery work before another delegated wait. Check the latest next-operation".into() }));
+    }
+    let view = DelegatedLifecycleService::project_snapshot(snapshot.records(), snapshot.state())?;
+    if !view.awaiting_final_return() || view.injection().is_none() { return Ok(None); }
+    if let Some(reason) = recover_returns::wait_denial(snapshot, bootstrap_root, cycle_id)? {
+        return Ok(Some(CodexHookResponse::DenyPreTool { reason }));
     }
     let Some(window) = receive_window(bootstrap_root) else { return Ok(None) };
     let Some(arguments) = tool.input.as_object() else { return Ok(None) };
@@ -102,15 +136,6 @@ pub(super) fn wait_input(
         let Some(timeout) = value.as_u64() else { return Ok(None) };
         if timeout == 0 || timeout >= window { return Ok(None); }
     }
-    let contract = NextOperationService::project_snapshot(cycle_id, snapshot)?;
-    if contract.disposition() != NextOperationDisposition::AwaitExternalBoundary
-        || contract.operation().is_some()
-        || !matches!(contract.effect(), ExpectedEffect::AwaitExternalBoundary(
-            OfficialBoundary::DelegatedPost | OfficialBoundary::DelegatedReturn)) {
-        return Ok(None);
-    }
-    let view = DelegatedLifecycleService::project_snapshot(snapshot.records(), snapshot.state())?;
-    if !view.awaiting_final_return() || view.injection().is_none() { return Ok(None); }
     if !previous_wait_input_confirmed(input, cycle_id, bootstrap_root, window).unwrap_or(false) {
         return Ok(None);
     }

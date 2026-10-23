@@ -1,6 +1,34 @@
 # Per-check evidence and selective execution in Stage 8
 
-This guide defines Ody's selective-verification input/return contract and separate product-verifier integration. An engine update does not modify product scripts. Preserve existing free-form input and V1/V2 CHECK returns. Apply the new contract only when root explicitly supplies `schema: "ody.stage8-work-request.v1"` in current work input to `cycle dispatch`. Follow [WORKFLOW.md](../WORKFLOW.md) for authority, stages and closeout, and [05-09](05_read_before_path_that.md#guard-05-09), [05-10](05_read_before_path_that.md#guard-05-10) and [05-12](05_read_before_path_that.md#guard-05-12) for common safeguards.
+This guide covers selective verification and separate product-verifier integration. Use `ody.stage8-work-request.v2` for local verification whose exit code represents the complete check verdict. Root supplies definitions, complete required inventory and selections; Ody captures actual inputs and compares them before planning/execution. Preserve legacy v1/free-form input and historical V1/V2 CHECK returns, but **a job cycle that selected v2 cannot disable protection through strings, v1 or another schema.** Engine updates do not automatically modify product verifiers. Follow [WORKFLOW.md](../WORKFLOW.md) for authority, stages, default completion and its fatal-error exception, and closeout; follow [05-09](05_read_before_path_that.md#guard-05-09), [05-10](05_read_before_path_that.md#guard-05-10) and [05-12](05_read_before_path_that.md#guard-05-12) for common safeguards.
+
+## V2 inputs and actual execution
+
+Fresh requests contain `schema`, `current_task`, `change_summary`, `definition`, `selections` and `execution_order`; `verification_evidence_files` and existing `runtime_paths` are optional. `definition.version` is 1. `frozen` requires all three groups: `source`, `envelope`, `binary`. Each group and each check's `dependencies` is an `{id,source}` list.
+
+- File: `{"id":"config","source":{"kind":"file","path":"config.json","allow_missing":false}}`. Paths are ProjectRoot-relative; use `allow_missing:true` only when absence is intentionally an input.
+- Section: `{"id":"check-a","source":{"kind":"section","path":"verify.rs","begin":"// CHECK A BEGIN","end":"// CHECK A END"}}`. Each exact delimiter line must occur once; hash actual bytes including both lines. Line numbers are not accepted. Use a whole file when location/whitespace affects meaning.
+- Tree: `{"id":"whole-source","source":{"kind":"tree","path":".","exclude":["target"]}}`. Source freezing requires the complete ProjectRoot tree. Exclusions are approved outputs, never a way to hide inputs. Exclude internal `.git`/`.xavi` storage; reject symlinks and parent traversal.
+
+Each `definition.checks` item has `id`, `acceptance`, `dependencies`, `command` and `environment_sensitive`. Command form is `{"program":"/exact/tool/path","args":["literal","arguments"],"cwd":".","environment":{}}`. Programs are absolute or ProjectRoot-relative; no PATH search occurs. Only declared environment is passed, so specify required PATH, settings and toolchain selection. Root reviews actual dependencies/call relationships involving code, helpers, fixtures, configuration, location and external state. Ody does not infer semantic dependencies.
+
+The program binds actual file/section/tree, command, environment and executable bytes. For registered Cargo Rustup proxies, fixed `which`/compiler-version metadata queries include selected Cargo/rustc and applicable fmt/clippy/rustdoc identities. Honor `+toolchain`, declared environment and actual cwd; automatic installation is prohibited. Metadata queries neither execute checks/builds nor authorize arbitrary probes or external-library source reads. Review wrappers, plugins, shared libraries and external state; if current inputs cannot establish them, retain `environment_sensitive:true` or an undetermined judgment.
+
+`selections` contains `{id,action,reason,reviewed_changes}` exactly once for every required ID. Actions are `{"kind":"execute"}`, `{"kind":"adopt","source":<direct original SourceRef>}` or `{"kind":"undetermined"}`. Put only execution IDs in `execution_order`. Never submit arbitrary hashes or stored plans as fresh requests. Using the installed Ody absolute executable, `verification prepare --repo-root <BootstrapRoot> --input-json <fresh-request>` shows direct PASS candidates, change-review references and unverified run IDs. Submit fresh current input through formal `cycle dispatch` stdin; dispatch recaptures actual inputs.
+
+A reusable valid PASS blocks unjustified Execute. Root reviews changes and chooses Adopt or necessary new execution. Explicit reruns use selection `rerun_request` referencing an actual UserBoundary SourceRef (`record_id`, `order`, `payload_sha256`, `envelope_sha256`). Root must interpret the original as a rerun request for that check; arbitrary user messages are not authority. The request must follow the original PASS and is consumed once per check at reservation. Actual NotStarted permits retaining it in a formal new attempt; unknown effects or actual start do not permit another execution under the same request. After actual delegation Pre, definitions, commands and required inventory are fixed under the same approval. Ordinary file-content changes use fresh snapshots; genuine definition changes require approved-plan review. Existing Revise for unexecuted instructions remains available.
+
+The current Test actor invokes only the injected absolute `verification run --repo-root ... --injection-record-id ... --check-id ...` as a standalone command. Never execute the embedded command separately. Before storing a single SQLite reservation, the runner checks scope, actor/injection, effect authority, PASS necessity, whole inputs, order and earlier FAIL. A job cycle/attempt/check identifies one execution even across tool IDs; only the successful new reservation commit starts it. Redelivery queries the original receipt. Do not expand path/host authority; prepare only declared tmp/runtime and new output files. Start no subsequent check after the first FAIL.
+
+`verification status --repo-root ... --run-id ...` reports the last actual observation. `start-unconfirmed` means start is unknown after reservation; `completion-unobserved` means completion is unknown after spawn. Neither authorizes rerun. `not-started` requires observed setup/spawn failure; do not restart that reservation, but use formal return review and a new attempt. Judge host approval waits/denials from host evidence. Never synthesize completion/failure from PID absence, expiry or response loss, or turn receive windows into execution limits.
+
+`verification result --repo-root ... --injection-record-id ... --scope <actual-coverage> --limitations <limits>` checks final whole inputs and actual output hashes even for all-Adopt attempts and assembles the exact correlated return. The AI supplies explanatory text only. PASS means **exit 0 from a program covering complete acceptance conditions**, not preparation, screenshot creation or browser startup. If required manual/live judgment lacks an adapter that includes it, or evidence is missing, leave UNRUN/undetermined.
+
+Execution/final-input receipts use existing canonical `VerificationExecution` control (code 14), bound to original injection/binding/attempt; late observations retain original ownership. Acceptance, current views, judgment alternatives, next-operation and report replay validate the same evidence. Missing output may still preserve actual abnormal-exit FAIL and remaining UNRUN when valid before/after inputs exist; include `observation_error` and surviving hashes. Never certify exit 0 with observation errors as PASS or hide errors. Explanation corrections preserve FAIL/UNRUN and grant no rerun authority. There is no automatic restart/expiry for unknown processes. Input comparison is neither file locking nor a sandbox for arbitrary program internals.
+
+## Legacy v1 contracts and historical records
+
+The v1 input/return and separate integration guidance below retain historical originals, hashes and replay. Legacy free-form paths are available only before v2 selection. Never promote v1 hashes or unsupported historical PASS to v2 measurements.
 
 ## Compose fresh current input
 
@@ -49,6 +77,27 @@ Modify a product verifier only within a job cycle approved for that product. Ody
 A change limited to log preparation/append may freeze a new complete envelope and select that branch plus remaining required checks. Shared-helper or product/binary/fixture/config changes require rechecking related items. When impact is uncertain, state the reason and necessary checks. Add neither automatic all-reuse nor automatic all-rerun rules.
 
 ## Returns, recovery and reporting
+
+<a id="result-assembly"></a>
+
+Assemble final machine returns by invoking injected `result_argv` unchanged and submitting exact output. **V2 uses actual receipts and `--scope/--limitations`, not the manual observations below.** Legacy free-form/selective v1 supplies these observations to `verification result --repo-root <BootstrapRoot> --injection-record-id <current-injection> --input-json '<JSON>'`. This command neither executes checks, creates attempts, appends canonical records nor writes files.
+
+```json
+{
+  "schema": "ody.stage8-result-input.v1",
+  "scope": "Actually observed check coverage",
+  "limitations": "Actual limitations and unrun coverage",
+  "checks": [
+    {"id":"C01","state":"FAIL","name":"Check name","method":"Actual method/target","actual_result":"Actual failure versus expectation"},
+    {"id":"C02","state":"UNRUN","name":"Remaining check","method":"Planned method, not run","actual_result":"Not executed after the first required failure"}
+  ],
+  "artifacts": ["execution/terminal.stdout"]
+}
+```
+
+`scope/limitations/name/method/actual_result` are strings, not arrays. Supply every required ID and actual state; compare free-form inventory with the original instruction. `artifacts` accepts only actually created declared filenames or exact complete BootstrapRoot-relative paths. Use `[]` when absent without turning missing evidence into success. The program resolves declared paths and hashes regular-file bytes, rejecting undeclared/duplicate/symlink artifacts and altered previously returned files. Selective v1 additionally supplies `verification: {frozen_before, frozen_after, executed}` with actually measured whole-input identities and execution order. Use the value structure in the return example below; the assembler inserts `schema`. Never copy planned hashes as observations. Basis, direct adoption sources and correlation come from stored injection, not caller input.
+
+Before output, the assembler applies the existing return validator and same-attempt FAIL preservation. Correct observation-input formatting only; never recreate execution or logs. After a final return, assembly requires current formal follow-up execution authority. Assembly replaces neither final-return storage nor root review and changes no historical contract or original replay.
 
 Retain existing correlation and the `CHECK id PASS|FAIL|UNRUN` table for every required check. Detail JSON remains `xavi.stage8-report-evidence.v1`, preserving `scope`, `limitations`, `checks`, `artifacts` and each check's `id`, `name`, `method` and `actual_result`. Add one of these `basis` objects to each check:
 

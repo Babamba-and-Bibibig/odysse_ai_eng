@@ -14,9 +14,46 @@ use serde_json::{Value, json};
 
 use super::*;
 
+mod context_delivery;
+mod requests;
+
 const START_ID: &str = "project-documents-start-v1";
 const MAX_DOCUMENT_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ENTRY_BYTES: usize = 64 * 1024;
+
+pub(super) fn acknowledge_output(args: &[String], response: &CodexHookResponse) -> EntryResult<()> {
+    context_delivery::acknowledge_output(args, response)
+}
+
+pub(super) fn after_release(
+    root: &RootContext<'_>,
+    database: &Path,
+    input: &CodexHookInput,
+    response: CodexHookResponse,
+) -> EntryResult<CodexHookResponse> {
+    requests::after_release(root, database, input, response)
+}
+
+pub(super) fn recover_output(
+    args: &[String],
+    input: &CodexHookInput,
+    response: CodexHookResponse,
+) -> CodexHookResponse {
+    // Optional output recovery must not replace unrelated existing control decisions.
+    match requests::recover_output(args, input, response.clone()) {
+        Ok(recovered) => recovered,
+        Err(error) => response.with_notice(format!("Ody pending-request delivery verification failed: {error}. Do not treat delivery or execution as complete.")),
+    }
+}
+
+pub(super) fn is_handoff_continuation(args: &[String], input: &CodexHookInput) -> EntryResult<bool> {
+    requests::is_handoff_continuation(args, input)
+}
+
+#[cfg(test)]
+pub(super) fn request_sources(root: &RootContext<'_>, pending: &Value) -> EntryResult<Vec<Value>> {
+    requests::sources(root, pending)
+}
 
 fn digest(bytes: &[u8]) -> String {
     Sha256Digest::of_payload(bytes).to_string()
@@ -253,6 +290,14 @@ fn read_pending(
 ) -> EntryResult<Option<Value>> {
     let active = latest_pending(root, records)?;
     if let Some(active) = &active
+        && active["session"] == session
+        && active["turn"] == turn
+        && records.last().is_some_and(|last| active["head"] == last.source().envelope_hash().to_string())
+        && read_event(root, &format!("{}-superseded", active["id"].as_str().ok_or("missing closeout id")?))?.is_none()
+    {
+        return Ok(Some(active.clone()));
+    }
+    if let Some(active) = &active
         && (active["session"] != session || active["turn"] != turn)
         && let Some(position) = records
             .iter()
@@ -271,11 +316,15 @@ fn read_pending(
         }
     }
     // Late returns can append a new head while documents are being updated. Preserve the
-    // already authorized user/failure termination, but require a fresh document review.
-    for kind in ["user", "failed"] {
+    // already authorized closeout and its original baseline, but require a fresh review.
+    for kind in ["user", "failed", "normal"] {
         let id = pending_id(records, session, turn, kind)?;
-        let Some(intent) = read_event(root, &intent_id(kind, session, turn))? else { continue };
-        let previous_id = intent["pending_id"].as_str().ok_or("missing original closeout id")?;
+        let intent = read_event(root, &intent_id(kind, session, turn))?;
+        let Some(previous_id) = active.as_ref().filter(|value| value["session"] == session
+                && value["turn"] == turn && value["kind"] == kind)
+            .and_then(|value| value["id"].as_str())
+            .or_else(|| intent.as_ref().and_then(|value| value["pending_id"].as_str()))
+        else { continue };
         if read_event(root, &format!("{previous_id}-superseded"))?.is_some() {
             return Ok(None);
         }
@@ -293,7 +342,7 @@ fn read_pending(
         }
         previous["id"] = json!(id);
         previous["head"] = json!(records.last().unwrap().source().envelope_hash().to_string());
-        previous["documents"] = inventory(root);
+        // A new head requires a new review, not an artificial second document edit.
         previous["supersedes"] = json!(previous_id);
         record_event(root, &id, previous.clone())?;
         return Ok(Some(previous));
@@ -359,14 +408,18 @@ fn transfer_pending(
 ) -> EntryResult<Value> {
     let prompt = input.user_prompt().ok_or("document continuation requires a real root prompt")?;
     let kind = previous["kind"].as_str().ok_or("missing closeout kind")?.to_owned();
-    let id = pending_id(records, prompt.session_id(), prompt.turn_id(), &kind)?;
+    let id = format!(
+        "{}-input-{}",
+        pending_id(records, prompt.session_id(), prompt.turn_id(), &kind)?,
+        digest(input.raw())
+    );
     previous["supersedes"] = previous["id"].clone();
     previous["id"] = json!(id);
     previous["session"] = json!(prompt.session_id());
     previous["turn"] = json!(prompt.turn_id());
     previous["head"] =
         json!(records.last().ok_or("closeout lacks head")?.source().envelope_hash().to_string());
-    previous["documents"] = inventory(root);
+    // Keep the original closeout baseline across real supplemental inputs.
     previous["continuation_prompt"] = json!(std::str::from_utf8(input.raw())?);
     record_event(root, &id, previous.clone())?;
     let superseded = previous["supersedes"].as_str().ok_or("missing previous closeout")?;
@@ -425,7 +478,7 @@ pub(super) fn continue_on_prompt(
             Ok(None)
         }; // The existing formal recovery path owns cross-session admission.
     }
-    if previous["turn"] == prompt.turn_id() {
+    if requests::contains_prompt(root, &previous, input.raw())? {
         return Ok(Some(CodexHookResponse::AddUserPromptContext {
             context: closeout_context(root, &previous)?,
         }));
@@ -520,6 +573,14 @@ fn closeout_command(root: &RootContext<'_>, pending: &Value, operation: &str) ->
 }
 
 fn closeout_context(root: &RootContext<'_>, pending: &Value) -> EntryResult<String> {
+    closeout_context_with_body(root, pending, false)
+}
+
+fn closeout_context_with_body(
+    root: &RootContext<'_>,
+    pending: &Value,
+    force_body: bool,
+) -> EntryResult<String> {
     let command = closeout_command(root, pending, "finish")?;
     let status = closeout_command(root, pending, "status")?;
     let ender = match entry(root, "ender.md") {
@@ -543,12 +604,21 @@ fn closeout_context(root: &RootContext<'_>, pending: &Value) -> EntryResult<Stri
         json!({"phase":"project_ender_context",
         "session":pending["session"], "turn":pending["turn"], "ender":ender}),
     )?;
+    let delivery = context_delivery::ender_delivery(root, pending, &ender)?;
+    if !force_body && read_event(root, &format!("{}-delivered", delivery["id"].as_str().ok_or("missing context id")?))?.is_some() {
+        let request_context = requests::review_context(root, pending, false)?;
+        return Ok(format!(
+            "Automatic project documentation closeout pending. The current ender body for this session/head has already been output. Reuse it, or reread it with status if it is no longer in context or is needed after compaction. FinalClose is not yet committed.\nBody reference: {}\nTermination reason: {}\nCurrent review state: {}\n{request_context}\nReread the body:\n{status}\nComplete document review:\n{command} --input-json '<existing per-document review JSON and requests judgments>'",
+            delivery["id"], pending["reason"], if completed(root, pending)? { "Documents complete; original termination delivery required" } else { "Per-document review and actual updates need verification" },
+        ));
+    }
+    let request_context = requests::review_context(root, pending, true)?;
     Ok(format!(
         "Automatic project documentation closeout pending. FinalClose is not yet committed.\nTermination reason: {}\nActual contents of {}/doc/ender.md:\n<project-ender>\n{ender}\n</project-ender>\nCurrent document inventory: {}\nRecord only this job cycle's actual product changes, verification results, FAIL/UNRUN and remaining work in each document's proper role. You must update 02_recent_changes.md with the final results. This closeout authority does not include product-source edits, additional checks, delegation or retries. Do not run Ody's root ender.md or automatically close out ody_doc/.\nModify documents only through apply_patch targeting the nine paths above. If ender.md itself was changed or restored, reread its current contents before confirmation with this standalone command:\n{status}\nThen confirm by adding --input-json '<JSON>' to this standalone command:\n{command}\nJSON format: {{\"summary\":\"Actual product work summary\",\"documents\":[{{\"path\":\"filename\",\"disposition\":\"updated or unchanged\",\"reason\":\"Actual reason for the change or NO CHANGE\"}}]}}. Review all nine files exactly once; changes are compared with hashes at closeout start. After confirmation, execute the original normal closure command as a fresh submission, or continue the actual Stop for error/user termination.",
         pending["reason"].as_str().unwrap_or("job cycle completion"),
         root.project_root,
         inventory(root),
-    ))
+    ) + &format!("\n{request_context}") + &context_delivery::marker(&delivery))
 }
 
 /// Called only after the original termination boundary has proved its authority.
@@ -642,6 +712,7 @@ pub(super) fn finish(root: &RootContext<'_>, pending: &Value, review: Value) -> 
     if review["summary"].as_str().is_none_or(|value| value.trim().is_empty()) {
         return Err("project document closeout needs the actual product summary".into());
     }
+    requests::validate_review(root, pending, &review)?;
     let entries = review["documents"].as_array().ok_or("review each project document")?;
     let mut seen = BTreeSet::new();
     for entry in entries {
@@ -931,7 +1002,13 @@ pub(crate) fn run(args: &[String]) -> EntryResult<()> {
         return Err("project document closeout belongs to the bound root session".into());
     }
     match command.as_str() {
-        "status" => println!("{}", closeout_context(&root, &pending)?),
+        "status" => {
+            let context = closeout_context_with_body(&root, &pending, true)?;
+            let mut output = std::io::stdout().lock();
+            writeln!(output, "{context}")?;
+            output.flush()?;
+            context_delivery::acknowledge_context(&root, &context)?;
+        }
         "finish" => {
             let result = finish(
                 &root,

@@ -12,6 +12,10 @@ use ody_domain::canonical_evidence::{CanonicalRole, CanonicalSourceKind, Persist
 use ody_domain::canonical_recovery::runtime::{CompletedReturnSource, RuntimeRecoveryEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+/// Program-captured inputs and execution receipts for the explicitly selected v2 contract.
+pub mod managed;
+pub mod result;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, String>;
@@ -22,7 +26,7 @@ const PLAN_SCHEMA: &str = "ody.stage8-work-plan.v1";
 const RESULT_SCHEMA: &str = "ody.stage8-execution.v1";
 
 /// Current root input guidance, shared by dispatch and next-operation.
-pub const INPUT_GUIDANCE: &str = "For per-check reuse, compose a fresh ody.stage8-work-request.v1 object from the current task and complete required check list; see ody_doc/verification-reuse.md. Separate execute/adopt/undetermined and execution_order. Do not copy previous instructions or nested verification objects. Review actual changes, direct callers and external-state dependencies; hashes alone are not an impact review. Preparation and a usable existing binary do not imply format, regression or release execution. Legacy free-form work input remains supported.";
+pub const INPUT_GUIDANCE: &str = "For program-captured inputs and enforced per-check execution, compose a fresh ody.stage8-work-request.v2 definition and selections from the current task and complete required check list; see ody_doc/verification-reuse.md. Do not supply hashes or copy a stored plan. Use verification prepare to discover direct PASS candidates and changes to review; dispatch recaptures actual inputs. Review real dependencies, callers and external state. Execute uses only the injected verification run argv; result generates receipt-backed facts. An unresolved run must be queried, never automatically restarted. Legacy v1/free-form work remains supported only in cycles that have not selected v2; a selected cycle cannot downgrade.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,12 +48,14 @@ impl SourceRef {
     }
 }
 
+/// A captured input identity. Managed requests cannot submit these values directly.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Input {
-    // Identifies the product/binary/check branch/helper/fixture/config and the exact hash scope.
-    key: String,
-    sha256: String,
+pub struct Input {
+    /// Identifies the product/binary/check branch/helper/fixture/config and exact scope.
+    pub key: String,
+    /// Digest computed by the input producer; v2 dispatch always recaptures it.
+    pub sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +120,8 @@ struct Work {
     runtime_paths: Option<RuntimePaths>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     binding: Option<Binding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    managed: Option<managed::ManagedPlan>,
 }
 
 #[derive(Deserialize)]
@@ -127,7 +135,7 @@ struct Execution {
 
 fn decode(text: &str) -> Result<Option<Work>> {
     let Ok(value) = serde_json::from_str::<Value>(text) else { return Ok(None) };
-    if !matches!(value.get("schema").and_then(Value::as_str), Some(REQUEST_SCHEMA | PLAN_SCHEMA)) {
+    if !matches!(value.get("schema").and_then(Value::as_str), Some(REQUEST_SCHEMA | PLAN_SCHEMA | managed::REQUEST_SCHEMA | managed::PLAN_SCHEMA)) {
         return Ok(None);
     }
     // Decode from the original bytes so duplicate keys are errors, not last-value-wins.
@@ -139,7 +147,7 @@ fn decode(text: &str) -> Result<Option<Work>> {
 /// Selects the explicit version without interpreting arbitrary caller JSON as a new contract.
 pub fn is_declared(text: &str) -> bool {
     serde_json::from_str::<Value>(text).ok().is_some_and(|v| {
-        matches!(v.get("schema").and_then(Value::as_str), Some(REQUEST_SCHEMA | PLAN_SCHEMA))
+        matches!(v.get("schema").and_then(Value::as_str), Some(REQUEST_SCHEMA | PLAN_SCHEMA | managed::REQUEST_SCHEMA | managed::PLAN_SCHEMA))
     })
 }
 
@@ -169,6 +177,7 @@ fn same_inputs(a: &[Input], b: &[Input]) -> bool {
 }
 
 fn shape(work: &Work) -> Result<()> {
+    managed::validate_plan(work)?;
     require(
         nonblank(&work.current_task) && nonblank(&work.change_summary),
         "current task and change review are required",
@@ -246,7 +255,7 @@ fn plan(injection: &CompleteDelegatedInjection) -> Result<Option<Work>> {
     let work = decode(injection.stage_work_input())?
         .ok_or("selective contract has no current work plan")?;
     require(
-        work.schema == PLAN_SCHEMA && work.binding.is_some(),
+        matches!(work.schema.as_str(), PLAN_SCHEMA | managed::PLAN_SCHEMA) && work.binding.is_some(),
         "selective contract requires the bound work plan",
     )?;
     shape(&work)?;
@@ -415,6 +424,12 @@ fn validate_selection(work: &Work, records: &[StoredCanonicalSource]) -> Result<
             break;
         }
     }
+    validate_adoptions(work, records)?;
+    managed::validate_selection(work, records)
+}
+
+fn validate_adoptions(work: &Work, records: &[StoredCanonicalSource]) -> Result<()> {
+    let approval = latest(records, CanonicalSourceKind::UserApproval)?;
     for check in &work.checks {
         let Action::Adopt { source: reference } = &check.action else { continue };
         require(
@@ -499,9 +514,11 @@ fn validate_selection(work: &Work, records: &[StoredCanonicalSource]) -> Result<
 
 /// Checks caller input before protected dispatch starts. Legacy bytes are not transformed.
 pub fn preflight(text: &str, records: &[StoredCanonicalSource]) -> Result<()> {
+    require(!managed::selected(records) || managed::is_managed(text),
+        "this job cycle selected managed verification; submit its v2 contract")?;
     if let Some(work) = decode(text)? {
         require(
-            work.schema == REQUEST_SCHEMA && work.binding.is_none(),
+            matches!(work.schema.as_str(), REQUEST_SCHEMA | managed::REQUEST_SCHEMA) && work.binding.is_none(),
             "compose a fresh request; do not submit a previous bound plan",
         )?;
         validate_selection(&work, records)?;
@@ -524,7 +541,7 @@ pub fn prepare(
         "selective verification requires Stage 8",
     )?;
     let cutoff = records.last().ok_or("dispatch has no canonical cutoff")?;
-    work.schema = PLAN_SCHEMA.into();
+    work.schema = if work.managed.is_some() { managed::PLAN_SCHEMA } else { PLAN_SCHEMA }.into();
     work.binding = Some(Binding {
         cycle_id: cutoff.source().cycle_id().into(),
         attempt: attempt.sequence().get(),
@@ -542,6 +559,10 @@ pub fn validate_injection(
     injection: &CompleteDelegatedInjection,
     records: &[StoredCanonicalSource],
 ) -> Result<()> {
+    if injection.attempt().stage() == CanonicalStage::Verification {
+        require(!managed::selected(records) || managed::is_managed(injection.stage_work_input()),
+            "a stored managed policy cannot be disabled by another input format")?;
+    }
     require(
         !is_declared(injection.stage_work_input())
             || injection.declares_selective_verification_contract(),
@@ -691,9 +712,22 @@ pub fn validate_return(
     injection: &CompleteDelegatedInjection,
     payload: &[u8],
 ) -> Result<Stage8CheckMatrix> {
+    validate_return_with_records(injection, payload, &[])
+}
+
+/// Managed results additionally require immutable program receipts from the canonical prefix.
+pub fn validate_return_with_records(
+    injection: &CompleteDelegatedInjection,
+    payload: &[u8],
+    records: &[StoredCanonicalSource],
+) -> Result<Stage8CheckMatrix> {
     let matrix = injection.decode_stage8_check_matrix_return(payload).map_err(|e| e.to_string())?;
     if let Some(work) = plan(injection)? {
         let summary = validate_matrix(&work, &matrix)?;
+        if work.managed.is_some() {
+            require(!records.is_empty(), "managed results require canonical execution evidence")?;
+            managed::execution::validate_matrix_receipts(injection, &matrix, records)?;
+        }
         return matrix.with_execution_summary(summary).map_err(|e| e.to_string());
     }
     Ok(matrix)
@@ -720,7 +754,7 @@ pub fn current_view(records: &[StoredCanonicalSource]) -> Result<Option<Value>> 
         .collect::<Vec<_>>();
     let latest_return = followup::select_result(&lineage).map_err(|e| e.to_string())?;
     let matrix =
-        latest_return.map(|r| validate_return(&injection, r.source().payload())).transpose();
+        latest_return.map(|r| validate_return_with_records(&injection, r.source().payload(), records)).transpose();
     let validation_error = matrix.as_ref().err().cloned();
     let matrix = matrix.ok().flatten();
     let checks = work.checks.iter().map(|check| {

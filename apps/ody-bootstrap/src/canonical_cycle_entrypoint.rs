@@ -140,7 +140,9 @@ pub(crate) fn validate_protected_input(args: &[String], input: &[u8]) -> CliResu
             )?;
             if state.attempt().is_some_and(|a| a.stage() == CanonicalStage::Verification) {
                 let text = std::str::from_utf8(input)?;
-                selective_verification::preflight(text, &records[..order])?;
+                let authority = ControlBoundaryService::recovery_authority_from_snapshot(&records[..order])?;
+                let captured = ody_project_system::verification_inputs::prepare_request(text, Path::new(authority.repository_root()))?;
+                selective_verification::preflight(&captured, &records[..order])?;
             }
         }
     }
@@ -1086,7 +1088,9 @@ fn reserve_dispatch_with(
             stage7_work_input_for_new_reservation(&caller_stage_work_input, &correction_source)?
         }
     } else if attempt.stage() == CanonicalStage::Verification {
-        selective_verification::prepare(&caller_stage_work_input, prefix, attempt,
+        let captured = ody_project_system::verification_inputs::prepare_request(
+            &caller_stage_work_input, Path::new(authority.repository_root()))?;
+        selective_verification::prepare(&captured, prefix, attempt,
             authority.runtime_session_id(), &turn_id)?
     } else {
         caller_stage_work_input.clone()
@@ -1147,13 +1151,16 @@ fn reserve_dispatch_with(
             .ok_or("code evidence ProjectRoot has no BootstrapRoot parent")?;
         let executable = crate::project_context::current_executable()?;
         let capture = serde_json::json!([executable, "code-evidence", "capture", "--repo-root", root,
-            "--injection-record-id", record_id, "--input-json", "<JSON array of relative file paths>"]);
+            "--injection-record-id", record_id, "--input-json", "<JSON array of {path:ProjectRoot-relative,intent:modify|create|delete}>"]);
         let seal = serde_json::json!([executable, "code-evidence", "seal", "--repo-root", root,
             "--injection-record-id", record_id, "--input-json", "<JSON array of {path,reason,language} for all changed captured files>"]);
         format!("{cautions}; before editing use capture_argv={capture}; after editing use seal_argv={seal}; \
             use these exact Ody commands directly, without cd/redirect/environment wrappers; \
             the scope hook verifies this official operation separately from project commands; \
             return exactly the short reference printed by seal, with no trailing newline or prose; \
+            paths are relative to BootstrapRoot/project (do not add another project/ prefix); \
+            modify/delete require an existing file and create requires absence on first capture; \
+            check the returned resolved_path, exists and first-before sha256 before editing; \
             preserve the first before across followups and do not rewrite missing evidence")
     } else { cautions };
     let cautions = if attempt.stage() == CanonicalStage::Review {
@@ -1221,6 +1228,35 @@ fn reserve_dispatch_with(
     } else {
         cautions
     };
+    let cautions = if attempt.stage() == CanonicalStage::Verification
+        && selective_verification::managed::is_managed(&stage_work_input) {
+        let executable = crate::project_context::current_executable()?;
+        let root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())
+            .ok_or("verification has no BootstrapRoot")?;
+        let run = serde_json::json!([executable,"verification","run","--repo-root",root,
+            "--injection-record-id",record_id,"--check-id","<selected check ID>"]);
+        let result = serde_json::json!([executable,"verification","result","--repo-root",root,
+            "--injection-record-id",record_id,"--scope","<observed coverage>","--limitations","<actual limitations>"]);
+        let status = serde_json::json!([executable,"verification","status","--repo-root",root,"--run-id","<returned run_id>"]);
+        format!("{cautions}; MANAGED V2: run_argv={run}; result_argv={result}; status_argv={status}; \
+            execute selected checks only through run_argv in execution_order; this program creates output parents and captures raw output; \
+            do not run the embedded command separately or prepare/overwrite program output files; repeated run requests return the original state; \
+            unresolved reservation/start requires observation of that same run, never a new process; stop at first FAIL; \
+            result_argv captures final whole inputs and generates the exact correlated return; provide only coverage/limitations prose")
+    } else if attempt.stage() == CanonicalStage::Verification {
+        let executable = crate::project_context::current_executable()?;
+        let root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())
+            .ok_or("verification has no BootstrapRoot")?;
+        let result = serde_json::json!([executable,"verification","result","--repo-root",root,
+            "--injection-record-id",record_id,"--input-json","<ody.stage8-result-input.v1 JSON>"]);
+        format!("{cautions}; result_argv={result}; assemble the final return with this read-only command, without rerunning checks; \
+            input schema=ody.stage8-result-input.v1, scope/limitations=nonblank strings, \
+            checks=[{{id,state:PASS|FAIL|UNRUN,name,method,actual_result}}], artifacts=[exact declared evidence names or bootstrap-relative paths]; \
+            selective v1 also requires verification={{frozen_before,frozen_after,executed}} from actual observations; \
+            never substitute planned hashes for unobserved inputs; the program copies correlation and direct adoption sources, \
+            computes file hashes and validates the existing return contract; submit its output verbatim; \
+            formatting errors permit input correction only, never new execution or replacement of FAIL/UNRUN")
+    } else { cautions };
     let injection_input = CompleteDelegatedInjectionInput {
         cycle_id: cycle_id.to_owned(),
         dispatch_id: dispatch_id.to_owned(),

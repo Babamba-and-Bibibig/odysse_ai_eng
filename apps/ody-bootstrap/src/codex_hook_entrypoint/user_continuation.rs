@@ -273,9 +273,9 @@ pub(super) fn attach_pending(
     root: &RootContext<'_>,
     installation_id: &str,
     session_id: &str,
-) -> EntryResult<()> {
+) -> EntryResult<Option<CodexHookInput>> {
     if !Path::new(root.bootstrap_root).join(".xavi/development_trace.sqlite3").exists() {
-        return Ok(());
+        return Ok(None);
     }
     let records = open_evidence_read_only(database)?.read_cycle(root.cycle_id)?;
     let reader = raw_reader(root)?;
@@ -319,10 +319,13 @@ pub(super) fn attach_pending(
             }
         }
     }
+    let mut connected = None;
     for row in reader.user_continuation_receipts(root.cycle_id, session_id, after_row_id)? {
-        let _ = attach_one(&row, database, root, installation_id, &store)?;
+        if attach_one(&row, database, root, installation_id, &store)? {
+            connected = Some(CodexHookInput::parse(row.body.as_bytes())?);
+        }
     }
-    Ok(())
+    Ok(connected)
 }
 
 /// A completed Post keeps its original result even if delayed prompt attachment is unavailable.
@@ -333,7 +336,13 @@ pub(super) fn after_post(
     installation_id: &str,
     session_id: &str,
 ) -> CodexHookResponse {
-    let _ = attach_pending(database, root, installation_id, session_id);
+    if let Ok(Some(input)) = attach_pending(database, root, installation_id, session_id) {
+        match recover_returns::after_user_input(&input, database, root) {
+            Ok(Some(context)) => return response.with_notice(context),
+            Err(error) => return response.with_notice(format!("Actor state verification failed after delayed input attachment: {error}; original Post results and execution effects are preserved")),
+            Ok(None) => {}
+        }
+    }
     response
 }
 
@@ -381,8 +390,11 @@ pub(super) fn observe(
             },
         );
     if connected {
+        let recovery = recover_returns::after_user_input(input, context.database_path(), root)
+            .unwrap_or_else(|error| Some(format!("Actor state verification failed after supplementary input: {error}; existing evidence and approved scope are preserved")))
+            .unwrap_or_default();
         Ok(CodexHookResponse::AddUserPromptContext {
-            context: "Ody supplementary input is now bound to the current formal turn. The stage, existing approval, and assigned actor remain unchanged; only the current actor may execute product work. Do not reuse commands from the snapshot before binding. Read existing status before the next control execution to obtain the latest head and argv.".to_owned(),
+            context: format!("Ody supplementary input is now bound to the current formal turn. The stage, existing approval, and assigned actor remain unchanged; only the current actor may execute product work. Do not reuse commands from the snapshot before binding. Read existing status before the next control execution to obtain the latest head and argv.\n{recovery}"),
         })
     } else {
         Ok(CodexHookResponse::AddUserPromptContext {

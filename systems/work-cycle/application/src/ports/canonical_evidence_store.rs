@@ -718,6 +718,10 @@ fn validate_direct_lineage_with_authority(
         return crate::services::code_change_evidence::validate_record(record, prior)
             .map_err(|_| lineage_mismatch("invalid code evidence lineage or content"));
     }
+    if crate::services::selective_verification::managed::execution::is_record(record) {
+        return crate::services::selective_verification::managed::execution::validate_record(record, prior)
+            .map_err(|_| lineage_mismatch("invalid verification execution lineage or content"));
+    }
     if matches!(record.action(), Some(PersistedCycleAction::Control(action))
         if action.kind() == PersistedControlKind::UserContinuation)
     {
@@ -2166,6 +2170,16 @@ fn validate_control_source(
         return delegation_recovery_service::validate_recovery_source(before, source, &data)
             .map_err(|error| lineage_mismatch(error.0));
     }
+    if kind == PersistedControlKind::VerificationExecution {
+        // A late actual completion keeps its original Stage 8 identity even if the root
+        // has since entered another attempt. The typed receipt validator checks that lineage.
+        if payload != crate::services::code_change_evidence::projection_from_hash(source.payload_hash())
+            || source.stage() != CanonicalStage::Verification || source.role() != CanonicalRole::Test
+            || source.kind() != CanonicalSourceKind::RuntimeBoundary {
+            return Err(lineage_mismatch("verification execution source differs from its exact facts"));
+        }
+        return Ok(());
+    }
     let attempt =
         before.attempt().ok_or(CanonicalCommitValidationError::SourceSemanticMismatch(
             "control source requires an active cycle attempt",
@@ -2174,6 +2188,9 @@ fn validate_control_source(
         return validate_post_judgment_recovery_source(before, source, payload);
     }
     let expected = match kind {
+        PersistedControlKind::VerificationExecution => {
+            unreachable!("verification execution returned through its typed source validator")
+        }
         PersistedControlKind::CodeChangeEvidence => {
             if payload != crate::services::code_change_evidence::projection_from_hash(source.payload_hash()) {
                 return Err(lineage_mismatch("code evidence projection differs from exact bytes"));
