@@ -343,7 +343,7 @@ pub(super) fn route_stop_boundary_with_outcome(
                 {
                     return Ok(StopBoundaryOutcome::new(
                         CodexHookResponse::Continue.with_notice(
-                            "Ody's current response is not bound to a formal execution turn and cannot execute control commands, including recovery review. Report the blocker and preserved work, then wait for actual supplementary user input. Automatic restart and Stop notices do not replace user input. The existing job cycle, stage and approvals remain; ending this response does not terminate or detach the job cycle or authorize re-execution.",
+                            format!("{} Ending this response is not job cycle termination, detachment or resumed execution.", super::root_turn_recovery::WAITING),
                         ),
                         None,
                     ));

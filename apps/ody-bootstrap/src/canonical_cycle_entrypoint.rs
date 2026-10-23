@@ -1203,23 +1203,25 @@ fn reserve_dispatch_with(
         let evidence_prefix = format!(".xavi/validation/{cycle_id}/stage8-attempt{}/", attempt.sequence());
         let evidence_names = serde_json::to_string(&verification_files.iter()
             .map(|path| path.strip_prefix(&evidence_prefix).unwrap_or(path)).collect::<Vec<_>>())?;
+        let managed = selective_verification::managed::is_managed(&stage_work_input);
+        let evidence_contract = if managed {
+            "MANAGED V2 evidence declarations authorize reading exact files; only the official runner writes its execution outputs. They do not authorize delegate mkdir, redirect, Add File, or product preparation outside the runner."
+        } else { VERIFICATION_EVIDENCE_PATH_CONTRACT };
+        let preparation_contract = if managed {
+            "The runner creates its declared runtime directories and captures outputs. Read the work input's prerequisite artifacts, responsible role/stage, completion evidence and host requirements before running. Product preparation must already be completed by an authorized Implementation/Correction role, or be an explicitly reviewed part of the complete registered check. Never register preparation alone as a quality PASS. If prerequisites are missing, preserve UNRUN and the concrete missing condition for root review and Stage 7 correction; do not manufacture a failed check to obtain correction authority."
+        } else {
+            "Create the declared TMPDIR before the first command and preserve the caller's explicit runtime_paths environment. The current verification worker may prepare the exact current attempt's declared tmp/runtime directories and parents of declared evidence files. Only create new files in verification_evidence_files; preserve raw bytes with direct capture and never overwrite existing evidence."
+        };
         format!(
             "{cautions}; {key_information}; concrete execution_environment: {environment}; \
-             environment display alone grants no path access; {VERIFICATION_EVIDENCE_PATH_CONTRACT} \
+             environment display alone grants no path access; {evidence_contract} \
              effective verification_evidence_files relative to the current evidence directory: {evidence_names}; \
              an empty list means no Ody evidence files are declared, even if prose names output files; \
              {VERIFICATION_RUNTIME_PATH_CONTRACT} \
              effective Ody runtime directories relative to BootstrapRoot: {runtime_directories}; \
-             create the declared TMPDIR before the first command and preserve the caller's explicit runtime_paths \
-             environment when supplied; product outputs use the approved work input's paths; \
+             {preparation_contract} Product outputs use the approved work input's paths; \
              current verification evidence directory relative to BootstrapRoot: \
-             .xavi/validation/{cycle_id}/stage8-attempt{}/; create only the new files listed in \
-             verification_evidence_files there and read them back as Ody operational records; \
-             existing evidence files must not be overwritten; the current verification worker may \
-             prepare and use the exact current attempt's declared tmp/runtime directories and \
-             parents of declared evidence files; preserve raw output bytes with direct capture, \
-             and create structured records through Add File, redirect or an explicit new declared \
-             file argument; JSON data arguments are data, not filesystem paths; before \
+             .xavi/validation/{cycle_id}/stage8-attempt{}/; JSON data arguments are data, not filesystem paths; before \
              the first required command, account for known TCP listener or network requirements \
              in the host sandbox and request the required host execution permission up front; \
              Ody stage approval does not grant host permission",
@@ -1242,7 +1244,10 @@ fn reserve_dispatch_with(
             execute selected checks only through run_argv in execution_order; this program creates output parents and captures raw output; \
             do not run the embedded command separately or prepare/overwrite program output files; repeated run requests return the original state; \
             unresolved reservation/start requires observation of that same run, never a new process; stop at first FAIL; \
-            result_argv captures final whole inputs and generates the exact correlated return; provide only coverage/limitations prose")
+            result_argv captures final whole inputs and generates the exact correlated return; provide only coverage/limitations prose; \
+            environment_sensitive controls PASS reuse, not host permissions; request any required host permission on the exact run_argv \
+            before its first process starts; a completed or uncertain reservation is never restarted by changing host permission; \
+            definition version 2 argument_bindings are resolved by the runner from the canonical cycle/attempt, never by editing embedded argv")
     } else if attempt.stage() == CanonicalStage::Verification {
         let executable = crate::project_context::current_executable()?;
         let root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())
@@ -1551,10 +1556,11 @@ fn delegated_execution_contract(
              outputs, owned transient tool residue, unexpected-but-owned residue, or unowned \
              residue; ownership grants cleanup authority but does not make an entry expected; \
              preserve all verification evidence until Stage 9 report readback; apply_patch may \
-             only add new evidence files explicitly declared by the root in the stored work-input \
+             only add new evidence files in legacy execution contracts, explicitly declared by the root in the stored work-input \
              JSON verification_evidence_files array, using file names relative to the current \
              verification evidence directory provided by the harness; an agent-written scope file \
-             grants no permission; never update, delete, move or overwrite existing evidence",
+             grants no permission; managed v2 instead uses only its official runner for output creation; \
+             never update, delete, move or overwrite existing evidence",
             "raw return remains unjudged until orchestra review; zero exit with compiler or tool \
              stderr is command success with a diagnostic disclosure, while an explicit semantic \
              or output mismatch remains a separate verification failure; reuse producer formats \
@@ -2713,6 +2719,10 @@ fn judgment(value: &str, active_stage: CanonicalStage) -> CliResult<(JudgmentKin
         "verification-correction-required" => Ok((
             JudgmentKind::VerificationCorrectionRequired,
             NextDecision::Enter(CanonicalStage::Correction),
+        )),
+        "verification-plan-revision-required" => Ok((
+            JudgmentKind::VerificationPlanRevisionRequired,
+            NextDecision::Enter(CanonicalStage::OrchestraPlan),
         )),
         "accepted-for-close-operations" => {
             Ok((JudgmentKind::AcceptedForCloseOperations, NextDecision::ContinueReportClose))

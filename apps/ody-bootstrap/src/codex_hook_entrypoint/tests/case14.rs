@@ -117,7 +117,7 @@ fn case14_verification_dispatch_delivers_execution_guidance_and_preserves_replay
             "do not nest subsecond functions.wait polling",
             "do not add unrequested product README/status/history synchronization",
             "host Bash hook may omit",
-            "the current verification worker may prepare and use the exact current attempt's declared tmp/runtime directories and parents of declared evidence files",
+            "The current verification worker may prepare the exact current attempt's declared tmp/runtime directories and parents of declared evidence files",
             "request the required host execution permission up front",
             "only when the approved work includes browser verification",
             "skills/ody_skills/references/browser-verification.md",
@@ -243,7 +243,7 @@ fn case15_unlinked_root_stop_waits_for_input_but_connected_questions_keep_work_a
             "hook_event_name":"Stop", "stop_hook_active":active,
         }));
         assert!(output.get("decision").is_none(), "{output}");
-        assert!(output["systemMessage"].as_str().unwrap().contains("formal execution turn"), "{output}");
+        assert!(output["systemMessage"].as_str().unwrap().contains("awaiting execution-authority attachment"), "{output}");
         assert_eq!(c21_f_bytes(&fixture), before, "Stop must not replay delegated work");
     }
     for (session, turn, agent) in [
@@ -443,7 +443,7 @@ fn case14_cycle_scope_allows_only_current_root_case_additions_and_common_documen
                 "tool_use_id":format!("scope-{agent:?}-{tool}-{denied}-{}",input), "tool_input":input,
             }));
             assert_eq!(response["hookSpecificOutput"]["permissionDecision"] == "deny", denied, "{response}");
-            if denied { assert!(response["systemMessage"].as_str().unwrap().contains("Job cycle")); }
+            if denied { assert!(response["systemMessage"].as_str().unwrap().contains("job cycle")); }
         }
     }
     for (session, agent, denied) in [

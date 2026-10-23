@@ -65,7 +65,7 @@ fn case1_unadmitted_denial_records_scope_without_authority_and_replays() {
     let denied = case4_run_hook(&fixture, &installed, event);
     assert_eq!(denied["hookSpecificOutput"]["permissionDecision"], "deny");
     assert!(
-        denied["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("root")
+        denied["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("awaiting execution-authority attachment")
     );
     assert!(denied["systemMessage"].as_str().unwrap().contains("Activity logging failed"));
     assert_eq!(protected_bytes(), before);

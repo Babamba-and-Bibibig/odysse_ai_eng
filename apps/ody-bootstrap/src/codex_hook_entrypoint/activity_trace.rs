@@ -9,6 +9,10 @@ use ody_evidence_db::development_trace::sqlite_raw_evidence_writer::SqliteRawEvi
 
 mod app_server;
 mod progress_report;
+#[cfg(test)]
+mod case4_closeout_tests;
+#[cfg(test)]
+mod case4_review_tests;
 use app_server::root_collection_admission;
 
 /// Retains an early Start receipt without claiming which dispatch created the child.
@@ -134,7 +138,6 @@ pub(super) struct ActivityTrace {
     scope_only: bool,
     root_logical_id: String,
     admission_prompt: Option<String>,
-    pub(super) cycle_state: Option<CycleState>,
     pub(super) report_started_at: Option<u128>,
 }
 
@@ -144,6 +147,15 @@ pub(super) fn tool_notice(
     input: &CodexHookInput,
     response: &CodexHookResponse,
     trace: Option<&ActivityTrace>,
+) -> Option<String> {
+    tool_notice_with_closeout(input, response, trace, None)
+}
+
+pub(super) fn tool_notice_with_closeout(
+    input: &CodexHookInput,
+    response: &CodexHookResponse,
+    trace: Option<&ActivityTrace>,
+    closeout: Option<&project_documents::CloseoutNotice>,
 ) -> Option<String> {
     let tool = input.tool_activity()?;
     let prior = match response {
@@ -167,6 +179,7 @@ pub(super) fn tool_notice(
     {
         return None;
     }
+    let closing = closeout.filter(|notice| notice.owns(input));
     let actor = match trace.filter(|trace| !trace.scope_only) {
         Some(trace) => {
             let role = match trace.role {
@@ -184,6 +197,7 @@ pub(super) fn tool_notice(
             };
             format!("{role} ({logical})")
         }
+        None if closing.is_some() => format!("Orchestrator (project document closeout owner · session {})", input.runtime_session_id()),
         None => format!("Session {} · actor {} (formal execution role unconfirmed)",
             input.runtime_session_id(), input.observed_runtime_agent_id().unwrap_or("Identifier unavailable")),
     };
@@ -193,8 +207,25 @@ pub(super) fn tool_notice(
         Path::new(program).file_name().and_then(|name| name.to_str()).is_some_and(|name|
             name == "ody" || name.starts_with("ody-bootstrap") || name.starts_with("xavi-bootstrap"))
     }));
-    let purpose = if let Some(argv) = ody {
+    let patch = tool.tool_name == "apply_patch";
+    let read = matches!(tool.tool_name, "Read" | "read_file" | "Grep" | "Glob")
+        || argv.as_ref().and_then(|argv| argv.first()).is_some_and(|program|
+            matches!(Path::new(program).file_name().and_then(|name| name.to_str()),
+                Some("cat" | "head" | "tail" | "sed" | "wc" | "shasum" | "stat" | "rg" | "grep" | "ls")));
+    let purpose = if patch && closing.is_some_and(|notice|
+        ody_project_system::codex_hook::product_effect::is_case_document_addition(input, &notice.bootstrap)) {
+        "Record the requested Ody incident Case"
+    } else if patch && closing.is_some_and(|notice|
+        ody_project_system::codex_hook::product_effect::is_project_document_patch(input, &notice.project)) {
+        "Update project closeout documents"
+    } else if patch {
+        "Check file change requests and results"
+    } else if closing.is_some() && read {
+        "Review closeout documents"
+    } else if let Some(argv) = ody {
         match argv.get(1).map(String::as_str).zip(argv.get(2).map(String::as_str)) {
+            Some(("project-docs", "status")) => "Check current closeout document contents and status",
+            Some(("project-docs", "finish")) => "Confirm closeout document review and updates are complete",
             Some(("code-evidence", "context")) => "Check readiness to store code-change evidence",
             Some(("code-evidence", "capture")) => "Store original code before changes",
             Some(("code-evidence", "seal")) => "Store code after changes and the changes made",
@@ -211,6 +242,8 @@ pub(super) fn tool_notice(
         }
     } else if waiting {
         "Wait for actor result notification"
+    } else if closing.is_some() {
+        "Check tool requests and results during closeout document finalization"
     } else if matches!(tool.tool_name, "Read" | "read_file" | "view_image") {
         "Read file contents"
     } else if matches!(tool.tool_name, "Grep" | "Glob") {
@@ -246,7 +279,31 @@ pub(super) fn tool_notice(
         "A response arrived. Check whether it succeeded and review the result."
     };
     let mut notice = format!("{purpose}: {result}\nActor: {actor}\nTool: {} · Call: {}", tool.tool_name, tool.call_id);
-    if let Some(argv) = ody {
+    if closing.is_some() && exit_code.is_some_and(|code| code != 0)
+        && ody.is_some_and(|argv| argv.get(1).is_some_and(|word| word == "project-docs"))
+        && let Some(error) = tool.response.and_then(|value|
+            ["stderr", "output"].iter().filter_map(|key| value[*key].as_str())
+                .find_map(|text| text.lines().find(|line| !line.trim().is_empty())))
+    {
+        if error.contains("--admission-token") {
+            notice.push_str("\nCloseout failure reason: the error contains protected arguments. Read the exact original in this call's trace.");
+        } else {
+            let short = error.chars().take(400).flat_map(char::escape_debug).collect::<String>();
+            notice.push_str(&format!("\nCloseout failure reason: {short}"));
+        }
+    }
+    if patch {
+        let targets = ody_project_system::codex_hook::product_effect::patch_target_paths(tool.input);
+        if let Some(targets) = targets {
+            notice.push_str("\nPatch targets: ");
+            notice.push_str(&targets.iter().map(|path| {
+                // Filenames are data; keep terminal control characters out of notices.
+                path.chars().flat_map(char::escape_debug).collect::<String>()
+            }).collect::<Vec<_>>().join(", "));
+        } else {
+            notice.push_str("\nPatch targets unavailable (original is in this call's trace)");
+        }
+    } else if let Some(argv) = ody {
         // Protected commands may carry one-use admission tokens and full source text.
         // Show their actual operation; retain arguments only in the original trace.
         let operation = argv.iter().skip(1).take(2).filter(|word| !word.starts_with('-')).cloned().collect::<Vec<_>>().join(" ");
@@ -445,7 +502,6 @@ impl ActivityTrace {
             scope_only: exact.is_none(),
             root_logical_id: context.root_logical_agent_id().to_owned(),
             admission_prompt: root_collection_admission(snapshot.records(), input)?,
-            cycle_state: Some(snapshot.state()),
             report_started_at: snapshot.records().first().and_then(|row| {
                 row.source().captured_at().strip_prefix("unix-nanos:")?.parse().ok()
             }),
@@ -509,8 +565,26 @@ impl ActivityTrace {
             && self.actor.payload() == input.raw()
     }
 
+    fn closeout_observation(&self, input: &CodexHookInput) -> EntryResult<Option<String>> {
+        if !self.scope_only || self.role != CanonicalRole::Orchestra
+            || input.observed_runtime_agent_id().is_some() {
+            return Ok(None);
+        }
+        let bootstrap = self.path.parent().and_then(Path::parent)
+            .ok_or("activity trace lacks BootstrapRoot")?;
+        let project = bootstrap.join("project");
+        let snapshot = open_evidence_read_only(&self.database)?.read_cycle_snapshot(&self.cycle)?;
+        project_documents::closeout_observation(&RootContext {
+            bootstrap_root: path_text(bootstrap, "BootstrapRoot")?,
+            project_root: path_text(&project, "ProjectRoot")?,
+            cycle_id: &self.cycle, logical_id: &self.root_logical_id,
+        }, snapshot.records(), snapshot.state(), input)
+    }
+
     fn tool_event(&self, input: &CodexHookInput) -> EntryResult<Option<RawEvidenceInput>> {
         let Some(tool) = input.tool_activity() else { return Ok(None) };
+        let closeout = self.closeout_observation(input)?;
+        let reportable = !self.scope_only || closeout.is_some();
         let key = json!([
             "codex-hook",
             self.cycle,
@@ -541,9 +615,10 @@ impl ActivityTrace {
             "input_hash": Sha256Digest::of_payload(tool.input.to_string().as_bytes()).to_string(),
             "response_hash": tool.response.map(|value| Sha256Digest::of_payload(value.to_string().as_bytes()).to_string()),
             "wait_call": super::delegation_control::wait_call(input),
-            "progress_evidence": if self.scope_only { None } else { input.progress_evidence_identity().map(|hash| hash.to_string()) },
-            "progress_scope": if self.scope_only { None } else { input.progress_evidence_scope().map(|hash| hash.to_string()) },
-            "progress_delivery": if self.scope_only { None } else { input.progress_evidence_delivery().map(|hash| hash.to_string()) },
+            "project_closeout_id": closeout,
+            "progress_evidence": if reportable { input.progress_evidence_identity().map(|hash| hash.to_string()) } else { None },
+            "progress_scope": if reportable { input.progress_evidence_scope().map(|hash| hash.to_string()) } else { None },
+            "progress_delivery": if reportable { input.progress_evidence_delivery().map(|hash| hash.to_string()) } else { None },
         });
         if self.scope_only {
             metadata["actor_status"] = json!("scope_only");
@@ -586,6 +661,8 @@ impl ActivityTrace {
         if input.event_name() == "Interrupt" && self.role != CanonicalRole::Orchestra {
             return Ok(());
         }
+        let closeout = self.closeout_observation(input)?;
+        let reportable = !self.scope_only || closeout.is_some();
         // These received boundaries have no provider delivery ID. Record the request itself,
         // independently of any canonical effect, approval decision, or completed interruption.
         let mut metadata = json!({
@@ -597,7 +674,8 @@ impl ActivityTrace {
             "runtime_agent_id": self.actor.runtime().runtime_agent_id().value(),
             "authority_source_id": self.actor.record_id(), "event": input.event_name(),
             "raw_hash": Sha256Digest::of_payload(input.raw()).to_string(),
-            "progress_evidence": if self.scope_only { None } else { input.progress_evidence_identity().map(|hash| hash.to_string()) },
+            "project_closeout_id": closeout,
+            "progress_evidence": if reportable { input.progress_evidence_identity().map(|hash| hash.to_string()) } else { None },
         });
         if self.scope_only {
             metadata["actor_status"] = json!("scope_only");
@@ -857,7 +935,6 @@ pub(super) fn record_command_sources(
         scope_only: false,
         root_logical_id: context.root_logical_agent_id().to_owned(),
         admission_prompt: None,
-        cycle_state: None,
         report_started_at: None,
     };
     let mut replayed = true;

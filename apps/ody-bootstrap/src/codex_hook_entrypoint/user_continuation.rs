@@ -59,6 +59,13 @@ fn capture_precedes_only_earlier_continuations(
             continue;
         }
         let record = &records[position];
+        if matches!(record.action(), Some(PersistedCycleAction::Control(action))
+            if action.kind() == PersistedControlKind::RootTurnRecovery)
+        {
+            // This already validated, state-neutral bridge carries no newer user decision.
+            // A prompt received during its host read must still supersede that bridge.
+            continue;
+        }
         if !matches!(record.action(), Some(PersistedCycleAction::Control(action))
             if action.kind() == PersistedControlKind::UserContinuation)
         {
@@ -394,7 +401,7 @@ pub(super) fn observe(
             .unwrap_or_else(|error| Some(format!("Actor state verification failed after supplementary input: {error}; existing evidence and approved scope are preserved")))
             .unwrap_or_default();
         Ok(CodexHookResponse::AddUserPromptContext {
-            context: format!("Ody supplementary input is now bound to the current formal turn. The stage, existing approval, and assigned actor remain unchanged; only the current actor may execute product work. Do not reuse commands from the snapshot before binding. Read existing status before the next control execution to obtain the latest head and argv.\n{recovery}"),
+            context: format!("Ody supplementary input is now bound to the current formal turn. The stage, existing approval and delegate are preserved; only the current delegate may execute product work. Input attachment does not mean delegate startup, verification execution or completed return review. Inspect stored returns and execution effects first. Do not reuse commands from the snapshot before attachment; use the existing status query to obtain the latest head and argv before the next control execution.\n{recovery}"),
         })
     } else {
         Ok(CodexHookResponse::AddUserPromptContext {

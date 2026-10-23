@@ -911,7 +911,7 @@ fn case15_unlinked_root_can_report_interruption_before_any_recovery_review() {
         let output = c13_hook(&fixture, json!({"session_id":"session-old","turn_id":"daemon-unlinked-turn",
             "hook_event_name":"Stop","stop_hook_active":repeat}));
         assert!(output.get("decision").is_none(), "{output}");
-        assert!(output["systemMessage"].as_str().unwrap().contains("formal execution turn"));
+        assert!(output["systemMessage"].as_str().unwrap().contains("awaiting execution-authority attachment"));
         assert_eq!(c21_f_bytes(&fixture), before);
     }
     let output = c13_hook(&fixture, json!({"session_id":"session-old","turn_id":"turn-stage4-owner",

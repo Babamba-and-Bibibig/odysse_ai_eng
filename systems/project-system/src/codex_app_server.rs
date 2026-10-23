@@ -25,6 +25,52 @@ pub fn read_turn(thread_id: &str, turn_id: &str) -> CodexActivityReadResult<Vec<
     )
 }
 
+/// Reads the public root work chain without resuming a thread or starting a turn.
+/// Keeps only fields used for identity/continuity; prompt and reasoning bodies are not copied.
+#[cfg(unix)]
+pub fn read_root_turn_history(thread_id: &str, previous_turn: &str) -> CodexActivityReadResult<Value> {
+    let home = std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|v| Path::new(&v).join(".codex")))
+        .ok_or("Codex home is unavailable")?;
+    let response = read_thread_from_socket(&home.join("app-server-control/app-server-control.sock"), thread_id)?;
+    root_turn_history(&response, thread_id, previous_turn)
+}
+
+#[cfg(not(unix))]
+pub fn read_root_turn_history(_thread_id: &str, _previous_turn: &str) -> CodexActivityReadResult<Value> {
+    Err("Codex root continuity requires the local Unix App Server transport".into())
+}
+
+/// Selects original public fields, preserving order and explicit missing fields.
+pub fn root_turn_history(response: &Value, thread_id: &str, previous_turn: &str) -> CodexActivityReadResult<Value> {
+    let thread = &response["thread"];
+    if thread["id"].as_str() != Some(thread_id) { return Err("root history belongs to another thread".into()); }
+    let turns = thread["turns"].as_array().ok_or("root history lacks turns")?;
+    let mut matches = turns.iter().enumerate().filter(|(_, t)| t["id"] == previous_turn);
+    let (start, _) = matches.next().ok_or("root history lacks the current formal turn")?;
+    if matches.next().is_some() { return Err("root history repeats the current formal turn".into()); }
+    let mut selected = serde_json::Map::new();
+    for key in ["id", "sessionId", "parentThreadId", "source", "status", "cwd"] {
+        if let Some(value) = thread.get(key) { selected.insert(key.into(), value.clone()); }
+    }
+    let mut chain = Vec::new();
+    for turn in &turns[start..] {
+        if turn.get("itemsView").is_some_and(|view| view != "full") {
+            return Err("root history requires full turn items, not a display summary".into());
+        }
+        let items = turn["items"].as_array().ok_or("root history lacks loaded turn items")?;
+        let items = items.iter().map(|item| json!({"id":item["id"], "type":item["type"]})).collect::<Vec<_>>();
+        let mut selected_turn = json!({"id":turn["id"], "rootTurnId":turn["rootTurnId"], "status":turn["status"], "items":items});
+        if let Some(view) = turn.get("itemsView") {
+            selected_turn["itemsView"] = view.clone();
+        }
+        chain.push(selected_turn);
+    }
+    selected.insert("turns".into(), Value::Array(chain));
+    Ok(Value::Object(selected))
+}
+
 /// Uses the public Unix WebSocket transport and selects one exact thread and turn.
 /// User messages are retained as admission boundaries alongside visible assistant/web items.
 ///

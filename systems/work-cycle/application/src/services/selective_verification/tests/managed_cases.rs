@@ -189,7 +189,7 @@ fn managed_definition_and_selected_policy_cannot_be_downgraded() {
             begin: "begin".into(),
             end: "end".into(),
         };
-    assert!(validate_selection(&work, &records).unwrap_err().contains("definitions are fixed"));
+    assert!(validate_selection(&work, &records).unwrap_err().contains("definition is fixed by"));
     for raw in
         ["plain work", "{\"schema\":\"unrelated\"}", &serde_json::to_string(&request(2)).unwrap()]
     {

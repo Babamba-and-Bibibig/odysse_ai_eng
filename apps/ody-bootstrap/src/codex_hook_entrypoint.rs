@@ -107,6 +107,7 @@ mod termination;
 #[cfg(test)]
 mod tests;
 mod user_continuation;
+mod root_turn_recovery;
 use terminal::{StopReleaseAuthority, route_stop_boundary};
 use termination::route_cycle_end_request;
 
@@ -2123,6 +2124,17 @@ fn handle_project(
             return Err(format!("{error}\nActivity logging failed: {}", trace_errors.join("; ")).into());
         }
     };
+    // All notices for this delivery share the post-routing closeout projection.
+    // A silent wait/replay must not trigger a display query of its own.
+    let show_state = input.session_start().is_none() && replayed != Some(true)
+        && (input.user_prompt().is_some()
+            || activity_trace::tool_notice(&input, &response, trace.as_ref()).is_some());
+    let display = show_state.then(|| stage_notice::current(args));
+    let closeout = display.as_ref().and_then(|result| result.as_ref().ok())
+        .and_then(|display| display.closeout.as_ref());
+    if let Some(Ok(display)) = &display {
+        response = display.accept_user_closeout(&input, response);
+    }
     if input.is_observation_only() && trace.is_none() {
         response = response.without_notice();
     }
@@ -2152,12 +2164,12 @@ fn handle_project(
         response =
             response.with_notice(format!("{failure}Activity logging failed: {}", trace_errors.join("; ")));
     }
-    if let Some(notice) = activity_trace::tool_notice(&input, &response, trace.as_ref()) {
+    if let Some(notice) = activity_trace::tool_notice_with_closeout(&input, &response, trace.as_ref(), closeout) {
         response = response.with_notice(notice);
     }
     let response = project_documents::recover_output(args, &input, response);
     let response = crate::short_term_memory_entrypoint::after_hook(args, &input, response);
-    let encoded = stage_notice::encode(args, &input, &response, trace.as_ref())?;
+    let encoded = stage_notice::encode(args, &input, &response, display.as_ref())?;
     let progress = trace.as_ref().and_then(|trace| {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
         match trace.prepare_progress_report(&input, &response, replayed, now) {
@@ -2507,20 +2519,11 @@ fn handle_project_response(
                     && project_documents::pending(&document_root, initial_snapshot.records(), input)?.is_some();
                 let needs_root_attachment = !state.is_terminal()
                     && !has_document_closeout
-                    && input.is_pre_tool_use()
+                    && (input.is_pre_tool_use() || input.stop().is_some())
                     && input.observed_runtime_agent_id().is_none()
                     && context.runtime_session_id() == Some(input.runtime_session_id())
                     && root_formal_turn_status_in_records(&input, initial_snapshot.records())
-                        == RootFormalTurnStatus::Casual
-                    && (matches!(&bash_pre_guard, Case4BashPreGuard::BoundMutation)
-                        || known_product_effect
-                        || memory_command.is_some()
-                        || code_command.is_some()
-                        || input.delegated_dispatch().is_some()
-                        || input.tool_activity().is_some_and(|tool| {
-                            use ody_project_system::codex_hook::activity::ToolActivityKind;
-                            tool.kind == ToolActivityKind::TriggerTurn
-                        }));
+                        == RootFormalTurnStatus::Casual;
                 if needs_root_attachment {
                     let attach_root = RootContext {
                         cycle_id: context.cycle_id(),
@@ -2544,6 +2547,21 @@ fn handle_project_response(
                         }
                         // The original protected/delegation owner still rejects an unproven
                         // turn. A failed supplemental read cannot replace that decision.
+                    }
+                    match root_turn_recovery::attach(input, &context, &attach_root) {
+                        Ok(true) if matches!(&bash_pre_guard, Case4BashPreGuard::BoundMutation) => {
+                            // This command was constructed from the preceding head. Let the
+                            // existing admission producer derive its next command from the new one.
+                            return Ok(CodexHookResponse::DenyPreTool {
+                                reason: root_turn_recovery::CONNECTED.into(),
+                            });
+                        }
+                        Err(error) if matches!(&bash_pre_guard, Case4BashPreGuard::BoundMutation) => {
+                            return Ok(CodexHookResponse::DenyPreTool {
+                                reason: format!("{} inspection result: {error}", root_turn_recovery::WAITING),
+                            });
+                        }
+                        _ => {}
                     }
                 }
                 let snapshot = if needs_root_attachment {
@@ -2677,7 +2695,7 @@ fn handle_project_response(
                         CodexHookResponse::DenyPreTool { reason: "Ody memory requires the current formal root and exact workspace/session".to_owned() }
                     });
                 }
-                if !ody_control && let Some(response) = product_effect::managed_execution_gate(input, &snapshot)? {
+                if !ody_control && let Some(response) = product_effect::managed_execution_gate(input, &snapshot, bootstrap_root)? {
                     return Ok(response);
                 }
                 if let Some(response) = product_effect::pre(
@@ -3182,7 +3200,15 @@ fn active_session_notice(args: &[String]) -> EntryResult<CodexHookResponse> {
     {
         return Err("session startup requires exact recovery and compact continuity".into());
     }
-    let status = if let Some(notice) = suspended_cycle_notice(&cycle, state) {
+    let display = stage_notice::for_cycle(&RootContext {
+        cycle_id: context.cycle_id(),
+        bootstrap_root: path_text(roots.bootstrap_root().as_path(), "BootstrapRoot")?,
+        project_root: path_text(roots.project_root().as_path(), "ProjectRoot")?,
+        logical_id: context.root_logical_agent_id(),
+    }, snapshot.records(), state)?;
+    let status = if let Some(notice) = display.startup_closeout(&cycle) {
+        notice
+    } else if let Some(notice) = suspended_cycle_notice(&cycle, state) {
         notice
     } else if state.is_terminal() {
         terminal_cycle_notice(context.database_path(), &RootContext {
@@ -3197,14 +3223,14 @@ fn active_session_notice(args: &[String]) -> EntryResult<CodexHookResponse> {
                 _ => state.attempt().expect("nonterminal cycle has an attempt").stage(),
             };
             format!(
-                "Ody job cycle mode: unfinished job cycle {cycle}, Stage {}. The first actual user input automatically attaches the same job cycle while preserving its existing stage, waits and restrictions.",
+                "Ody job cycle mode: incomplete job cycle {cycle}, Stage {}. Existing approval, stage, delegate and results are preserved. Session startup does not mean execution has resumed. At the next actual tool/Stop boundary, verify and attach the same parent's official recovery lineage; if it cannot be verified, wait for attachment through actual supplementary user input. Review stored returns first; do not arbitrarily create replacement delegates or checks.",
                 stage.number(),
             )
     };
     Ok(CodexHookResponse::Continue.with_notice(stage_notice::with_label(&format!(
         "{status} Task: {}.{pending}",
         cycle_request_summary(snapshot.records()),
-    ), &stage_notice::state_label(state))))
+    ), &display.label)))
 }
 
 fn suspended_cycle_notice(cycle: &str, state: CycleState) -> Option<String> {
@@ -3975,7 +4001,7 @@ pub(crate) fn stored_source_is_formal_turn(
         return true;
     }
     if matches!(record.action(), Some(PersistedCycleAction::Control(action))
-        if action.kind() == PersistedControlKind::UserContinuation)
+        if matches!(action.kind(), PersistedControlKind::UserContinuation | PersistedControlKind::RootTurnRecovery))
     {
         return ody_application::services::control_boundary_service::current_formal_root_record_is_exact(
             records, position,
