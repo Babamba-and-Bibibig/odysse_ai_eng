@@ -1,5 +1,7 @@
 # Ody — English edition
 
+This document guides English-edition prerequisites, installation, starting a task, updates and terms of use. Read it for first use or environment updates; begin the AI’s work procedure with [starter.md](starter.md).
+
 **Source available · Noncommercial only**
 
 Ody connects a Codex development task to its plan, delegated work, review, tests, evidence, and HTML report. This repository is the English source edition. It contains no developer projects, databases, credentials, machine settings, or installation state.
@@ -7,8 +9,8 @@ Ody connects a Codex development task to its plan, delegated work, review, tests
 ## Requirements
 
 - macOS or Linux, Git, Rust/Cargo with Rust 1.88 or newer, a C compiler, Bash, Python 3, and `shasum`.
-- A trusted Codex workspace with the hook events and native multi-agent tools used by [WORKFLOW.md](WORKFLOW.md). Ody requires these capabilities; a successful Rust build does not establish that a different Codex host supports them.
-- Access to the configured agent model. The supplied role instructions use `gpt-6.1-sol` with `high` reasoning. If unavailable, resolve the model setting explicitly instead of silently substituting another model.
+- A trusted Codex workspace with the hook events and native multi-agent tools used by [JOB_CYCLE_FLOW.md](JOB_CYCLE_FLOW.md). Ody requires these capabilities; a successful Rust build does not establish that a different Codex host supports them.
+- Access to the role-specific models and reasoning settings specified in [Delegation](skills/ody_skills/SKILL.md#delegation). Actual creation arguments must follow that contract; report unavailable settings rather than substituting another combination.
 
 The distribution contains source only. `start.command` builds it on your computer; compiled executables, Rust toolchains, databases, and developer settings are never shipped. Native Windows is currently unsupported because the runtime uses Unix filesystem and process APIs. WSL is a Linux environment, but its complete Codex workflow has not been validated.
 
@@ -72,11 +74,13 @@ Ask Codex to read `starter.md` first. Reading that file does not start a job cyc
 job_cycle start) Describe the product task, constraints, and required checks here.
 ```
 
-Review the overall plan. The exact continuation marker is `job_cycle continue)` and applies only to Stage 3 plan approval or correction. Ody keeps working through the report and final delivery once the task is approved. If a blocked cycle requires manual handoff, use `job_cycle restart)` as instructed. To terminate a cycle, the entire message after trimming whitespace must be `job_cycle end)`.
+Review the overall plan. The exact continuation marker is `job_cycle continue)` and applies only to Stage 3 plan approval or correction. Ody keeps working through the report and final delivery once the task is approved. If a blocked cycle requires manual handoff, use `job_cycle restart)` as instructed. To request termination, include the exact contiguous marker `job_cycle end)`; surrounding explanation and follow-up requests remain part of the actual input.
 
-Full authority, role, recovery, and final-delivery rules are in [WORKFLOW.md](WORKFLOW.md). The product you develop belongs in `project/`; Ody's code, reports, and execution records belong to the Ody workspace.
+Full authority, role, recovery, and final-delivery rules are in [JOB_CYCLE_FLOW.md](JOB_CYCLE_FLOW.md), the public counterpart of the original ten-stage guide. Both languages preserve the same rules; developer history and personal work state are excluded. This replaces the former WORKFLOW.md filename. `starter.md` links directly to the new guide. The product you develop belongs in `project/`; Ody's code, reports, and execution records belong to the Ody workspace.
 
 ## Updates and local data
+
+Keep raw evidence and existing installation state within the same language edition. Cross-edition data migration is not provided.
 
 Run these commands in a regular terminal from your edition folder. The updater uses the official repository for the same language without calling an AI model.
 
@@ -91,7 +95,7 @@ The default updates **Ody source and package configuration only**, preserving th
 
 You can update without ending the job cycle. Bound and pending cycles, databases, personal settings, and records are preserved. Local Ody source edits, conflicts, installation drift, another update's locks, or a different language remote stop the update without automatic overwrites. When Ody is already installed, the updater completes any required build before refreshing that installation while retaining its identity. It does not perform a first installation or initialize a project. Rerun the same command after an interruption; keep backups and existing locks. Use `./ody`; `/ody` would name a file at the OS root.
 
-If the tool is missing or an older updater stops and asks you to formally end the bound job cycle, verify that origin is the **official repository for the same language**, then run the latest official updater once with the commands below. The older updater stops before receiving new code, so this entry route is needed. You do not edit existing files or end the cycle. Run these commands from the edition folder:
+If the tool is missing or an older updater rejects the new `JOB_CYCLE_FLOW.md` filename or asks you to formally end the bound job cycle, verify that origin is the **official repository for the same language**, then run the latest official updater once with the commands below. The older updater stops before receiving new code, so this entry route is needed. You do not edit existing files or end the cycle. Run these commands from the edition folder:
 
 ```sh
 git fetch --no-tags origin main &&
@@ -102,7 +106,7 @@ python3 "$ody_bootstrap_file" update
 
 To update Ody documents too, use `python3 "$ody_bootstrap_file" update -ody_doc` as the last command. After success, use `./ody update`. You may remove the one-time `.ody-update.*` file after checking it. Git fetch receives the release commit, but the updater does not apply unselected documents to your working folder.
 
-`distribution/source-manifest.json` identifies the engine source and generated files. [Architecture](ody_doc/00_base_code_structrue.md), [protected behavior](ody_doc/05_read_before_path_that.md), and [current limitations](ody_doc/03_defects_and_cases.md) support independent maintenance.
+`distribution/source-manifest.json` identifies the engine source and generated files. [Architecture](ody_doc/00_base_code_structrue.md), [protected behavior](ody_doc/05_read_before_path_that.md), and [current Cases](ody_doc/03_defects_and_cases.md) support independent maintenance.
 
 ## License
 

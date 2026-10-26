@@ -17,9 +17,13 @@ prepare_directory() {
 [ "$#" -eq 0 ] || fail 'This command takes no arguments. Run start.command from the directory to install.'
 [ ! -L "${BASH_SOURCE[0]}" ] || fail 'Run start.command directly from the installation directory instead of a symbolic link.'
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-for marker in Cargo.toml Cargo.lock starter.md 'WORKFLOW.md' \
+for marker in Cargo.toml Cargo.lock starter.md 'JOB_CYCLE_FLOW.md' \
     apps/ody-bootstrap/Cargo.toml systems/project-system/Cargo.toml \
     skills/link.py skills/ody_skills/SKILL.md; do
+    if [ "$marker" = 'JOB_CYCLE_FLOW.md' ] && \
+        [ ! -e "$root/$marker" ] && [ ! -L "$root/$marker" ]; then
+        marker=WORKFLOW.md
+    fi
     plain_file "$root/$marker" || fail "Required system source file is missing or invalid: $marker"
 done
 for utility in git cargo rustc python3 shasum cc sed od tr; do

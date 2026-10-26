@@ -15,13 +15,20 @@ To add a skill here, place or symlink its complete folder at `skills/<name>/`, w
 python3 skills/link.py
 ```
 
-This creates relative links at `.agents/skills/<name>`. Ody's `start.command` also
+This creates relative links at `.agents/skills/<name>`. The Ody start command also
 runs it after a successful build. Existing entries are preserved; conflicts are
 reported instead of overwritten. Refresh Codex's skill list or open a new session
 if needed. Use the skill by its declared name, for example `$ody-job-cycle`.
 Codex can also select relevant skills from their descriptions.
 
-Ody bundles two separate skills: `ody_skills/` declares `$ody-job-cycle` for ten-stage job cycle operations, and `ody-maintenance-docs/` declares `$ody-maintenance-docs` for detailed Ody Case cleanup, archival, plan consolidation and reference repair. Mandatory startup and closeout remain in `starter.md` and `ender.md`; the maintenance skill manages neither product documentation nor job cycle operation. Other skill folders remain local and are excluded from Ody's public release. The linker only registers folders containing
+Ody bundles two separate skills: `ody_skills/` declares `$ody-job-cycle` for
+ten-stage job cycle operations, and `ody-maintenance-docs/` declares
+`$ody-maintenance-docs` for detailed Ody case cleanup, archival, plan consolidation
+and reference repair. Mandatory session-start and closeout procedures stay in
+`starter.md` and `ender.md`. The maintenance skill does not manage project product
+documentation or operate job cycles.
+Other skill folders remain local and are excluded from Ody's public release.
+The linker only registers folders containing
 `SKILL.md`; it does not run their scripts or introduce another skill loader.
 If `.agents` or `.agents/skills` already links to another directory, the helper
 keeps that arrangement and adds missing links in the configured directory.

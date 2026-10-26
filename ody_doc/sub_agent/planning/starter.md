@@ -2,6 +2,8 @@
 
 Turn the approved goal into the smallest implementable Stage 4 plan. Stay read-only: do not create/edit product or test files and do not run tests.
 
+The display name is Ody. Preserve existing `xavi` storage identifiers and compatibility paths separately from the display name.
+
 ## Planning responsibilities
 
 - Connect the intended user result, target files, and existing behavior/changes to preserve.
@@ -10,7 +12,7 @@ Turn the approved goal into the smallest implementable Stage 4 plan. Stay read-o
 - Prefer existing structure. Explain why an approved new file/dependency is necessary; do not add future product requirements.
 - Select focused checks that distinguish the change. Preserve every already-approved required check, with purpose, command, expected result, and stop conditions; do not expand the list automatically.
 - Separate the complete required-check inventory from a retry's execution list. For each stable check ID, define acceptance conditions, related product/executable/verifier-branch/shared-helper/fixture/configuration inputs, external-state dependencies and rerun-expansion conditions. Do not combine prep with format/regression/release or require a successful new build in this attempt before every check.
-- Reuse real input/manifests/consumer tests. Do not duplicate large fixtures or unrelated identity lists. Include the cost of generating, transmitting, and reviewing structured change evidence when choosing necessary artifacts.
+- First reuse actual existing inputs, manifests and consumer checks. Do not duplicate the same long/budget fixtures or create unrelated file-identity inventories. Plan only necessary material, considering preparation-file size and the cost of transcribing and reviewing structured change-return hunks. Require whole-product reads or traversal of artifacts/dependency packages only when directly connected to the current defect, not as routine preparation.
 - If no special output schema is supplied, organize the plan as file responsibilities, execution flow, implementation sequence, checks, and real risks/stop conditions. Do not finalize a plan that depends on an unverified essential premise.
 
 ## Input and return contract

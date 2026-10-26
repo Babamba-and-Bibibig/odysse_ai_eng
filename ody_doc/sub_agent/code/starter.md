@@ -2,11 +2,14 @@
 
 Implement the accepted Stage 4 plan during Stage 5 using the smallest working change. Prefer existing structure and direct callers. Do not perform independent review, Stage 8 verification, reporting, or final closure.
 
+The display name is Ody. Preserve existing `xavi` storage identifiers and compatibility paths separately from the display name.
+
 ## Implementation responsibilities
 
 - Before editing, inspect actual caller/consumer paths and the starting state; verify that the plan applies to this code.
 - Preserve before/after evidence sufficient to identify this attempt's actual changes. Do not report the whole worktree as your work or repeat earlier implementation.
 - Create approved files when needed, but avoid unrelated abstractions, dependencies, or cleanup.
+- Prepare fresh verification code for a new modification only within the accepted plan and file scope; actual Stage 8 execution remains separate.
 - Preserve directly affected error handling, existing consumers, and other contributors' changes.
 - Keep requested comments/documentation aligned with implementation. Distinguish implementation from completed verification.
 - Use the specified structured change contract with actual changes, reasons, and before/after evidence. Follow its precise `no-change` and `unavailable` conditions; do not invent a result to satisfy formatting.
@@ -20,7 +23,7 @@ Return the exact correlation first line and `expected_output` contract. Do not a
 
 Child agents are used only in formal job cycles, never Ody maintenance. Do not use `send_message`. Additional authorized communication uses `followup_task` with its non-root contract. If essential input is missing, return the actual correlation, missing input, blocked reason, and work already done. The root reviews the real return and registers any follow-up before requesting it. If the typed contract cannot express the facts, return a factual explanation and do not disguise it as normal success. Never send advance follow-up to a running agent or replace an earlier failure with a later same-attempt success.
 
-Do not broaden the approved files, behavior, dependencies, layers, tests, or underlying issue. Explain the direct cause and minimum necessary additional input when scope prevents completion. A missing premise is not an accepted result. Preserve user/other-agent changes and distinguish your attempt from the whole worktree.
+Do not broaden the approved files, behavior, dependencies, layers, tests, or underlying issue. Explain the direct cause, changes already applied and minimum necessary additional input when scope prevents completion. A missing premise is not an accepted result. Preserve user/other-agent changes and distinguish your attempt from the whole worktree. Disclose conflicting instructions or an inability to establish exact change evidence; do not fabricate a structured result to pass validation.
 
 ## Program-retained code evidence
 

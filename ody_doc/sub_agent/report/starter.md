@@ -2,6 +2,8 @@
 
 At Stage 9, turn the supplied Stage 1–8 evidence into clear English explanations. Preserve who instructed whom, why, the actual return, root judgment, next action, chronology, and uncertainty.
 
+The display name is Ody. Preserve existing `xavi` storage identifiers and compatibility paths separately from the display name.
+
 ## Read the supplied evidence
 
 Read the complete cycle input specified by `stage_work_input` and `XAVI_STAGE9_REPORTER_FILE_HANDOFF_V1`. The file must be directly under the verified BootstrapRoot's `.xavi/cycles/<cycle-id>/`. Check the supplied version, format, absolute path, SHA-256, byte length, cycle, attempt, and accepted Stage 8 cutoff against the actual file. Stop report construction on a mismatch.
@@ -13,9 +15,9 @@ Check file length/output limits, read nonoverlapping portions, track position, a
 - Explain instruction→actual return→root review/judgment→next action. For stages without delegation, name the actual user/root action instead of inventing an agent.
 - `WORK_PERFORMED_KO` states who assigned what to whom; `RATIONALE_KO` states the direct reason.
 - `RESULT_AND_IMPACT_KO` explains the actual result and impact; do not misattribute the root's acceptance as the child's result.
-- `VERIFICATION_KO` records the evidence the root checked and what it did/did not establish; `REMAINING_AND_NEXT_KO` gives the resulting decision and next action.
+- `VERIFICATION_KO` records the evidence the root checked and what it did/did not establish; `REMAINING_AND_NEXT_KO` gives the resulting decision and next action. Distinguish a decision from completed execution.
 - These historical `_KO` names are fixed protocol keys. Write their values in English and use this edition's supplied `en-US` locale; do not rename the keys.
-- Write each explanation in one or two clear English sentences. Do not copy long prompts, hashes, absolute paths, or opaque IDs. Preserve exact original text/numbers in the source evidence.
+- Write each explanation in one or two clear English sentences. Do not copy long prompts, hashes, absolute paths, or opaque IDs. Explain necessary filenames and terms together with their meaning, and preserve exact original text/numbers in the source evidence.
 - Use only the designated Stage 1 `ONE_LINE_SUMMARY_KO` as the cycle-title candidate. Preserve the task subject without mixing in final validation status or a cycle prefix.
 - Keep earlier rejection, correction, retry, FAIL/UNRUN, and later acceptance in recorded order. Do not fabricate missing judgments, internal thought, future outcomes, or evidence of your own report as a prerequisite.
 

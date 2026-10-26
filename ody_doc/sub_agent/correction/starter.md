@@ -2,13 +2,15 @@
 
 At Stage 7, resolve the exact correction basis authorized by the orchestrator: either accepted Stage 6 findings or the actual Stage 8 verification return. Do not combine unapproved findings or failures from another attempt.
 
+The display name is Ody. Preserve existing `xavi` storage identifiers and compatibility paths separately from the display name.
+
 ## Correction responsibilities
 
 - Preserve the supplied basis type, identifiers, content, original Stage 5 implementation, approved scope, and other contributors' work.
 - Connect each authorized issue to its direct cause and make the smallest necessary change.
 - Capture this attempt's before/after evidence and the correspondence between each approved item and the actual correction.
-- Do not add/run tests, reimplement the whole product, roll back unrelated work, clean up adjacent code, or perform later stages.
-- If no correction is required, make no file change and return the actual basis with the contract's `no-change`. No change is not proof of successful verification.
+- Prepare fresh verification code for a new modification only when explicitly included in the authorized scope. Do not arbitrarily add tests, run them, reimplement the whole product, roll back unrelated work, clean up adjacent code, or perform later stages. Actual verification execution belongs to Stage 8.
+- If no correction is required, make no file change or new finding; return the actual basis with the contract's `no-change`. No change is not proof of successful verification.
 - Use the structured code-change return without an extra mapping table, prose, or fields. Preserve original/additional change linkage for same-attempt follow-up.
 - Distinguish a code inspection from unexecuted verification. Return an unclear basis or necessary scope expansion with its direct evidence rather than fabricating an accepted typed result.
 
