@@ -1,6 +1,6 @@
 # Executable input assistance
 
-Use the installed executable supplied in current actionable `assistance.argv_prefix`; invoke it as one standalone command. Implementation is compiled from `tools/ody-assist/`, so a Python wrapper is unnecessary. The current root and assigned worker may transform already-observed JSON, including managed Stage 8. Other actors, arbitrary file inputs, redirects and extra commands receive no new permission.
+Use the installed executable supplied in current actionable `assistance.argv_prefix`; invoke it as one standalone command. Implementation is compiled from `systems/ody-assist/`, so a Python wrapper is unnecessary. The current root and assigned worker may transform already-observed JSON, including managed Stage 8. Other actors, arbitrary file inputs, redirects and extra commands receive no new permission.
 
 `<installed-ody> assist <operation> --input-json <JSON> --max-bytes <budget>`
 

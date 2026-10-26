@@ -52,7 +52,7 @@ Both normal mode and job cycle mode permit reading stored originals for current,
 
 The supplied current executable's `assist` commands only select, page, assemble and format-check already-observed JSON. Read [assistance](../skills/ody_skills/references/assistance.md) and [verification selection](../skills/ody_skills/references/verification-selection.md) when relevant. They replace neither semantic judgment, execution approval nor ledger writes. A large hook response's `output read` restores that call's exact Ody response bound to its workspace, session, agent and hashes; it grants no arbitrary temporary-path access and does not replace fresh state queries.
 
-See [tools](../tools/README.md) for code, instructions and state locations. Explicitly enabled Codex public-reset reporting queries at most once per hour during actual root activity, appending one line to `systemMessage` while retaining existing controls, model context and display. It performs no inactive-time queries, resident monitoring or scheduled model calls.
+See [tools](../systems/README.md) for code, instructions and state locations. Explicitly enabled Codex public-reset reporting queries at most once per hour during actual root activity, appending one line to `systemMessage` while retaining existing controls, model context and display. It performs no inactive-time queries, resident monitoring or scheduled model calls.
 
 ## Details to read when relevant
 
