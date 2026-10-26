@@ -97,6 +97,8 @@ You can update without ending the job cycle. Bound and pending cycles, databases
 
 Safe new files and directories listed in the official `distribution/source-manifest.json` automatically enter the update inventory. Adding, renaming or deleting release files does not require changing the updater or running a separate command. Collisions with user-owned paths stop without overwriting them; document options and backup rules still apply.
 
+If the update migrates the older stable-gate contract, close the existing Codex instance and start it again in this folder. The installer checks actual gate→payload entry without mutation, but it cannot replace hook commands cached by a running Codex instance. Installation identity, original user hooks, associations and databases are preserved.
+
 If the tool is missing or an older updater rejects a new release path such as `JOB_CYCLE_FLOW.md` or asks you to formally end the bound job cycle, verify that origin is the **official repository for the same language**, then run the latest official updater once with the commands below. The older updater stops before receiving new code, so this entry route is needed. You do not edit existing files or end the cycle. Run these commands from the edition folder:
 
 ```sh

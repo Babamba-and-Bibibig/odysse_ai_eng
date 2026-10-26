@@ -342,13 +342,15 @@ def finish_install(root, transaction):
         # A partial setup need not yet pass ordinary status validation.
         plan = json.loads(run(root, [str(executable), "hook", "setup-plan", "--repo-root", str(root),
                                     "--installation-id", candidate["installation_id"]]))
-        run(root, [str(executable), "hook", "setup", "--repo-root", str(root),
+        installed = json.loads(run(root, [str(executable), "hook", "setup", "--repo-root", str(root),
                    "--installation-id", candidate["installation_id"],
-                   "--candidate-sha256", plan["candidate_sha256"]])
+                   "--candidate-sha256", plan["candidate_sha256"]]))
         status = installation(root)
         if status["executable_sha256"] != candidate["sha256"]:
             raise ValueError("Could not confirm the installed payload update.")
         atomic(plain(root, "target/release/ody"), executable.read_bytes(), 0o755)
+        if installed.get("fresh_session_required"):
+            print("The hook entry point has been updated. Close the existing Codex instance and start it again in this folder.")
     transaction["phase"] = "complete"
     save(root / transaction["backup"] / "transaction.json", transaction)
     plain(root, STATE + "/pending.json").unlink()
