@@ -186,11 +186,16 @@ def installation(root):
     if sha(executable.read_bytes()) != receipt["executable_sha256"]:
         raise ValueError("The current installed executable hash does not match.")
     status = json.loads(run(root, [str(executable), "hook", "status", "--repo-root", str(root)]))
-    if status.get("bound_cycle_id") or status.get("pending_cycle_id"):
-        raise ValueError("Formally end the attached job cycle before updating.")
-    if not status.get("configured"):
+    # ContextInvalid is reported only after hooks and payload pass integrity checks.
+    # A broken or unfinished cycle must still be able to receive its repair.
+    if not status.get("configured") and status.get("status") != "context_invalid":
         raise ValueError("The Ody installation is inactive or has been modified. Check the existing installation status first.")
-    return status
+    # Compare installation identity across the build, not evolving cycle state.
+    # The installer preserves the latest association under its own mutation lock.
+    return {key: status[key] for key in (
+        "installation_id", "executable_sha256", "installed_hooks_sha256",
+        "stable_gate_sha256", "stable_gate_path",
+    )}
 
 
 def build_candidate(root, work, files, status, old):
@@ -449,7 +454,7 @@ def update(root, *, project_doc=False, ody_doc=False):
         if check_working(root, old, files, project_doc, ody_doc) != changes:
             raise ValueError("Stopped because local files changed during the build.")
         if installation(root) != status:
-            raise ValueError("Stopped because the installation status or job cycle association changed during preparation.")
+            raise ValueError("Stopped because the Ody installation changed during preparation.")
         apply_update(root, work, old_head, new_head, files, changes, candidate)
         print("Ody update complete: " + new_head[:12])
         print("Pre-update file backups: " + str(work.relative_to(root)) + "/before")

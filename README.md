@@ -89,18 +89,18 @@ Run these commands in a regular terminal from your edition folder. The updater u
 
 The default updates **Ody source and package configuration only**, preserving the entire project and Ody documents. `-project_doc` resets only the nine initial project documents; `-ody_doc` resets only release-owned Ody documents, including the README, startup/closeout/workflow instructions, role guides, and skill documents. These options **replace the selected documents with barebone templates**. Additional user documents, product code, and the project's Git repository are preserved. Original files are backed up under `.xavi/updates/<id>/before/`, with the original root Git index in `index.before` beside that directory.
 
-Formally end any attached job cycle and stop Codex and other file editors first. Local Ody source edits, conflicts, or a different language remote stop the update without automatic overwrites. When Ody is already installed, the updater completes any required build before refreshing that installation while retaining its identity. It does not perform a first installation or initialize a project. Rerun the same command after an interruption; keep backups and existing locks. Databases, personal settings, and records are preserved. Use `./ody`; `/ody` would name a file at the OS root.
+You can update without ending the job cycle. Bound and pending cycles, databases, personal settings, and records are preserved. Local Ody source edits, conflicts, installation drift, another update's locks, or a different language remote stop the update without automatic overwrites. When Ody is already installed, the updater completes any required build before refreshing that installation while retaining its identity. It does not perform a first installation or initialize a project. Rerun the same command after an interruption; keep backups and existing locks. Use `./ody`; `/ody` would name a file at the OS root.
 
-For older editions without this tool, verify that origin is the **official repository for the same language**, then bootstrap only the updater from the edition folder instead of running a full `git pull`:
+If the tool is missing or an older updater stops and asks you to formally end the bound job cycle, verify that origin is the **official repository for the same language**, then run the latest official updater once with the commands below. The older updater stops before receiving new code, so this entry route is needed. You do not edit existing files or end the cycle. Run these commands from the edition folder:
 
 ```sh
 git fetch --no-tags origin main &&
 ody_bootstrap_file=$(mktemp ./.ody-update.XXXXXX) &&
-git show origin/main:ody > "$ody_bootstrap_file" &&
+git show FETCH_HEAD:ody > "$ody_bootstrap_file" &&
 python3 "$ody_bootstrap_file" update
 ```
 
-After success, use `./ody update`. You may remove the one-time `.ody-update.*` file after checking it. Git fetch receives the release commit, but the updater does not apply unselected documents to your working folder.
+To update Ody documents too, use `python3 "$ody_bootstrap_file" update -ody_doc` as the last command. After success, use `./ody update`. You may remove the one-time `.ody-update.*` file after checking it. Git fetch receives the release commit, but the updater does not apply unselected documents to your working folder.
 
 `distribution/source-manifest.json` identifies the engine source and generated files. [Architecture](ody_doc/00_base_code_structrue.md), [protected behavior](ody_doc/05_read_before_path_that.md), and [current limitations](ody_doc/03_defects_and_cases.md) support independent maintenance.
 
