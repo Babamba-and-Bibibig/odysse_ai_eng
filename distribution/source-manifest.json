@@ -153,7 +153,7 @@
       "source": "tools/README.md"
     }
   },
-  "engine_source_commit": "0d56fc84ca5a0e5eed2ceb722ff1be95c5869e0d",
+  "engine_source_commit": "b2f3d6f0739271ddaf1436c2efcebeaa02d29053",
   "executable_files": [
     "ody",
     "start.command"
@@ -166,7 +166,7 @@
     "Cargo.toml": "e108eb274ad53fd180ef59853dd966b18ba4dcd3c2eaba00c60e4501c56bfba7",
     "JOB_CYCLE_FLOW.md": "c474807d1773ed4362b444ae150eed918e719cf0301ce2429e8ddab53cd22039",
     "LICENSE": "77833b5fe149e73f38d3d76bf85fd7a9c618c7f86c7578088c9777a1b02d65b7",
-    "README.md": "54e8ec677d576ff858c2b298de0853369b6515751e012e14fed2beaf53a02947",
+    "README.md": "40e54d1ee4c4a30adaae054c202210150c3f2baeae532d1e2a01ae533c47b47b",
     "THIRD_PARTY_NOTICES": "eac3c638f35525b2bad015e23c0b3f86cbeae70ab35d9a5b4bb84b7e7f592e18",
     "apps/ody-bootstrap/Cargo.toml": "7902e98921b68956af8a7da0185e4c31d4834e9a0b6f01e22cd8358cda56f178",
     "apps/ody-bootstrap/src/canonical_cycle_entrypoint.rs": "0e00417dceb1e588a07bc88a5854f1c5da7b260e425dcf55e808e4d9976eb17f",
@@ -272,14 +272,14 @@
     "apps/ody-bootstrap/tests/distribution_report.rs": "5c504183ec5853dc47fe7aeabc930aee89ed3be7a38c4a250c2002dadacb2ae8",
     "apps/xavi-bootstrap/Cargo.toml": "5663ef98f48192a302f8da7bcd405826dc9763e5af40d7dc4de6fe4b4793d1be",
     "ender.md": "1c16d3732bd93d26b9aee46dd5e986aa778b210838b3bd89b55182bb4a957735",
-    "ody": "f69aaa1f7da1f1907c243e2e6f1b635fd844e325f0fcfa53ef11bba0c8dd3b40",
-    "ody_doc/00_base_code_structrue.md": "98667c5752f89a495488950c36c4faf442833c6f537e151d67f147dfd1175672",
+    "ody": "ee7a3ce9cc84ce5497119d07febede8275fafbf5b26fd4311f410156075b396a",
+    "ody_doc/00_base_code_structrue.md": "08eed0fd13e9dd341602d3610904077392f9ea0b414cbb8d6c6e79999d063b9e",
     "ody_doc/01_full_implementation_plan.md": "424d1412eb6abdcf842d49f3e7eae18e2277b5922760d3aac576275b967708c9",
     "ody_doc/02_recent_changes.md": "9a46bc907d439cbdd56597a06e00e6aea2a7406950e82a50e44b829dc5405f00",
     "ody_doc/03_case_history.md": "5961518bcb99bb43b5c6c50e453d8bb3acc7407ccdce935f79e90297260ecbb2",
     "ody_doc/03_defects_and_cases.md": "0daf08987d31df7e068a01b903224bc8108063142f63ea7068f6bf03ca5cd36b",
     "ody_doc/04_next_session_work.md": "710ddc51951698c402e7780e7ebf41938aa8052d9934907935e8ac7757e59bf4",
-    "ody_doc/05_read_before_path_that.md": "16ea7bfae71b751840dc626d0b402b55e8ceb239b21fd5788283afcc5832747d",
+    "ody_doc/05_read_before_path_that.md": "265912e9ee9eb1566277638ce0d5daf56821d325485cfd4aa7edbd8949202c91",
     "ody_doc/sub_agent/code/starter.md": "290385951290df827e9cfe8f928b78d3573e176407d23aaad167b2ca6d0d3b9b",
     "ody_doc/sub_agent/correction/starter.md": "f00e75688f7d100ab494ca1c958ae9135c0bbee4df2813fb165e7e78dbd788c5",
     "ody_doc/sub_agent/orchestra/starter.md": "c0badb6a1eeb54af1be1aa9a2462ed659b497cb3d155896788005a5b754b81c2",
@@ -547,7 +547,7 @@
   "language": "en",
   "language_catalog_sha256": "3883b44d8f9aa6eadfd9b2eb6e8883fbbf00ce4ca82db788d92438512fb32704",
   "language_overrides_sha256": "d88f02ecdd029051447af264b5b96aef41007c8145920498a470ce42b1bca54a",
-  "language_patches_sha256": "87259bb376276605618ec7eb060a83bc55486a8faeb707e89a154dd14106da07",
+  "language_patches_sha256": "a754fdbd52a0c8ddccebc045443db5b5105200eae99a3c5598870bd8c718958c",
   "language_preservations_sha256": "e7d13277e5284ba01c542d8fa847b666dd99d130b10fa7b20b5affa0920a1f58",
   "product": "Ody",
   "schema": 1,
@@ -661,7 +661,7 @@
     "apps/ody-bootstrap/src/verification_entrypoint.rs": "6ee1723bab24bea8bc8bc42ff44f1f534e91752394ee1e6c61acf154d2f3fca2",
     "apps/ody-bootstrap/tests/distribution_report.rs": "f033a73defb021ea472105507a764b6662636932ff0d33e3cef9977a5b94e26a",
     "apps/xavi-bootstrap/Cargo.toml": "5663ef98f48192a302f8da7bcd405826dc9763e5af40d7dc4de6fe4b4793d1be",
-    "ody": "e05d760a565a4b5b40137f5af09bf3daff2d6cb44aeed02565fd544e5d5976f4",
+    "ody": "dc0ffbbf6fd6c35e443b4da80b2c4ad3b57a76e55d34ca7758b800d5f395bbb4",
     "rustfmt.toml": "f74204a6f92aa7422a16ecb2ffe2d5bae0f123b778d08b5db1a398a3c9ca4306",
     "skills/README.md": "f4160025c6bbde6c9bfe3f27373f78362c38ae34b2e1976ed105e38ac198e00f",
     "skills/link.py": "be9aa478187c152b8c6e19c0062a83e43ecaba31fa1a13c81dceca77e241b9fe",
@@ -909,7 +909,7 @@
     "시작.command": "b7efb8f7204a6214c6760cc4d62a2332bde5d8c69f4fbfc90d5f10ce1c538562"
   },
   "source_kind": "reviewed-snapshot",
-  "source_review_sha256": "1b7596ae447c55e2ceb8fd9a156cc7adce811fd877522080118321de16d31c0d",
-  "source_snapshot_sha256": "e36acdc5439e64c9a15d5ed69a0aeb5bcdf7b7ebffb6d9d05761149dae8cb910",
+  "source_review_sha256": "4978ee28c3cc259a06ba8623b8c06a67e6e2e4f7efc335c638f2ff7d7a7057d9",
+  "source_snapshot_sha256": "1745b06f706c7a85ef4f53b9d46b1b94fb054701fdda815998cdd6a7338ad975",
   "version": "0.1.0"
 }

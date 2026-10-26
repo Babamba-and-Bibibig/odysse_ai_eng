@@ -95,7 +95,9 @@ The default updates **Ody source and package configuration only**, preserving th
 
 You can update without ending the job cycle. Bound and pending cycles, databases, personal settings, and records are preserved. Local Ody source edits, conflicts, installation drift, another update's locks, or a different language remote stop the update without automatic overwrites. When Ody is already installed, the updater completes any required build before refreshing that installation while retaining its identity. It does not perform a first installation or initialize a project. Rerun the same command after an interruption; keep backups and existing locks. Use `./ody`; `/ody` would name a file at the OS root.
 
-If the tool is missing or an older updater rejects the new `JOB_CYCLE_FLOW.md` filename or asks you to formally end the bound job cycle, verify that origin is the **official repository for the same language**, then run the latest official updater once with the commands below. The older updater stops before receiving new code, so this entry route is needed. You do not edit existing files or end the cycle. Run these commands from the edition folder:
+Safe new files and directories listed in the official `distribution/source-manifest.json` automatically enter the update inventory. Adding, renaming or deleting release files does not require changing the updater or running a separate command. Collisions with user-owned paths stop without overwriting them; document options and backup rules still apply.
+
+If the tool is missing or an older updater rejects a new release path such as `JOB_CYCLE_FLOW.md` or asks you to formally end the bound job cycle, verify that origin is the **official repository for the same language**, then run the latest official updater once with the commands below. The older updater stops before receiving new code, so this entry route is needed. You do not edit existing files or end the cycle. Run these commands from the edition folder:
 
 ```sh
 git fetch --no-tags origin main &&
