@@ -11,6 +11,9 @@ use ody_domain::canonical_evidence::Sha256Digest;
 type FileResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(test)]
+mod case11_read_tests;
+
 pub(crate) fn path(bootstrap_root: &Path, hash: Sha256Digest) -> PathBuf {
     bootstrap_root.join(".xavi/codex-hooks/delegated-inputs").join(format!("{hash}.txt"))
 }
@@ -25,7 +28,7 @@ pub(crate) fn reference(
         "sha256": hash.to_string(),
         "byte_length": byte_length,
         "shell_command_prefix": project_shell_prefix(bootstrap_root),
-        "read_instruction": "Forward this exact reference object from the tool result without manually copying its hash or paths. Read the entire UTF-8 prompt file in non-overlapping chunks and verify SHA-256 and byte length. Prepend shell_command_prefix to project program commands: the host Bash hook may omit the exec tool's workdir. Read this prompt and common Ody documents by their absolute paths; never apply the project prefix to a BootstrapRoot-relative document path. Official Ody control/capture/seal argv must be invoked as a standalone command without this prefix. Use wc -c, shasum -a 256 and sed for explicit file reads, or pipe cat of the exact allowed file into a processor that reads stdin only. Python file arguments are not classified as read-only. Return only the unread slice and verification result, calculating metadata together in one tool call."
+        "read_instruction": "Forward this exact reference object from the tool result without manually copying its hash or paths. Read the entire UTF-8 prompt file in non-overlapping chunks and verify SHA-256 and byte length. Prepend shell_command_prefix to project program commands: the host Bash hook may omit the exec tool's workdir. Read this prompt and common Ody documents by their absolute paths; never apply the project prefix to a BootstrapRoot-relative document path. Official Ody control/capture/seal argv must be invoked as a standalone command without this prefix. Use wc -c <absolute path>, shasum -a 256 <absolute path>, and sed -n '<first>,<last>p' <absolute path>. Run these readers directly; a Python or other interpreter pipeline is not a managed read-only command, even when it reads stdin only. Compare the returned length and digest in the calling tool's variables. Return only the unread slice and verification result, with an output budget covering their combined size."
     })
 }
 

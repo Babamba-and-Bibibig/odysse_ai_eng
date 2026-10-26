@@ -46,7 +46,7 @@ pub(super) fn retain(
     database: &Path,
     root: &RootContext<'_>,
 ) -> EntryResult<Receipt> {
-    let records = open_evidence_read_only(database)?.read_cycle(root.cycle_id)?;
+    let records = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, root.cycle_id)?.into_records();
     let target =
         identify(input, &records)?.ok_or("Stop has no verified original delegated assignment")?;
     let stop = input.subagent_stop().ok_or("missing actual SubagentStop")?;

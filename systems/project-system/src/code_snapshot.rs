@@ -9,6 +9,9 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path};
 
+#[cfg(test)]
+mod case25_capture_tests;
+
 /// Intent applies to a file's first capture, never to a replacement of retained evidence.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -73,10 +76,10 @@ pub fn capture_before(
         }
         let file = capture(root, &[path.to_owned()])?.remove(0);
         let create = matches!(request, CaptureRequest::Intended(CaptureTarget { intent: CaptureIntent::Create, .. }));
-        if create == file.bytes_hex.is_some() {
+        if create == file.is_present() {
             return Err(format!(
                 "capture intent differs from file state: ProjectRoot={}, path={path}, resolved={}, exists={}; {}",
-                root.display(), root.join(path).display(), file.bytes_hex.is_some(),
+                root.display(), root.join(path).display(), file.is_present(),
                 if create { "create requires an absent file; use modify/delete for an existing file" }
                 else { "modify/delete requires an existing file; check the ProjectRoot-relative path or explicitly use {path,intent:create} for a new file" },
             ).into());

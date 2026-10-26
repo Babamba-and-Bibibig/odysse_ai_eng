@@ -606,7 +606,7 @@ fn case13_other_states_keep_their_operation_after_plain_continuation() {
                 .contains("supplementary input is now bound to the current formal turn")
         );
         let notice = response["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
-        assert!(notice.contains("snapshot"));
+        assert!(notice.contains("Do not reuse commands from the snapshot before attachment"));
         assert!(notice.contains("latest head and argv"));
         assert!(!notice.contains("\"next_operation\""), "do not repeat the full control context");
         assert!(!fixture.canonical.parent().unwrap().join("clarification-candidate.json").exists());

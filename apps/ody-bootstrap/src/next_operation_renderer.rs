@@ -294,6 +294,11 @@ pub(crate) fn render_actionable(
         *format = Some("full".to_owned());
     }
     value["view"] = serde_json::json!("actionable");
+    value["assistance"] = serde_json::json!({
+        "argv_prefix":[context.executable,"assist"],
+        "operations":crate::work_assist::OPERATIONS,
+        "usage":"Use already-observed JSON with --input-json or --input-stdin true and an explicit --max-bytes total output budget. Continue unread pages with both --offset and --sha256 from the previous page. This prepares data only; original argv, source, actor and validators remain authoritative."
+    });
     value["additional_operations"] = serde_json::json!(additional);
     value["details_argv"] = serde_json::json!(details.argv);
     value["details_argv_bindings"] =

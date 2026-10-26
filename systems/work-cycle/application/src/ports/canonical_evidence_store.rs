@@ -727,6 +727,10 @@ fn validate_direct_lineage_with_authority(
         return crate::services::selective_verification::managed::execution::validate_record(record, prior)
             .map_err(|_| lineage_mismatch("invalid verification execution lineage or content"));
     }
+    if crate::services::selective_verification::managed::input_review::is_record(record) {
+        return crate::services::selective_verification::managed::input_review::validate_record(record, prior)
+            .map_err(|_| lineage_mismatch("invalid verification input review lineage or content"));
+    }
     if matches!(record.action(), Some(PersistedCycleAction::Control(action))
         if action.kind() == PersistedControlKind::UserContinuation)
     {
@@ -1625,11 +1629,12 @@ fn reconstruct_pre(
             && candidate.source.kind() == CanonicalSourceKind::InjectionBundle
             && candidate.action.is_none()
     })?;
-    let injection = CompleteDelegatedInjection::decode(injection_record.source.payload()).ok()?;
+    let context = crate::services::selective_verification::validation_context::ValidationContext::new(prior);
+    let injection = context.instruction(injection_record).ok()?;
     if !injection_matches_source(&injection, injection_record.source()) {
         return None;
     }
-    DispatchReservation::new(injection, injection_record.source.record_id())
+    DispatchReservation::new((*injection).clone(), injection_record.source.record_id())
         .ok()?
         .observe_pre_tool_use(pre_record.source.record_id(), action.boundary().clone())
         .ok()
@@ -2188,6 +2193,14 @@ fn validate_control_source(
         return delegation_recovery_service::validate_recovery_source(before, source, &data)
             .map_err(|error| lineage_mismatch(error.0));
     }
+    if kind == PersistedControlKind::VerificationInputReview {
+        if payload != crate::services::code_change_evidence::projection_from_hash(source.payload_hash())
+            || source.stage() != CanonicalStage::Verification || source.role() != CanonicalRole::Orchestra
+            || source.kind() != CanonicalSourceKind::RuntimeBoundary {
+            return Err(lineage_mismatch("input review source differs from its exact root judgment"));
+        }
+        return Ok(());
+    }
     if kind == PersistedControlKind::VerificationExecution {
         // A late actual completion keeps its original Stage 8 identity even if the root
         // has since entered another attempt. The typed receipt validator checks that lineage.
@@ -2207,7 +2220,7 @@ fn validate_control_source(
     }
     let expected = match kind {
         PersistedControlKind::RootTurnRecovery => unreachable!("root turn recovery was validated above"),
-        PersistedControlKind::VerificationExecution => {
+        PersistedControlKind::VerificationExecution | PersistedControlKind::VerificationInputReview => {
             unreachable!("verification execution returned through its typed source validator")
         }
         PersistedControlKind::CodeChangeEvidence => {

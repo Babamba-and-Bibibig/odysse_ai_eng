@@ -19,14 +19,11 @@ fn current_wait(
     database: &Path,
     cycle_id: &str,
 ) -> EntryResult<(NextOperationContract, String, String)> {
-    let contract = NextOperationService::new(
-        ody_evidence_db::CanonicalEvidenceStoreFactory.open_read_only(database)?,
-    )
-    .inspect(cycle_id)?;
+    let contract = NextOperationService::project_snapshot(cycle_id, &ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, cycle_id)?)?;
     if contract.operation() != Some(NextOperation::ResumeClarification) {
         return Err("answer selection requires the current UserClarification wait".into());
     }
-    let records = open_evidence_read_only(database)?.read_cycle(cycle_id)?;
+    let records = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, cycle_id)?.into_records();
     let boundary = resolve_settled_control_suffix(&records)?;
     let head = boundary.physical_head();
     if head.order().get() != contract.snapshot_head_order()
@@ -107,7 +104,7 @@ pub(crate) fn selected_source(
     candidate_sha256: &str,
 ) -> EntryResult<CanonicalSourceEnvelope> {
     require_lower_hex_sha256(candidate_sha256, "clarification candidate digest")?;
-    let records = open_evidence_read_only(database)?.read_cycle(cycle_id)?;
+    let records = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, cycle_id)?.into_records();
     if let Some((position, record)) =
         records.iter().enumerate().find(|(_, record)| record.source().record_id() == record_id)
     {
@@ -207,7 +204,7 @@ pub(super) fn validate_operation_turn(
     {
         return Err("clarification selection requires exact root recovery continuity".into());
     }
-    let records = open_evidence_read_only(context.database_path())?.read_cycle(root.cycle_id)?;
+    let records = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(context.database_path(), root.cycle_id)?.into_records();
     if records.iter().any(|record| record.source().record_id() == source.record_id()) {
         validate_case4_root_turn(context, root, session_id, turn_id)?;
     }

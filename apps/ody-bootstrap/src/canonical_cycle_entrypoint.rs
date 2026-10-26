@@ -6,10 +6,12 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ody_application::ports::canonical_evidence_store::{
-    CanonicalCommitReceipt, CanonicalEvidenceStore, CommitDisposition, StoredCanonicalSource,
+    CanonicalCommitReceipt, CommitDisposition, StoredCanonicalSource,
 };
+#[cfg(test)]
+use ody_application::ports::canonical_evidence_store::CanonicalEvidenceStore;
 use ody_application::services::canonical_evidence_service::{
-    CanonicalEvidenceService, CanonicalPrefixReadService,
+    CanonicalCycleSnapshot, CanonicalEvidenceService, CanonicalPrefixReadService,
 };
 use ody_application::services::close_lifecycle_service::{
     CloseLifecycleService, FinalCloseAppend,
@@ -236,10 +238,10 @@ fn status(args: &[String]) -> CliResult<()> {
         .transpose()?;
     let executable = canonical_executable()?;
     let context = RenderContext { executable: &executable, database, repository_root };
-    let store = ody_evidence_db::CanonicalEvidenceStoreFactory.open_read_only(database)?;
+    let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, cycle_id)?;
     if let Some(known_hash) = known_work_input {
         let mut output = Vec::new();
-        write_status(store, cycle_id, context, actionable, &mut output)?;
+        write_snapshot_status(&snapshot, cycle_id, context, actionable, &mut output)?;
         let mut value: serde_json::Value = serde_json::from_slice(&output)?;
         let prepared = &mut value["next_operation"]["prepared_instruction"];
         if prepared.is_object() {
@@ -258,7 +260,7 @@ fn status(args: &[String]) -> CliResult<()> {
         writeln!(io::stdout().lock(), "{value}")?;
         Ok(())
     } else {
-        write_status(store, cycle_id, context, actionable, &mut io::stdout().lock())
+        write_snapshot_status(&snapshot, cycle_id, context, actionable, &mut io::stdout().lock())
     }
 }
 
@@ -309,9 +311,9 @@ fn prompt(args: &[String]) -> CliResult<()> {
         prompt_sha256: options.required_non_blank("prompt-sha256")?.to_owned(),
         prompt_byte_length: parse_usize(&options, "prompt-byte-length")?,
     };
-    let store = ody_evidence_db::CanonicalEvidenceStoreFactory.open_read_only(database)?;
-    write_exact_prompt(
-        store,
+    let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, cycle_id)?;
+    write_snapshot_prompt(
+        &snapshot,
         cycle_id,
         &expected,
         bootstrap_root.as_deref(),
@@ -330,6 +332,7 @@ struct PromptExpectation {
     prompt_byte_length: usize,
 }
 
+#[cfg(test)]
 fn write_status(
     store: impl CanonicalEvidenceStore + 'static,
     cycle_id: &str,
@@ -337,7 +340,18 @@ fn write_status(
     actionable: bool,
     writer: &mut impl Write,
 ) -> CliResult<()> {
-    let contract = NextOperationService::new(store).inspect(cycle_id)?;
+    let snapshot = CanonicalEvidenceService::new(store).read_cycle_snapshot(cycle_id)?;
+    write_snapshot_status(&snapshot, cycle_id, context, actionable, writer)
+}
+
+fn write_snapshot_status(
+    snapshot: &CanonicalCycleSnapshot,
+    cycle_id: &str,
+    context: RenderContext<'_>,
+    actionable: bool,
+    writer: &mut impl Write,
+) -> CliResult<()> {
+    let contract = NextOperationService::project_snapshot(cycle_id, snapshot)?;
     let contract = if let Some(bootstrap_root) = context.repository_root {
         crate::codex_hook_entrypoint::constrain_next_operation(
             contract,
@@ -380,6 +394,7 @@ fn write_status(
     Ok(())
 }
 
+#[cfg(test)]
 fn write_exact_prompt(
     store: impl CanonicalEvidenceStore + 'static,
     cycle_id: &str,
@@ -388,7 +403,19 @@ fn write_exact_prompt(
     include_fields: bool,
     writer: &mut impl Write,
 ) -> CliResult<()> {
-    let contract = NextOperationService::new(store).inspect(cycle_id)?;
+    let snapshot = CanonicalEvidenceService::new(store).read_cycle_snapshot(cycle_id)?;
+    write_snapshot_prompt(&snapshot, cycle_id, expected, bootstrap_root, include_fields, writer)
+}
+
+fn write_snapshot_prompt(
+    snapshot: &CanonicalCycleSnapshot,
+    cycle_id: &str,
+    expected: &PromptExpectation,
+    bootstrap_root: Option<&Path>,
+    include_fields: bool,
+    writer: &mut impl Write,
+) -> CliResult<()> {
+    let contract = NextOperationService::project_snapshot(cycle_id, snapshot)?;
     let Some(launch) = contract.launch().or_else(|| contract.preparation()) else {
         return Err("stale next-operation contract".into());
     };
@@ -1163,16 +1190,26 @@ fn reserve_dispatch_with(
             check the returned resolved_path, exists and first-before sha256 before editing; \
             preserve the first before across followups and do not rewrite missing evidence")
     } else { cautions };
-    let cautions = if attempt.stage() == CanonicalStage::Review {
+    let cautions = if matches!(attempt.stage(), CanonicalStage::Review | CanonicalStage::Correction) {
         let root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())
             .ok_or("review ProjectRoot has no BootstrapRoot parent")?;
         let executable = crate::project_context::current_executable()?;
         let read = serde_json::json!([executable, "code-evidence", "read", "--repo-root", root,
-            "--record-id", "<evidence_record_id from the implementation return>"]);
+            "--record-id", "<evidence_record_id from the supplied implementation/correction return>"]);
         format!("{cautions}; code_evidence_read_argv={read}; use this supplied absolute executable \
             directly without cd/environment/redirect wrappers or command-name discovery; replace \
             only the evidence record binding from the stored implementation return and append \
             --path <exact changed path> when inspecting actual hunks")
+    } else { cautions };
+    let cautions = if attempt.stage() == CanonicalStage::Correction {
+        let work = ody_application::services::stage_report_evidence_decoder::decode_stage7_work_input_v1(&stage_work_input)?;
+        let id = work.correction_source().return_record_id();
+        let record = prefix.iter().find(|record| record.source().record_id() == id)
+            .ok_or("resolved correction return is missing from the verified prefix")?;
+        let evidence = serde_json::json!({"source":{"record_id":id,
+            "source_ref":record.source().source_ref(),"sha256":record.source().payload_hash().to_string()},
+            "text":std::str::from_utf8(record.source().payload())?});
+        format!("{cautions}; correction_evidence={evidence}; read these exact findings or failed checks and their source before correcting; the current typed correction_source remains the authority")
     } else { cautions };
     let cautions = if attempt.stage() == CanonicalStage::Verification {
         use ody_application::services::control_boundary_service::{
@@ -2475,11 +2512,9 @@ fn final_close_with_input(
 }
 
 fn print_context(database_path: &str, cycle_id: &str) -> CliResult<()> {
-    let evidence = open_read_only_evidence(database_path)?;
-    let records = evidence.read_cycle(cycle_id)?;
-    let authority = ControlBoundaryService::new(open_read_only_evidence(database_path)?)
-        .recovery_authority(cycle_id)?;
-    let root_turn = durable_root_turn(&records, &authority)?;
+    let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database_path, cycle_id)?;
+    let authority = ControlBoundaryService::recovery_authority_from_snapshot(snapshot.records())?;
+    let root_turn = durable_root_turn(snapshot.records(), &authority)?;
     println!(
         "{{\"cycle_id\":{},\"repository_root\":{},\"runtime_session_id\":{},\"root_turn_id\":{},\"root_logical_agent_id\":{}}}",
         json_string(cycle_id),

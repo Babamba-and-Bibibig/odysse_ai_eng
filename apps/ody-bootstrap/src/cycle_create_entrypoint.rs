@@ -10,12 +10,8 @@ type CliResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 pub(crate) fn prepare_empty_cycle(repository_root: &Path, cycle_id: &str) -> CliResult<PathBuf> {
     validate_cycle_id(cycle_id)?;
     let database_path = ensure_cycle_database(repository_root, cycle_id)?;
-    let records =
-        ody_application::services::canonical_evidence_service::CanonicalEvidenceService::new(
-            ody_evidence_db::CanonicalEvidenceStoreFactory.open_read_only(&database_path)?,
-        )
-        .read_cycle(cycle_id)?;
-    if !records.is_empty() {
+    let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(&database_path, cycle_id)?;
+    if !snapshot.records().is_empty() {
         return Err("cycle create only accepts an empty prepared canonical database".into());
     }
     Ok(database_path)

@@ -230,8 +230,11 @@ pub fn executable(root: &Path, program: &str) -> Result<PathBuf> {
     let supplied = Path::new(program);
     let path =
         if supplied.is_absolute() { supplied.to_path_buf() } else { project_path(root, program)? };
-    if !path.is_file() {
-        return Err("verification executable is not a file".into());
+    let metadata = fs::metadata(&path).map_err(|error| format!(
+        "cannot inspect verification executable {}: {error}", path.display(),
+    ))?;
+    if !metadata.is_file() {
+        return Err(format!("verification executable is not a regular file: {}", path.display()).into());
     }
     Ok(path)
 }
@@ -330,7 +333,7 @@ pub fn capture(root: &Path, definition: &Definition) -> Result<Snapshot> {
             &tool,
             &[],
             &[],
-        )?;
+        ).map_err(|error| format!("verification check {:?}: {error}", check.id))?;
     }
     let first = once(root, definition)?;
     if once(root, definition)? != first {

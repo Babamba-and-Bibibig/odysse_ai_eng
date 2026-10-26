@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 /// Program-captured inputs and execution receipts for the explicitly selected v2 contract.
 pub mod managed;
 pub mod result;
+pub(crate) mod validation_context;
+use validation_context::ValidationContext;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, String>;
@@ -26,7 +28,7 @@ const PLAN_SCHEMA: &str = "ody.stage8-work-plan.v1";
 const RESULT_SCHEMA: &str = "ody.stage8-execution.v1";
 
 /// Current root input guidance, shared by dispatch and next-operation.
-pub const INPUT_GUIDANCE: &str = "For program-captured inputs and enforced per-check execution, compose a fresh ody.stage8-work-request.v2 definition and selections from the current task and complete required check list; see ody_doc/verification-reuse.md. Do not supply hashes or copy a stored plan. Use verification prepare for PASS candidates, definition-lock evidence and dispatch_preflight; it grants no execution or host permission, and dispatch recaptures inputs. In current_task identify prerequisite artifacts, their responsible role/stage, actual completion evidence and known host requirements before delegation. Missing preparation returns UNRUN with the exact cause; root may select verification-correction-required to Stage 7 without manufacturing FAIL. A genuine definition change uses verification-plan-revision-required to Stage 2 and fresh Stage 3 approval. Definition version 2 supports immutable typed argument_bindings for canonical attempt IDs/runtime directories, not arbitrary command edits. Review dependencies, callers and external state; environment_sensitive controls reuse, not host permission. Execute only the injected verification run argv with the required host permission; result generates receipt-backed facts. Query unresolved or completed runs, never restart the same reservation. Legacy v1/free-form remains supported only in cycles that have not selected v2; a selected cycle cannot downgrade.";
+pub const INPUT_GUIDANCE: &str = "For program-captured inputs and enforced per-check execution, compose a fresh ody.stage8-work-request.v2 definition and selections from the current task and complete required check list; see ody_doc/verification-reuse.md. Do not supply hashes or copy a stored plan. Use verification prepare for PASS candidates, definition-lock evidence and dispatch_preflight; it grants no execution or host permission, and dispatch recaptures inputs. In current_task identify prerequisite artifacts, their responsible role/stage, actual completion evidence and known host requirements before delegation. Missing preparation returns UNRUN with the exact cause; root may select verification-correction-required to Stage 7 without manufacturing FAIL. A genuine definition change uses verification-plan-revision-required to Stage 2 and fresh Stage 3 approval. Definition version 2 supports immutable typed argument_bindings for canonical attempt IDs/runtime directories, not arbitrary command edits. Review dependencies, callers and external state; environment_sensitive controls reuse, not host permission. Execute only the injected verification run argv with the required host permission; result generates receipt-backed facts. Query unresolved or completed runs, never restart the same reservation. For new user inputs during an assignment or before judgment, the current root reads verification review-inputs for the exact injection and records its explicit impact using --input-json {through, decision: continue-unchanged or change-required, reason}. Do not infer meaning from keywords or change the frozen instruction. Awaiting input review is not a final return, failure, or new attempt. Send only the exact generated notify_current_worker fact notice through followup_task to the still-running worker; it grants no new work. The worker awaits that event without polling and rechecks the original assignment, continuing only unreserved checks after an unchanged review. A changed task preserves original results and requires Stage 2 revision and fresh Stage 3 approval, even if the old task already passed. Review after an actual return serves judgment only and never restarts the worker. Retry a storage append only after typed StaleHead with ConfirmedNoCommit and fresh full validation; unknown effects and started reservations remain query-only. Legacy v1/free-form remains supported only in cycles that have not selected v2; a selected cycle cannot downgrade.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -249,6 +251,8 @@ fn source<'a>(
 }
 
 fn plan(injection: &CompleteDelegatedInjection) -> Result<Option<Work>> {
+    #[cfg(test)]
+    case2_validation_tests::count_plan();
     if !injection.declares_selective_verification_contract() {
         return Ok(None);
     }
@@ -265,7 +269,8 @@ fn plan(injection: &CompleteDelegatedInjection) -> Result<Option<Work>> {
 fn return_injection(
     records: &[StoredCanonicalSource],
     record: &StoredCanonicalSource,
-) -> Result<CompleteDelegatedInjection> {
+) -> Result<std::rc::Rc<CompleteDelegatedInjection>> {
+    let context = ValidationContext::new(records);
     require(
         followup::is_return(record)
             && record.source().stage() == CanonicalStage::Verification
@@ -288,7 +293,7 @@ fn return_injection(
         "return injection cutoff/owner is invalid",
     )?;
     let injection =
-        CompleteDelegatedInjection::decode(owner.source().payload()).map_err(|e| e.to_string())?;
+        context.instruction(owner).map_err(|e| e.to_string())?;
     require(
         injection.cycle_id() == record.source().cycle_id()
             && record.source().runtime().logical_agent_id().value()
@@ -330,15 +335,13 @@ fn changes(records: &[StoredCanonicalSource], after: u64) -> Vec<String> {
 fn observed_matrix(
     records: &[StoredCanonicalSource],
     row: &StoredCanonicalSource,
-) -> Result<Option<Stage8CheckMatrix>> {
+) -> Result<Option<std::rc::Rc<Stage8CheckMatrix>>> {
+    let context = ValidationContext::new(records);
     if row.source().stage() != CanonicalStage::Verification {
         return Ok(None);
     }
     if followup::is_return(row) {
-        return return_injection(records, row)?
-            .decode_stage8_check_matrix_return(row.source().payload())
-            .map(Some)
-            .map_err(|e| e.to_string());
+        return context.matrix(return_injection(records, row)?.as_ref(), row.source().payload()).map(Some);
     }
     let Some(data) = super::runtime_recovery_service::decode(row).map_err(|e| e.to_string())?
     else {
@@ -357,7 +360,7 @@ fn observed_matrix(
         "retained return source identity differs",
     )?;
     let injection =
-        CompleteDelegatedInjection::decode(owner.source().payload()).map_err(|e| e.to_string())?;
+        context.instruction(owner).map_err(|e| e.to_string())?;
     require(
         injection.cycle_id() == row.source().cycle_id(),
         "retained return crosses cycle scope",
@@ -368,10 +371,7 @@ fn observed_matrix(
             == proof.final_hash,
         "retained final differs from its recorded hash",
     )?;
-    injection
-        .decode_stage8_check_matrix_return(&body.final_payload)
-        .map(Some)
-        .map_err(|e| e.to_string())
+    context.matrix(&injection, &body.final_payload).map(Some)
 }
 
 fn reuse_blockers(records: &[StoredCanonicalSource], after: u64, check_id: &str) -> Vec<Value> {
@@ -396,6 +396,7 @@ fn reuse_blockers(records: &[StoredCanonicalSource], after: u64, check_id: &str)
 }
 
 fn validate_selection(work: &Work, records: &[StoredCanonicalSource]) -> Result<()> {
+    let context = ValidationContext::new(records);
     shape(work)?;
     let approval = latest(records, CanonicalSourceKind::UserApproval)?;
     // Once execution may have started, keep the entire required set under this approval.
@@ -403,7 +404,7 @@ fn validate_selection(work: &Work, records: &[StoredCanonicalSource]) -> Result<
     for record in
         records.iter().rev().filter(|r| r.source().kind() == CanonicalSourceKind::InjectionBundle)
     {
-        let injection = CompleteDelegatedInjection::decode(record.source().payload())
+        let injection = context.instruction(record)
             .map_err(|e| e.to_string())?;
         if injection.approval_evidence_record_id() == approval.source().record_id()
             && records.iter().any(|r| {
@@ -414,7 +415,7 @@ fn validate_selection(work: &Work, records: &[StoredCanonicalSource]) -> Result<
                         Some(PersistedCycleAction::DelegatedDispatch(action))
                         if action.boundary().phase() == DelegatedDispatchPhase::PreToolUse))
             })
-            && let Some(previous) = plan(&injection)?
+            && let Some(previous) = context.plan(&injection)?
         {
             require(
                 work.checks.iter().map(|c| &c.id).collect::<BTreeSet<_>>()
@@ -429,8 +430,13 @@ fn validate_selection(work: &Work, records: &[StoredCanonicalSource]) -> Result<
 }
 
 fn validate_adoptions(work: &Work, records: &[StoredCanonicalSource]) -> Result<()> {
+    validate_adoption_checks(&work.checks, records)
+}
+
+fn validate_adoption_checks(checks: &[Check], records: &[StoredCanonicalSource]) -> Result<()> {
+    let context = ValidationContext::new(records);
     let approval = latest(records, CanonicalSourceKind::UserApproval)?;
-    for check in &work.checks {
+    for check in checks {
         let Action::Adopt { source: reference } = &check.action else { continue };
         require(
             !check.environment_sensitive,
@@ -443,11 +449,11 @@ fn validate_adoptions(work: &Work, records: &[StoredCanonicalSource]) -> Result<
                 && injection.cycle_id() == approval.source().cycle_id(),
             "PASS reuse crosses cycle or approval scope",
         )?;
-        let original = plan(&injection)?.ok_or("historical PASS has no per-check input contract; preserve it but do not automatically adopt it")?;
-        let matrix = injection
-            .decode_stage8_check_matrix_return(origin.source().payload())
+        let original = context.plan(&injection)?.ok_or("historical PASS has no per-check input contract; preserve it but do not automatically adopt it")?;
+        let matrix = context
+            .matrix(&injection, origin.source().payload())
             .map_err(|e| e.to_string())?;
-        validate_matrix(&original, &matrix)?;
+        context.report_summary(&injection, &matrix)?;
         // A corrected explanation may be the direct source, but not a same-attempt rerun
         // that hid an earlier failed item while leaving another item FAIL.
         for earlier in records.iter().filter(|r| {
@@ -514,6 +520,7 @@ fn validate_adoptions(work: &Work, records: &[StoredCanonicalSource]) -> Result<
 
 /// Checks caller input before protected dispatch starts. Legacy bytes are not transformed.
 pub fn preflight(text: &str, records: &[StoredCanonicalSource]) -> Result<()> {
+    let _context = ValidationContext::new(records);
     require(!managed::selected(records) || managed::is_managed(text),
         "this job cycle selected managed verification; submit its v2 contract")?;
     if let Some(work) = decode(text)? {
@@ -559,6 +566,7 @@ pub fn validate_injection(
     injection: &CompleteDelegatedInjection,
     records: &[StoredCanonicalSource],
 ) -> Result<()> {
+    let context = ValidationContext::new(records);
     if injection.attempt().stage() == CanonicalStage::Verification {
         require(!managed::selected(records) || managed::is_managed(injection.stage_work_input()),
             "a stored managed policy cannot be disabled by another input format")?;
@@ -568,7 +576,7 @@ pub fn validate_injection(
             || injection.declares_selective_verification_contract(),
         "explicit selective work input lacks its declared return contract",
     )?;
-    let Some(work) = plan(injection)? else { return Ok(()) };
+    let Some(work) = context.plan(injection)? else { return Ok(()) };
     let binding = work.binding.as_ref().ok_or("plan binding is absent")?;
     require(
         binding.cycle_id == injection.cycle_id()
@@ -592,6 +600,8 @@ fn validate_matrix(
     work: &Work,
     matrix: &Stage8CheckMatrix,
 ) -> Result<ody_domain::canonical_delegation::Stage8ExecutionSummary> {
+    #[cfg(test)]
+    managed::rereview_cost_tests::count_report_validation();
     require(
         matrix.rows().len() == work.checks.len()
             && work
@@ -721,20 +731,22 @@ pub fn validate_return_with_records(
     payload: &[u8],
     records: &[StoredCanonicalSource],
 ) -> Result<Stage8CheckMatrix> {
-    let matrix = injection.decode_stage8_check_matrix_return(payload).map_err(|e| e.to_string())?;
-    if let Some(work) = plan(injection)? {
-        let summary = validate_matrix(&work, &matrix)?;
+    let context = ValidationContext::new(records);
+    let matrix = context.matrix(injection, payload).map_err(|e| e.to_string())?;
+    if let Some(work) = context.plan(injection)? {
+        let summary = context.report_summary(injection, &matrix)?;
         if work.managed.is_some() {
             require(!records.is_empty(), "managed results require canonical execution evidence")?;
             managed::execution::validate_matrix_receipts(injection, &matrix, records)?;
         }
-        return matrix.with_execution_summary(summary).map_err(|e| e.to_string());
+        return (*matrix).clone().with_execution_summary(summary).map_err(|e| e.to_string());
     }
-    Ok(matrix)
+    Ok((*matrix).clone())
 }
 
 /// Read-only current check view; no historical instruction body or nested adoption is emitted.
 pub fn current_view(records: &[StoredCanonicalSource]) -> Result<Option<Value>> {
+    let context = ValidationContext::new(records);
     let Some(owner) = records.iter().rev().find(|r| {
         r.source().kind() == CanonicalSourceKind::InjectionBundle
             && r.source().stage() == CanonicalStage::Verification
@@ -742,8 +754,8 @@ pub fn current_view(records: &[StoredCanonicalSource]) -> Result<Option<Value>> 
         return Ok(None);
     };
     let injection =
-        CompleteDelegatedInjection::decode(owner.source().payload()).map_err(|e| e.to_string())?;
-    let Some(work) = plan(&injection)? else { return Ok(None) };
+        context.instruction(owner).map_err(|e| e.to_string())?;
+    let Some(work) = context.plan(&injection)? else { return Ok(None) };
     // Include interruption/Pre links as well as both return formats. The existing selector
     // follows explicit successor links; neither row order nor a raw RuntimeBoundary is authority.
     let lineage = records
@@ -770,12 +782,25 @@ pub fn current_view(records: &[StoredCanonicalSource]) -> Result<Option<Value>> 
             "changes_to_review":changed,"reuse_blocked_by":blocked,"acceptance":check.acceptance,"inputs":check.inputs,
             "environment_sensitive":check.environment_sensitive})
     }).collect::<Vec<_>>();
+    let current_assignment = records.last().is_some_and(|r| r.after_state() == injection.state_fingerprint())
+        && records.iter().rev().find(|r| r.source().kind() == CanonicalSourceKind::InjectionBundle)
+            .is_some_and(|r| r.source().record_id() == owner.source().record_id());
+    let input_review = if work.managed.is_some() && current_assignment {
+        let mut view = managed::input_review::view(&injection, records)?;
+        if let Some(pending) = view["pending"].as_array_mut() {
+            for input in pending { input.as_object_mut().unwrap().remove("original_input"); }
+        }
+        Some(view)
+    } else { None };
     Ok(Some(
         json!({"schema":"ody.current-verification.v1","instruction_record_id":owner.source().record_id(),
         "return_record_id":latest_return.map(|r| r.source().record_id()),"checks":checks,
-        "validation_error":validation_error,"input_guidance":INPUT_GUIDANCE}),
+        "validation_error":validation_error,"input_guidance":INPUT_GUIDANCE,"input_review":input_review}),
     ))
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) mod case2_validation_tests;

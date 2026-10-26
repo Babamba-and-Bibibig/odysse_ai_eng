@@ -13,6 +13,9 @@ mod project_profile_entrypoint;
 mod project_report_entrypoint;
 mod short_term_memory_entrypoint;
 mod verification_entrypoint;
+mod retained_output;
+#[path = "../../../tools/ody-assist/mod.rs"]
+mod work_assist;
 
 use std::env;
 use std::error::Error;
@@ -48,6 +51,12 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     }
     if args.first().is_some_and(|value| value == "trace") {
         return run_trace(&args[1..]);
+    }
+    if args.first().is_some_and(|value| value == "assist") {
+        return work_assist::run(&args[1..]);
+    }
+    if args.first().is_some_and(|value| value == "output") {
+        return retained_output::run(&args[1..]);
     }
     if args.first().is_some_and(|value| value == "hook") {
         return codex_hook_entrypoint::run(&args[1..], &invoked_as);
@@ -87,7 +96,7 @@ pub(crate) fn is_help_request(args: &[String]) -> bool {
     let flag = |value: &str| matches!(value, "help" | "--help" | "-h");
     match args {
         [value] => flag(value),
-        [group, value] => matches!(group.as_str(), "cycle" | "memory" | "hook" | "report" | "project" | "trace" | "project-docs" | "verification") && flag(value),
+        [group, value] => matches!(group.as_str(), "cycle" | "memory" | "hook" | "report" | "project" | "trace" | "project-docs" | "verification" | "assist" | "output") && flag(value),
         [group, command, value] => group == "memory" && matches!(command.as_str(), "save" | "list" | "read") && flag(value),
         _ => false,
     }
@@ -207,6 +216,8 @@ fn print_help() {
          \n    --snapshot-head-hash <64hex> --dispatch-id <id> --injection-record-id <id>\
          \n    --prompt-sha256 <64hex> --prompt-byte-length <n> [--repo-root <BootstrapRoot>] [--format reference|fields]\
          \n    fields prints verified prompt fields as JSON. The default prints a file reference with --repo-root, or exact bytes without it.\
+         \n  assist page|select|delegation|commands|verification|definition|diagnostic|case-append (--input-json <observed-data> | --input-stdin true) --max-bytes <total-output-budget> [--offset <UTF-8-byte-offset> --sha256 <original-hash>]\
+         \n  output read --repo-root <BootstrapRoot> --id <supplied-reference> --max-bytes <total-output-budget> [--offset <UTF-8-byte-offset> --sha256 <original-hash>]\
          \n  trace list --cycle-id <id> [--db <path>]\
          \n  trace show --cycle-id <id> --event-id <id> [--db <path>]"
     );

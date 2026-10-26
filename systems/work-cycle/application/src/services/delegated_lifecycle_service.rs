@@ -49,6 +49,9 @@ pub mod initial_review;
 pub mod return_ingestion;
 pub mod review_context;
 
+#[cfg(test)]
+mod case2_prefix_tests;
+
 /// Durable delegated phase reconstructed by the application persistence gate.
 #[derive(Debug, PartialEq, Eq)]
 pub enum DurableDelegatedLifecycleView {
@@ -348,24 +351,7 @@ impl DelegatedLifecycleService {
         injection_id: &str,
     ) -> DelegatedLifecycleResult<&'a StoredCanonicalSource> {
         let validated = validate_records(records)?;
-        let bound = match validated.view(validated.final_state)? {
-            DurableDelegatedLifecycleView::RuntimeBound(bound) => bound,
-            DurableDelegatedLifecycleView::FollowupPending(pending)
-                if pending.pre().is_some() && !pending.post_failed() =>
-            {
-                pending.bound().clone()
-            }
-            _ => return Err(DelegatedLifecycleError::InvalidSource(
-                "code evidence requires the currently executing delegate",
-            )),
-        };
-        if bound.reservation().injection_record_id() != injection_id {
-            return Err(DelegatedLifecycleError::InvalidSource(
-                "code evidence selected another instruction",
-            ));
-        }
-        records.iter().find(|row| row.source().record_id() == bound.binding_record_id())
-            .ok_or(DelegatedLifecycleError::InvalidSource("code evidence binding is missing"))
+        executing_binding_from_validated(records, &validated, injection_id)
     }
 
     /// Exact evidence files declared by verified Stage 8 instructions in this cycle.
@@ -1257,6 +1243,52 @@ impl ValidatedDelegatedStream {
     }
 }
 
+/// Proof of the completed delegated prefix, constructed only inside its ordered validator.
+/// The current row has not been admitted and cannot manufacture this capability.
+pub(crate) struct ValidatedDelegatedPrefix<'a> {
+    records: &'a [StoredCanonicalSource],
+    stream: ValidatedDelegatedStream,
+}
+
+impl<'a> ValidatedDelegatedPrefix<'a> {
+    pub(crate) fn records(&self) -> &'a [StoredCanonicalSource] { self.records }
+
+    pub(crate) fn executing_binding(&self, injection_id: &str) -> DelegatedLifecycleResult<&'a StoredCanonicalSource> {
+        // Initial-review replacement selection has the same historical cutoff as the old full
+        // projection. It is resolved only when this receipt actually requires a current actor.
+        let stream = ValidatedDelegatedStream {
+            replaced_injections: initial_review::replaced_injection_ids(self.records)?,
+            ..self.stream.clone()
+        };
+        executing_binding_from_validated(self.records, &stream, injection_id)
+    }
+}
+
+fn executing_binding_from_validated<'a>(
+    records: &'a [StoredCanonicalSource],
+    validated: &ValidatedDelegatedStream,
+    injection_id: &str,
+) -> DelegatedLifecycleResult<&'a StoredCanonicalSource> {
+    let bound = match validated.view(validated.final_state)? {
+        DurableDelegatedLifecycleView::RuntimeBound(bound) => bound,
+        DurableDelegatedLifecycleView::FollowupPending(pending)
+            if pending.pre().is_some() && !pending.post_failed() =>
+        {
+            pending.bound().clone()
+        }
+        _ => return Err(DelegatedLifecycleError::InvalidSource(
+            "code evidence requires the currently executing delegate",
+        )),
+    };
+    if bound.reservation().injection_record_id() != injection_id {
+        return Err(DelegatedLifecycleError::InvalidSource(
+            "code evidence selected another instruction",
+        ));
+    }
+    records.iter().find(|row| row.source().record_id() == bound.binding_record_id())
+        .ok_or(DelegatedLifecycleError::InvalidSource("code evidence binding is missing"))
+}
+
 #[derive(Default)]
 struct DelegatedValidationMemo {
     depth: usize,
@@ -1267,6 +1299,7 @@ struct DelegatedValidationMemo {
     recovery_authorities: Vec<((usize, usize), RecoveryAuthority)>,
     code_evidence_validations: Vec<(usize, usize)>,
     decoded_code_evidence: Vec<(usize, Rc<super::code_change_evidence::Evidence>)>,
+    verification: Rc<std::cell::RefCell<super::selective_verification::validation_context::VerificationMemo>>,
     #[cfg(test)]
     evaluation_counts: (usize, usize),
     #[cfg(test)]
@@ -1286,6 +1319,19 @@ pub(crate) struct DelegatedValidationMemoFrame<'a> {
 }
 
 impl<'a> DelegatedValidationMemoFrame<'a> {
+    pub(crate) fn verification_storage(&self) -> (
+        (usize, usize),
+        Rc<std::cell::RefCell<super::selective_verification::validation_context::VerificationMemo>>,
+    ) {
+        if !self.cacheable {
+            return (self.key, Rc::default());
+        }
+        DELEGATED_VALIDATION_MEMO.with(|memo| {
+            let memo = memo.borrow();
+            (memo.snapshot, Rc::clone(&memo.verification))
+        })
+    }
+
     /// Reuse decoded bytes only while the owning immutable root snapshot is borrowed.
     /// A candidate/independent allocation and a failed decode are never retained.
     pub(super) fn decoded_code_evidence<E>(
@@ -1529,8 +1575,22 @@ fn validate_records_uncached(
             super::code_change_evidence::validate_record(record, &records[..position])
                 .map_err(|_| DelegatedLifecycleError::PersistedLifecycleInvalid("invalid program code evidence"))?;
         }
+        if super::selective_verification::managed::input_review::is_record(record) {
+            super::selective_verification::managed::input_review::validate_record(record, &records[..position])
+                .map_err(|_| DelegatedLifecycleError::PersistedLifecycleInvalid("invalid verification input review"))?;
+        }
         if super::selective_verification::managed::execution::is_record(record) {
-            super::selective_verification::managed::execution::validate_record(record, &records[..position])
+            let prefix = ValidatedDelegatedPrefix {
+                records: &records[..position],
+                stream: ValidatedDelegatedStream {
+                    final_state: state, last_order, replaced_injections: Vec::new(),
+                    reservations: Rc::clone(&reservations), pre_observations: Rc::clone(&pre_observations),
+                    runtime_starts: Rc::clone(&runtime_starts), early_stops: Rc::clone(&early_stops),
+                    pending_dispatches: Rc::clone(&pending_dispatches), bindings: Rc::clone(&bindings),
+                    results: Rc::clone(&results), followups: Rc::clone(&followups),
+                },
+            };
+            super::selective_verification::managed::execution::validate_record_from_prefix(record, &prefix)
                 .map_err(|_| DelegatedLifecycleError::PersistedLifecycleInvalid("invalid managed verification execution"))?;
         }
         if super::runtime_recovery_service::decode(record)
@@ -2416,11 +2476,6 @@ pub(crate) fn validate_accepted_stage9_reporter(
             "accepted Stage 9 reporter has ambiguous accepted Stage 8 judgments",
         ));
     }
-    let Some(PersistedCycleAction::Judgment(stage8_action)) = stage8_judgment.action() else {
-        return Err(DelegatedLifecycleError::PersistedLifecycleInvalid(
-            "accepted Stage 8 judgment action is missing",
-        ));
-    };
     let stage8_return_record_id =
         stage8_judgment.source().related_source_record_ids().first().ok_or(
             DelegatedLifecycleError::PersistedLifecycleInvalid(
@@ -2435,7 +2490,7 @@ pub(crate) fn validate_accepted_stage9_reporter(
             "accepted Stage 8 judgment has no replayed exact raw return",
         ))?;
     let stage8_outcome =
-        validate_typed_stage8_judgment(stage8_result, stage8_action.kind(), stage8_action.next(), records)?;
+        validate_accepted_stage8_judgment(stage8_result, stage8_judgment, records)?;
     if stage8_outcome != Stage8CheckMatrixOutcome::Pass {
         return Err(DelegatedLifecycleError::PersistedLifecycleInvalid(
             "accepted Stage 9 reporter does not descend from an exact Stage 8 PASS matrix",
@@ -2529,7 +2584,8 @@ fn collect_injection(
     prior_records: &[StoredCanonicalSource],
     reservations: &mut Vec<DispatchReservation>,
 ) -> DelegatedLifecycleResult<()> {
-    let injection = CompleteDelegatedInjection::decode(record.source().payload())?;
+    let context = super::selective_verification::validation_context::ValidationContext::new(prior_records);
+    let injection = context.instruction(record)?;
     if !injection.attempt().matches_state(state)
         || injection.state_fingerprint() != CycleStateFingerprint::of(state)
     {
@@ -2544,7 +2600,7 @@ fn collect_injection(
         injection.logical_agent_id(),
         prior_records,
     )?;
-    reservations.push(DispatchReservation::new(injection, record.source().record_id())?);
+    reservations.push(DispatchReservation::new((*injection).clone(), record.source().record_id())?);
     Ok(())
 }
 
@@ -3925,6 +3981,19 @@ mod c15_2_tests {
     }
 }
 
+pub(super) fn validate_accepted_stage8_judgment(
+    result: &ResultReceivedUnjudged,
+    judgment: &StoredCanonicalSource,
+    records: &[StoredCanonicalSource],
+) -> DelegatedLifecycleResult<Stage8CheckMatrixOutcome> {
+    let Some(PersistedCycleAction::Judgment(action)) = judgment.action() else {
+        return Err(DelegatedLifecycleError::PersistedLifecycleInvalid("accepted judgment absent"));
+    };
+    let position = records.iter().position(|r| r == judgment).ok_or(
+        DelegatedLifecycleError::PersistedLifecycleInvalid("accepted judgment is not in this canonical stream"))?;
+    validate_typed_stage8_judgment(result, action.kind(), action.next(), &records[..position])
+}
+
 fn validate_typed_stage8_judgment(
     result: &ResultReceivedUnjudged,
     kind: JudgmentKind,
@@ -3938,7 +4007,7 @@ fn validate_typed_stage8_judgment(
         )
     })?;
     let outcome = matrix.outcome();
-    if !prospective_stage8_pair_is_valid(outcome, kind, next) {
+    if !stage8_pair_with_input_review(result.bound().reservation().injection(), records, outcome, kind, next)? {
         return Err(DelegatedLifecycleError::LifecycleConflict(
             "Stage 8 judgment pair does not match the derived check-matrix outcome",
         ));
@@ -3947,6 +4016,20 @@ fn validate_typed_stage8_judgment(
 }
 
 fn validate_prospective_stage8_judgment(
+    result: &ResultReceivedUnjudged,
+    kind: JudgmentKind,
+    next: NextDecision,
+    records: &[StoredCanonicalSource],
+) -> DelegatedLifecycleResult<()> {
+    if super::selective_verification::managed::is_managed(result.bound().reservation().injection().stage_work_input()) {
+        super::selective_verification::managed::input_review::require_reviewed(
+            result.bound().reservation().injection(), records)
+            .map_err(|_| DelegatedLifecycleError::LifecycleConflict("current root must review new inputs before a new judgment, including legacy receipts"))?;
+    }
+    validate_recorded_stage8_judgment(result, kind, next, records)
+}
+
+fn validate_recorded_stage8_judgment(
     result: &ResultReceivedUnjudged,
     kind: JudgmentKind,
     next: NextDecision,
@@ -3972,7 +4055,7 @@ fn validate_prospective_stage8_judgment(
             ))
         };
     };
-    if prospective_stage8_pair_is_valid(matrix.outcome(), kind, next) {
+    if stage8_pair_with_input_review(injection, records, matrix.outcome(), kind, next)? {
         Ok(())
     } else {
         Err(DelegatedLifecycleError::LifecycleConflict(
@@ -4015,7 +4098,32 @@ fn validate_persisted_typed_judgment_mutation(
         }
         return Ok(());
     }
-    validate_prospective_stage8_judgment(result, kind, next, records)
+    validate_recorded_stage8_judgment(result, kind, next, records)
+}
+
+pub(super) fn stage8_pair_with_input_review(
+    injection: &CompleteDelegatedInjection,
+    records: &[StoredCanonicalSource],
+    outcome: Stage8CheckMatrixOutcome,
+    kind: JudgmentKind,
+    next: NextDecision,
+) -> DelegatedLifecycleResult<bool> {
+    if super::selective_verification::managed::execution::uses_input_review(injection, records)
+        .map_err(|_| DelegatedLifecycleError::LifecycleConflict("invalid execution receipt"))?
+    {
+        super::selective_verification::managed::input_review::require_reviewed(injection, records)
+            .map_err(|_| DelegatedLifecycleError::LifecycleConflict("current root must review new inputs before judging this return"))?;
+    }
+    if super::selective_verification::managed::is_managed(injection.stage_work_input())
+        && super::selective_verification::managed::input_review::changed(injection, records)
+            .map_err(|_| DelegatedLifecycleError::LifecycleConflict("invalid input impact review"))?
+    {
+        // An explicit changed task needs a new approved plan even if all old-task checks
+        // had already passed. Preserve that PASS rather than inventing FAIL or rerunning it.
+        return Ok(kind == JudgmentKind::VerificationPlanRevisionRequired
+            && next == NextDecision::Enter(CanonicalStage::OrchestraPlan));
+    }
+    Ok(prospective_stage8_pair_is_valid(outcome, kind, next))
 }
 
 const fn prospective_stage8_pair_is_valid(
@@ -4562,7 +4670,7 @@ fn validate_persisted_delegated_judgment(
     })?;
     if reservation.injection().stage_code_change_contract_version()
         == Some(ody_domain::project_report::StageCodeChangeVersion::V3)
-        || reservation.injection().declares_selective_verification_contract() {
+    {
         validate_typed_judgment_with_evidence(result, action.kind(), action.next(), prior)?;
     }
     let delegated_stage = reservation.injection().attempt().stage();

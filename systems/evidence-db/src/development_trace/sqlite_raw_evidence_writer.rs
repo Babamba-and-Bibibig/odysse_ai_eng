@@ -1,7 +1,13 @@
 //! Short rollback-journal transactions using the existing development-trace row contract.
 
 use super::sqlite_raw_evidence_reader::{
-    validate_no_sidecars, validate_schema, validate_storage_preflight,
+    SHOW_CYCLE_EVENT_SQL, row_to_record, validate_no_sidecars, validate_schema,
+    validate_storage_preflight,
+};
+use ody_application::ports::raw_evidence_writer::{RawEvidenceWriteResult, RawEvidenceWriter};
+use ody_domain::{
+    canonical_evidence::Sha256Digest,
+    raw_evidence::{RawEvidenceAppend, RawEvidenceInput, RawEvidenceRecord},
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 #[cfg(unix)]
@@ -9,12 +15,8 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::{
     fs::OpenOptions,
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard},
     time::Duration,
-};
-use ody_application::ports::raw_evidence_writer::{RawEvidenceWriteResult, RawEvidenceWriter};
-use ody_domain::{
-    canonical_evidence::Sha256Digest,
-    raw_evidence::{RawEvidenceAppend, RawEvidenceInput},
 };
 
 const SCHEMA: &str = "CREATE TABLE development_trace_entries (
@@ -24,13 +26,29 @@ const SCHEMA: &str = "CREATE TABLE development_trace_entries (
     content_hash TEXT, created_at TEXT NOT NULL
 );";
 
-/// Opens a new connection for each append and closes it before a reader consumes the result.
+const QUERY_INDEXES: &str = "
+    CREATE INDEX IF NOT EXISTS development_trace_cycle_order
+        ON development_trace_entries(cycle_id, id);
+    CREATE INDEX IF NOT EXISTS development_trace_cycle_kind_order
+        ON development_trace_entries(cycle_id, kind, id);
+";
+
+struct ValidatedConnection {
+    connection: Connection,
+    schema_version: i64,
+    #[cfg(unix)]
+    file_identity: (u64, u64),
+}
+
+/// Owns one validated connection. Every append remains a short atomic transaction.
 pub struct SqliteRawEvidenceWriter {
     path: PathBuf,
+    connection: Mutex<ValidatedConnection>,
 }
 
 impl SqliteRawEvidenceWriter {
-    /// Uses an exact caller-owned path; creates only an absent database, never migrates one.
+    /// Uses an exact caller-owned path; preserves existing rows and installs query indexes.
+    /// Read-only adapters never create a database or install indexes.
     ///
     /// # Errors
     /// Rejects non-plain paths, unsafe sidecars, unsupported schema, and unavailable storage.
@@ -40,6 +58,7 @@ impl SqliteRawEvidenceWriter {
         if std::fs::canonicalize(parent)? != parent || !parent.is_dir() {
             return Err("trace parent must be an existing canonical directory".into());
         }
+        let mut created_connection = None;
         match std::fs::symlink_metadata(path) {
             Ok(_) => validate_storage_preflight(path)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -52,7 +71,8 @@ impl SqliteRawEvidenceWriter {
                     Ok(file) => {
                         drop(file);
                         let connection = Self::connect(path)?;
-                        connection.execute_batch(SCHEMA)?;
+                        connection.connection.execute_batch(SCHEMA)?;
+                        created_connection = Some(connection);
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                         validate_storage_preflight(path)?;
@@ -62,27 +82,96 @@ impl SqliteRawEvidenceWriter {
             }
             Err(error) => return Err(error.into()),
         }
+        let mut current = match created_connection {
+            Some(connection) => connection,
+            None => Self::connect(path)?,
+        };
         validate_storage_preflight(path)?;
-        validate_schema(&Self::connect(path)?)?;
-        Ok(Self { path: path.to_path_buf() })
+        validate_schema(&current.connection)?;
+        current.connection.execute_batch(QUERY_INDEXES)?;
+        current.schema_version =
+            current.connection.pragma_query_value(None, "schema_version", |row| row.get(0))?;
+        #[cfg(unix)]
+        if file_identity(path)? != current.file_identity {
+            return Err("raw evidence database was replaced during writer open".into());
+        }
+        Ok(Self { path: path.to_path_buf(), connection: Mutex::new(current) })
     }
 
-    fn connect(path: &Path) -> RawEvidenceWriteResult<Connection> {
+    fn connect(path: &Path) -> RawEvidenceWriteResult<ValidatedConnection> {
+        #[cfg(unix)]
+        let identity = file_identity(path)?;
         let connection = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         connection.busy_timeout(Duration::from_secs(1))?;
-        Ok(connection)
+        #[cfg(unix)]
+        if file_identity(path)? != identity {
+            return Err("raw evidence database was replaced while connecting".into());
+        }
+        Ok(ValidatedConnection {
+            connection,
+            schema_version: -1,
+            #[cfg(unix)]
+            file_identity: identity,
+        })
     }
+
+    fn connection(&self) -> RawEvidenceWriteResult<MutexGuard<'_, ValidatedConnection>> {
+        let mut current = self
+            .connection
+            .lock()
+            .map_err(|error| format!("SQLite raw evidence writer lock poisoned: {error}"))?;
+        validate_storage_preflight(&self.path)?;
+        #[cfg(unix)]
+        if file_identity(&self.path)? != current.file_identity {
+            return Err("raw evidence database was replaced after writer open".into());
+        }
+        // Without a durable file-identity check, retain the previous per-operation open.
+        #[cfg(not(unix))]
+        {
+            *current = Self::connect(&self.path)?;
+        }
+        let version =
+            current.connection.pragma_query_value(None, "schema_version", |row| row.get(0))?;
+        if version != current.schema_version {
+            validate_schema(&current.connection)?;
+            current.schema_version = version;
+        }
+        Ok(current)
+    }
+
+    /// Observes an exact-cycle event for producer-side legacy replay preparation.
+    /// The result grants no authority; append rechecks identity atomically after preparation.
+    ///
+    /// # Errors
+    /// Returns storage, schema, or file replacement errors without hiding the failed observation.
+    pub fn observed_event(
+        &self,
+        cycle_id: &str,
+        event_id: &str,
+    ) -> RawEvidenceWriteResult<Option<RawEvidenceRecord>> {
+        Ok(self
+            .connection()?
+            .connection
+            .query_row(SHOW_CYCLE_EVENT_SQL, params![cycle_id, event_id], row_to_record)
+            .optional()?)
+    }
+}
+
+#[cfg(unix)]
+fn file_identity(path: &Path) -> RawEvidenceWriteResult<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    let metadata = std::fs::symlink_metadata(path)?;
+    Ok((metadata.dev(), metadata.ino()))
 }
 
 impl RawEvidenceWriter for SqliteRawEvidenceWriter {
     fn append(&self, input: &RawEvidenceInput) -> RawEvidenceWriteResult<RawEvidenceAppend> {
-        validate_storage_preflight(&self.path)?;
-        let mut connection = Self::connect(&self.path)?;
-        validate_schema(&connection)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut current = self.connection()?;
+        let transaction =
+            current.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let existing = transaction
             .query_row(
                 "SELECT id, cycle_id, user_turn_id, kind, role_name, metadata_json, body, content_hash
@@ -109,7 +198,8 @@ impl RawEvidenceWriter for SqliteRawEvidenceWriter {
                 || role.as_deref() != Some(input.role_name.as_str())
                 || metadata != input.metadata_json
                 || body != input.body
-                || hash.as_deref() != Some(Sha256Digest::of_payload(body.as_bytes()).to_string().as_str())
+                || hash.as_deref()
+                    != Some(Sha256Digest::of_payload(body.as_bytes()).to_string().as_str())
             {
                 return Err("raw event identity conflicts with its stored consumed facts".into());
             }
@@ -138,3 +228,6 @@ impl RawEvidenceWriter for SqliteRawEvidenceWriter {
         Ok(RawEvidenceAppend::Appended(id))
     }
 }
+
+#[cfg(test)]
+mod case26_27_storage_tests;
