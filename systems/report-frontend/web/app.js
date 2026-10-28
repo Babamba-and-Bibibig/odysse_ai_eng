@@ -1569,7 +1569,7 @@
   function renderCodeHunks(parent, hunks) {
     for (const hunk of hunks) {
       const block = add(parent, "section", "code-hunk");
-      add(block, "h6", null, `Before: ${hunk.old_count} lines from line ${hunk.old_start} → after: ${hunk.new_count} lines from line ${hunk.new_start}`);
+      add(block, "h6", null, `Before: from line ${hunk.old_start}, ${hunk.old_count} lines → after: from line ${hunk.new_start}, ${hunk.new_count} lines`);
       const lines = add(block, "ol", "code-lines");
       for (const line of hunk.lines) {
         const row = add(lines, "li", `code-line code-line-${line.kind}`);
