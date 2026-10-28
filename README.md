@@ -46,6 +46,9 @@ This command checks the required tools, builds the locked source into this works
 
 For a build without installation, use `cargo build --release --locked -p ody-bootstrap`.
 
+For manual installation after changing hook code, checking installation results, fresh-session conditions and troubleshooting,
+follow [Installing after hook changes](ody_doc/hook-installation.md) in order.
+
 A `project/` without its own Git repository is not adopted automatically if default documents were changed or removed, or if extra files or linked files are present. Preserve your files and prepare their repository deliberately. Rerunning the launcher retains an existing independent repository and user documents without resetting them to templates. Never copy another user's `.xavi/`, `.codex/`, installation receipt, or databases into this workspace.
 
 ### Open an HTML report
