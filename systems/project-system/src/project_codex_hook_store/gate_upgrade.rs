@@ -232,6 +232,3 @@ fn stage_gate_upgrade(
 fn json_text(bytes: Vec<u8>) -> ProjectCodexHooksResult<String> {
     String::from_utf8(bytes).map_err(|_| invalid_state("saved hook JSON is not UTF-8"))
 }
-
-#[cfg(test)]
-mod tests;

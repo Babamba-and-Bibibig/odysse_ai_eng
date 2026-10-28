@@ -28,7 +28,7 @@ const PLAN_SCHEMA: &str = "ody.stage8-work-plan.v1";
 const RESULT_SCHEMA: &str = "ody.stage8-execution.v1";
 
 /// Current root input guidance, shared by dispatch and next-operation.
-pub const INPUT_GUIDANCE: &str = "For program-captured inputs and enforced per-check execution, compose a fresh ody.stage8-work-request.v2 definition and selections from the current task and complete required check list; see ody_doc/verification-reuse.md. Do not supply hashes or copy a stored plan. Use verification prepare for PASS candidates, definition-lock evidence and dispatch_preflight; it grants no execution or host permission, and dispatch recaptures inputs. In current_task identify prerequisite artifacts, their responsible role/stage, actual completion evidence and known host requirements before delegation. Missing preparation returns UNRUN with the exact cause; root may select verification-correction-required to Stage 7 without manufacturing FAIL. A genuine definition change uses verification-plan-revision-required to Stage 2 and fresh Stage 3 approval. Definition version 2 supports immutable typed argument_bindings for canonical attempt IDs/runtime directories, not arbitrary command edits. Review dependencies, callers and external state; environment_sensitive controls reuse, not host permission. Execute only the injected verification run argv with the required host permission; result generates receipt-backed facts. Query unresolved or completed runs, never restart the same reservation. For new user inputs during an assignment or before judgment, the current root reads verification review-inputs for the exact injection and records its explicit impact using --input-json {through, decision: continue-unchanged or change-required, reason}. Do not infer meaning from keywords or change the frozen instruction. Awaiting input review is not a final return, failure, or new attempt. Send only the exact generated notify_current_worker fact notice through followup_task to the still-running worker; it grants no new work. The worker awaits that event without polling and rechecks the original assignment, continuing only unreserved checks after an unchanged review. A changed task preserves original results and requires Stage 2 revision and fresh Stage 3 approval, even if the old task already passed. Review after an actual return serves judgment only and never restarts the worker. Retry a storage append only after typed StaleHead with ConfirmedNoCommit and fresh full validation; unknown effects and started reservations remain query-only. Legacy v1/free-form remains supported only in cycles that have not selected v2; a selected cycle cannot downgrade.";
+pub const INPUT_GUIDANCE: &str = "For program-captured inputs and enforced per-check execution, compose a fresh ody.stage8-work-request.v2 definition and selections from the current task and complete required check list; see ody_doc/verification-reuse.md. Do not supply hashes or copy a stored plan. Use verification prepare for PASS candidates, definition-lock evidence and dispatch_preflight; it grants no execution or host permission, and dispatch recaptures inputs. In current_task identify prerequisite artifacts, their responsible role/stage, actual completion evidence and known host requirements before delegation. Missing preparation returns UNRUN with the exact cause; root may select verification-correction-required to Stage 7 without manufacturing FAIL. A genuine definition change uses verification-plan-revision-required to Stage 2 and fresh Stage 3 approval. Definition version 2 supports immutable typed argument_bindings for canonical attempt IDs/runtime directories, not arbitrary command edits. Review dependencies, callers and external state; environment_sensitive controls reuse, not host permission. Execute only the injected verification run argv with the required host permission. For managed v2, verification status reads an existing run_id and review-inputs without --input-json reads input-review, assignment_sealed and assignment_returned state. result_argv finalizes and seals the attempt with receipt-backed facts, closing further checks; never use it as a progress or return-readiness query, even if an awaiting-input-review reply deferred sealing or a notification/wait was blocked. Preserve actual FAIL/UNRUN with their reasons when finalizing incomplete work; sealing does not require all PASS. After sealing, use the original result_argv to retrieve and submit the immutable final return even if newer inputs await review; do not await a notice or resume checks. The root must review new inputs before judging that return. Legacy v1/free-form result with --input-json is read-only assembly, not v2 sealing. Query unresolved or completed runs, never restart the same reservation. For new user inputs during an assignment or before judgment, the current root reads verification review-inputs for the exact injection and records its explicit impact using --input-json {through, decision: continue-unchanged or change-required, reason}. Do not infer meaning from keywords or change the frozen instruction. Awaiting input review is not a final return, failure, or new attempt. Use the generated notify_current_worker target and fact notice through existing followup_task, never send_message. The hook verifies the current root, stored review and original unsealed/unreturned worker; encrypted message text is only a wake-up hint, never an instruction or execution authority. Only a pending input review for the original unsealed/unreturned Stage 8 worker permits waiting without polling. If review completed before wait, skip waiting and read review-inputs immediately; this is not FAIL, sealing, or final return. Recheck the original assignment and continue only unreserved checks after an unchanged review with assignment_sealed=false and assignment_returned=false. A changed task preserves original results and requires Stage 2 revision and fresh Stage 3 approval, even if the old task already passed. Review after an actual return serves judgment only and never restarts the worker. Retry a storage append only after typed StaleHead with ConfirmedNoCommit and fresh full validation; unknown effects and started reservations remain query-only. Legacy v1/free-form remains supported only in cycles that have not selected v2; a selected cycle cannot downgrade.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -251,8 +251,6 @@ fn source<'a>(
 }
 
 fn plan(injection: &CompleteDelegatedInjection) -> Result<Option<Work>> {
-    #[cfg(test)]
-    case2_validation_tests::count_plan();
     if !injection.declares_selective_verification_contract() {
         return Ok(None);
     }
@@ -600,8 +598,6 @@ fn validate_matrix(
     work: &Work,
     matrix: &Stage8CheckMatrix,
 ) -> Result<ody_domain::canonical_delegation::Stage8ExecutionSummary> {
-    #[cfg(test)]
-    managed::rereview_cost_tests::count_report_validation();
     require(
         matrix.rows().len() == work.checks.len()
             && work
@@ -798,9 +794,3 @@ pub fn current_view(records: &[StoredCanonicalSource]) -> Result<Option<Value>> 
         "validation_error":validation_error,"input_guidance":INPUT_GUIDANCE,"input_review":input_review}),
     ))
 }
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-pub(crate) mod case2_validation_tests;

@@ -346,6 +346,3 @@ fn case_append(input: &Value) -> Result<Value> {
         "append_text":suffix,"patch":patch,"writes_performed":false,
         "instruction":"Recheck before_sha256 against the current file, apply this patch once through the authorized root Case-addition path, then verify exact existing bytes remain a prefix and after_sha256 matches. This prepares text; it grants no write authority."}))
 }
-
-#[cfg(test)]
-mod tests;

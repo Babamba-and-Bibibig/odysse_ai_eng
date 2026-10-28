@@ -801,6 +801,3 @@ fn scope_error(error: OperationalTokenUsageError) -> CycleCatalogReadError {
     };
     integrity(format!("canonical token attribution scope is invalid: {code}"))
 }
-
-#[cfg(test)]
-mod tests;

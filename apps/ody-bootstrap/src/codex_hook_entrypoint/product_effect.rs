@@ -30,6 +30,11 @@ pub(super) fn root_case_or_dialogue(
     }
     let database = bootstrap_root.join(".xavi/cycles").join(cycle_id).join("canonical.sqlite3");
     let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(&database, cycle_id)?;
+    if input.observed_runtime_agent_id().is_some()
+        && input.tool_activity().is_some_and(|tool| tool.delegated_wait_outcome().is_some())
+    {
+        return verification_review_wait(input, snapshot.records(), snapshot.state()).map(Some);
+    }
     let authority = ControlBoundaryService::recovery_authority_from_snapshot(snapshot.records())?;
     let allowed = input.observed_runtime_agent_id().is_none()
         && authority.runtime_session_id() == input.runtime_session_id()
@@ -45,6 +50,37 @@ pub(super) fn root_case_or_dialogue(
     } else {
         CodexHookResponse::DenyPreTool { reason: "Ody case recording and user dialogue require the durable current root; no project execution authority is granted".to_owned() }
     }))
+}
+
+/// A worker waits for the root's input judgment, not for another delegated result.
+/// Keep this in the early dialogue route so root-only checks cannot reject the valid worker.
+pub(super) fn verification_review_wait(
+    input: &CodexHookInput,
+    records: &[StoredCanonicalSource],
+    state: CycleState,
+) -> EntryResult<CodexHookResponse> {
+    use ody_application::services::selective_verification::managed::{self, input_review};
+    let denied = |reason: &str| CodexHookResponse::DenyPreTool { reason: reason.into() };
+    if !state.attempt().is_some_and(|a| a.stage() == CanonicalStage::Verification) {
+        return Ok(denied("Waiting for Ody input review is allowed only for the original verification worker of the current Stage 8"));
+    }
+    let Some(view) = current_child(input, records, state)? else {
+        return Ok(denied("Ody input review wait: cannot identify the original session/turn/worker of the current injection"));
+    };
+    let Some(injection) = view.injection().filter(|i| managed::is_managed(i.stage_work_input())) else {
+        return Ok(denied("Waiting for Ody input review requires a current Stage 8 instruction using per-check execution records"));
+    };
+    Ok(match input_review::worker_wait_state(injection, records)? {
+        input_review::WorkerWaitState::AwaitingReview => CodexHookResponse::Continue,
+        input_review::WorkerWaitState::Reviewed => denied(
+            "Ody input review has already finished. Read verification review-inputs for the original injection without waiting for another notice. Preserve existing reservations and completed results; only unreserved checks may continue under the existing execution authority"),
+        input_review::WorkerWaitState::ChangeRequired => denied(
+            "Ody input review finished as change-required. Read review-inputs for the original injection, preserve the actual results, and return through the plan revision path without waiting or executing further work"),
+        input_review::WorkerWaitState::Sealed => denied(
+            "Ody verification results are already sealed. Read and return the existing results; waiting for input review does not resume execution"),
+        input_review::WorkerWaitState::Returned => denied(
+            "The original Ody verification instruction has already returned. An input review notice or wait does not authorize resuming execution"),
+    })
 }
 
 pub(super) fn managed_execution_gate(input: &CodexHookInput, snapshot: &CanonicalCycleSnapshot, bootstrap_root: &Path) -> EntryResult<Option<CodexHookResponse>> {
