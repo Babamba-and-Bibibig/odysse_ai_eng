@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod execution;
 /// Explicit root judgments about inputs received during the current assignment.
 pub mod input_review;
+/// Read-only preparation diagnostics over the caller's verified snapshot.
+pub mod diagnostics;
 
 
 
@@ -59,7 +61,8 @@ pub enum InputSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Command {
-    /// Absolute tool path or ProjectRoot-relative program path; no PATH lookup.
+    /// Absolute or ProjectRoot-relative tool path. A bare name uses the explicit environment's
+    /// PATH when supplied; without PATH it retains the legacy ProjectRoot-relative meaning.
     pub program: String,
     /// Literal argv, preserving empty arguments and boundaries.
     pub args: Vec<String>,
@@ -294,30 +297,42 @@ pub fn validate_definition(definition: &Definition) -> Result<()> {
         require(!dependencies.is_empty(), "input definition must not be empty")?;
         let mut ids = BTreeSet::new();
         for dependency in dependencies {
-            require(
-                nonblank(&dependency.id) && ids.insert(&dependency.id),
-                "duplicate or empty dependency ID",
-            )?;
-            let path = match &dependency.source {
-                InputSource::File { path, .. } | InputSource::Tree { path, .. } => path,
-                InputSource::Section { path, begin, end } => {
-                    require(
-                        nonblank(begin)
-                            && nonblank(end)
-                            && begin != end
-                            && !begin.contains(['\r', '\n'])
-                            && !end.contains(['\r', '\n']),
-                        "section delimiters must be distinct exact lines",
-                    )?;
-                    path
-                }
+            let mut validate = || -> Result<()> {
+                require(
+                    nonblank(&dependency.id) && ids.insert(&dependency.id),
+                    "duplicate or empty dependency ID",
+                )?;
+                let path = match &dependency.source {
+                    InputSource::File { path, .. } | InputSource::Tree { path, .. } => path,
+                    InputSource::Section { path, begin, end } => {
+                        require(
+                            nonblank(begin)
+                                && nonblank(end)
+                                && begin != end
+                                && !begin.contains(['\r', '\n'])
+                                && !end.contains(['\r', '\n']),
+                            "section delimiters must be distinct exact lines",
+                        )?;
+                        path
+                    }
+                };
+                require(nonblank(path), "dependency path is empty")?;
+                Ok(())
             };
-            require(nonblank(path), "dependency path is empty")?;
+            validate().map_err(|error| {
+                let (kind, path) = match &dependency.source {
+                    InputSource::File { path, .. } => ("file", path),
+                    InputSource::Section { path, .. } => ("section", path),
+                    InputSource::Tree { path, .. } => ("tree", path),
+                };
+                format!("dependency {:?} {kind}.path {path:?}: {error}", dependency.id)
+            })?;
         }
         Ok(())
     };
-    for dependencies in definition.frozen.values() {
-        validate_dependencies(dependencies)?;
+    for (group, dependencies) in &definition.frozen {
+        validate_dependencies(dependencies)
+            .map_err(|error| format!("verification frozen {group:?}: {error}"))?;
     }
     require(
         definition.frozen["source"]
@@ -327,36 +342,55 @@ pub fn validate_definition(definition: &Definition) -> Result<()> {
     )?;
     let mut ids = BTreeSet::new();
     for check in &definition.checks {
-        require(definition.version == 2 || check.command.argument_bindings.is_empty(),
-            "attempt argv bindings require definition version 2")?;
-        for (&position, binding) in &check.command.argument_bindings {
-            require(check.command.args.get(position).is_some_and(String::is_empty),
-                "attempt bindings require an explicitly empty whole argv slot")?;
-            if let AttemptArgument::RuntimeDirectory { path } = binding {
-                require(plain_runtime_suffix(path), "invalid attempt runtime suffix")?;
+        let mut validate = || -> Result<()> {
+            require(
+                definition.version == 2 || check.command.argument_bindings.is_empty(),
+                "attempt argv bindings require definition version 2",
+            )?;
+            for (&position, binding) in &check.command.argument_bindings {
+                require(
+                    check.command.args.get(position).is_some_and(String::is_empty),
+                    "attempt bindings require an explicitly empty whole argv slot",
+                )
+                .map_err(|error| format!("command.argument_bindings[{position}]: {error}"))?;
+                if let AttemptArgument::RuntimeDirectory { path } = binding {
+                    require(plain_runtime_suffix(path), "invalid attempt runtime suffix").map_err(
+                        |error| {
+                            format!("command.argument_bindings[{position}].path {path:?}: {error}")
+                        },
+                    )?;
+                }
             }
-        }
-        require(
-            check.id != execution::RESULT_CHECK
-                && nonblank(&check.id)
-                && check.id.trim() == check.id
-                && !check.id.chars().any(char::is_control)
-                && ids.insert(&check.id)
-                && nonblank(&check.acceptance),
-            "invalid required check ID or acceptance",
-        )?;
-        validate_dependencies(&check.dependencies)?;
-        require(
-            nonblank(&check.command.program)
-                && nonblank(&check.command.cwd)
-                && check.command.args.iter().all(|a| !a.contains('\0'))
-                && check
+            require(
+                check.id != execution::RESULT_CHECK
+                    && nonblank(&check.id)
+                    && check.id.trim() == check.id
+                    && !check.id.chars().any(char::is_control)
+                    && ids.insert(&check.id)
+                    && nonblank(&check.acceptance),
+                "invalid required check ID or acceptance",
+            )?;
+            validate_dependencies(&check.dependencies)?;
+            require(nonblank(&check.command.program), "invalid literal command/environment")
+                .map_err(|error| format!("command.program {:?}: {error}", check.command.program))?;
+            require(nonblank(&check.command.cwd), "invalid literal command/environment")
+                .map_err(|error| format!("command.cwd {:?}: {error}", check.command.cwd))?;
+            for (position, arg) in check.command.args.iter().enumerate() {
+                require(!arg.contains('\0'), "invalid literal command/environment")
+                    .map_err(|error| format!("command.args[{position}]: {error}"))?;
+            }
+            require(
+                check
                     .command
                     .environment
                     .iter()
                     .all(|(k, v)| nonblank(k) && !k.contains('=') && !v.contains('\0')),
-            "invalid literal command/environment",
-        )?;
+                "invalid literal command/environment",
+            )
+            .map_err(|error| format!("command.environment: {error}"))?;
+            Ok(())
+        };
+        validate().map_err(|error| format!("verification check {:?}: {error}", check.id))?;
     }
     Ok(())
 }

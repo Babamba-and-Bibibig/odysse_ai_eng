@@ -27,6 +27,7 @@ use ody_domain::canonical_evidence::{
 
 pub mod activity;
 pub mod product_effect;
+mod shell_directory;
 pub mod storage;
 pub mod workspace_scope;
 
@@ -172,16 +173,6 @@ impl CodexHookInput {
     #[must_use]
     pub fn working_directory(&self) -> Option<&Path> {
         self.working_directory.as_deref().map(Path::new)
-    }
-
-    /// Uses the tool's explicit workdir when supplied, otherwise the observed host cwd.
-    #[must_use]
-    pub fn shell_working_directory(&self) -> Option<&Path> {
-        self.bash_pre_tool()
-            .and_then(|bash| bash.tool_input().get("workdir"))
-            .and_then(Value::as_str)
-            .map(Path::new)
-            .or_else(|| self.working_directory())
     }
 
     /// Returns the provider-supplied runtime session shared by every supported hook event.
@@ -1505,9 +1496,17 @@ pub fn route_stop_with_outcome(
                     "The job cycle is blocked. Report failure evidence and the required user decision, then follow the formal recovery procedure.",
                 )
             } else {
+                let next = match inspection.next_operation() {
+                    Ok(operation) => format!(
+                        "Current state: {:?}; next operation: {:?}; execution requirement: {:?}. {}",
+                        operation.disposition(), operation.operation(), operation.execution_requirement(),
+                        operation.unavailable_reason().unwrap_or("Use the current actionable status's argv and required input."),
+                    ),
+                    Err(error) => format!("Next-operation diagnosis unavailable: {}. Preserve the original failure evidence and check whether formal recovery is possible.", error.unavailable_reason()),
+                };
                 CodexHookResponse::Block {
                     reason: format!(
-                        "[Ody · job cycle] Authorized work remains at Stage {} ({remaining_stages} stages remaining). Continue the currently permitted next action through the Stage9 HTML report and Stage10 final delivery. This does not authorize retrying the same command whose effect is unresolved.",
+                        "[Ody · job cycle] Approved work remains at Stage {} ({remaining_stages} stages remaining). {next} Preparation rejection is grounds to correct that request's input, not proof that all earlier executions had no effects or permission to terminate. Preserve actual approval, input-review and delegate-return waits; do not rerun the same command with unknown effects. Complete the Stage9 HTML report and Stage10 final delivery.",
                         current_stage.number(),
                     ),
                 }

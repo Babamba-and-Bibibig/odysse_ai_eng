@@ -128,6 +128,21 @@ pub(crate) fn decorate(
     else {
         return Ok(encoded.to_vec());
     };
+    let argv = reference(root, input, encoded, executable)?;
+    response["hookSpecificOutput"]["additionalContext"] = json!(format!(
+        "Ody exact output reference: {argv}. If this response is truncated, use this standalone argv, then its next_offset and sha256 to read every missing byte. This is the Ody-produced response for this call; arbitrary host temporary paths are not authorized.\n{context}"
+    ));
+    Ok(serde_json::to_vec(&response)?)
+}
+
+/// Retains an Ody-produced response before a caller replaces only redundant context.
+/// Storage is not a delivery receipt; the caller must preserve its original control on failure.
+pub(crate) fn reference(
+    root: &Path,
+    input: &CodexHookInput,
+    encoded: &[u8],
+    executable: &Path,
+) -> Result<Value> {
     let record = json!({"schema":"ody.hook-output.v1","bootstrap_root":root,
         "session_id":input.runtime_session_id(),"turn_id":input.runtime_turn_id(),
         "runtime_agent_id":input.observed_runtime_agent_id(),"event":input.event_name(),
@@ -138,7 +153,7 @@ pub(crate) fn decorate(
     let parent = directory(root, true)?;
     let destination = parent.join(format!("{id}.json"));
     publish(root, &parent, &destination, &id, &bytes)?;
-    let argv = json!([
+    Ok(json!([
         executable,
         "output",
         "read",
@@ -148,11 +163,7 @@ pub(crate) fn decorate(
         id,
         "--max-bytes",
         "4096"
-    ]);
-    response["hookSpecificOutput"]["additionalContext"] = json!(format!(
-        "Ody exact output reference: {argv}. If this response is truncated, use this standalone argv, then its next_offset and sha256 to read every missing byte. This is the Ody-produced response for this call; arbitrary host temporary paths are not authorized.\n{context}"
-    ));
-    Ok(serde_json::to_vec(&response)?)
+    ]))
 }
 
 /// Publish only complete bytes; concurrent identical calls never observe a partial file.

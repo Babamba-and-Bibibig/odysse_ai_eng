@@ -226,9 +226,12 @@ pub(super) fn pre(
         ProductEffect::Verification => "Project verification",
         ProductEffect::DirectWrite => "File modification",
     }).collect::<Vec<_>>().join(", ");
-    let notice = format!(
+    let mut notice = format!(
         "[Ody · job cycle mode] Execution denied: {explanation}. Current stage: {stage}, requester: {actor_name}, operation: {work}. Diagnostic: {reason}. Read currently permitted operations to identify the formal actor and next action."
     );
+    if input.bash_pre_tool().is_some() {
+        notice.push_str(&format!(" {}.", input.shell_working_directory_notice()));
+    }
     Ok(Some(CodexHookResponse::DenyPreTool { reason: notice.clone() }.with_notice(notice)))
 }
 

@@ -46,7 +46,60 @@ if [ -e "$binary" ] || [ -L "$binary" ]; then
     plain_file "$binary" || fail "Path is not an ordinary file: $binary"
 fi
 printf 'Building Ody source on this computer. The first build may download dependencies.\n'
-cargo build --release --locked --manifest-path "$root/Cargo.toml" --target-dir "$root/target" || \
+binary=$(python3 - "$root" <<'PY'
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+
+root = Path(sys.argv[1])
+target = root / "target"
+try:
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as output:
+        result = subprocess.run([
+            "cargo", "build", "--release", "--locked", "-p", "ody-bootstrap", "--bin", "ody",
+            "--message-format=json-render-diagnostics", "--manifest-path", str(root / "Cargo.toml"),
+            "--target-dir", str(target),
+        ], cwd=root, stdout=output)
+        if result.returncode:
+            sys.exit(result.returncode)
+        output.seek(0)
+        outputs = set()
+        for line in output:
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(message, dict) or message.get("reason") != "compiler-artifact":
+                continue
+            metadata = message.get("target", {})
+            if (not isinstance(metadata, dict) or metadata.get("name") != "ody"
+                    or metadata.get("kind") != ["bin"] or not message.get("executable")):
+                continue
+            path = Path(message["executable"])
+            if not path.is_absolute() or not path.is_relative_to(target) or ".." in path.parts:
+                raise ValueError("The Cargo executable is outside the current build directory.")
+            current = target
+            for part in path.relative_to(target).parts:
+                current = current / part
+                info = current.lstat()
+                if ((current == path and not stat.S_ISREG(info.st_mode))
+                        or (current != path and not stat.S_ISDIR(info.st_mode))):
+                    raise ValueError("The built executable path is invalid.")
+            if not path.is_file() or not os.access(path, os.X_OK):
+                raise ValueError("Cannot verify the built executable.")
+            outputs.add(path)
+        if len(outputs) != 1:
+            raise ValueError("Cannot identify exactly one actual executable output from Cargo.")
+        print(outputs.pop())
+except (OSError, ValueError, TypeError) as error:
+    print(str(error), file=sys.stderr)
+    sys.exit(1)
+PY
+) || \
     fail 'Build failed. Check that Rust 1.88 or newer and a C compiler are installed. Existing installation settings have not been changed.'
 plain_file "$binary" && [ -x "$binary" ] || fail 'Cannot verify the built executable.'
 

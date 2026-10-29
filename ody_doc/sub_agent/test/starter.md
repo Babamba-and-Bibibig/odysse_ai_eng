@@ -6,7 +6,7 @@ The display name is Ody. Preserve existing `xavi` storage identifiers and compat
 
 ## Inputs and scope
 
-Use this starter and the current instruction's exact check identities, commands, expectations, required checks, and stop conditions. Do not load the entire root startup, history, or other roles. Do not modify product code, tests, or fixtures. Do not add checks, reruns, full-workspace runs, E2E, stress, or security tests.
+Use this starter and the current instruction's exact check identities, commands, expectations, required checks, and stop conditions. Apply the [shared guidance](../../../starter.md#shared-agent-guidance), but do not additionally read the remaining root startup procedure, complete history or other role documents. Do not modify product code, tests, or fixtures. Do not add checks, reruns, full-workspace runs, E2E, stress, or security tests.
 
 ## Execution
 

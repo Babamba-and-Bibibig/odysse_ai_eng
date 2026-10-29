@@ -21,12 +21,17 @@ reported instead of overwritten. Refresh Codex's skill list or open a new sessio
 if needed. Use the skill by its declared name, for example `$ody-job-cycle`.
 Codex can also select relevant skills from their descriptions.
 
-Ody bundles two separate skills: `ody_skills/` declares `$ody-job-cycle` for
-ten-stage job cycle operations, and `ody-maintenance-docs/` declares
-`$ody-maintenance-docs` for detailed Ody case cleanup, archival, plan consolidation
-and reference repair. Mandatory session-start and closeout procedures stay in
-`starter.md` and `ender.md`. The maintenance skill does not manage project product
-documentation or operate job cycles.
+Ody's source policy includes these skills:
+
+- `ody_skills/` declares `$ody-job-cycle` for authorized job cycle operations.
+- `$ody-maintenance-docs` manages Ody case records and archival.
+- `$ody-edit-guidelines` guides defect investigation and scoped changes.
+- `$ody-orchestration` guides evidence-based problem solving in authorized cycles.
+- `$ody-shell-environment` resolves current absolute paths and zsh/bash invocation.
+
+Mandatory session-start and closeout procedures stay in `starter.md` and
+`ender.md`. These skills preserve the existing maintenance, product and cycle
+authority boundaries.
 Other skill folders remain local and are excluded from Ody's public release.
 The linker only registers folders containing
 `SKILL.md`; it does not run their scripts or introduce another skill loader.

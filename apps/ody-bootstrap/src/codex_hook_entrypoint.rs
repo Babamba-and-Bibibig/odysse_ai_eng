@@ -191,6 +191,13 @@ fn bash_command_target(arguments: &[String], executable: &str) -> BashCommandTar
     }
 }
 
+fn public_read_only_command(arguments: &[String], executable: &str) -> bool {
+    bash_command_target(arguments, executable) == BashCommandTarget::PublicReadOnly
+        || arguments.first().map(String::as_str) == Some(executable)
+            && arguments.get(1).is_some_and(|value| value == "trace")
+            && arguments.get(2).is_some_and(|value| matches!(value.as_str(), "list" | "show"))
+}
+
 fn case4_bash_pre_guard(input: &CodexHookInput) -> EntryResult<Case4BashPreGuard> {
     let Some(observation) = input.bash_pre_tool() else {
         return Ok(Case4BashPreGuard::Pass);
@@ -1157,6 +1164,8 @@ fn reconcile_case4_bash_post(
         if matches!(outcome, BashAdmissionPostOutcome::PartialOrUnknownEffect { .. }) {
             return Ok(Some(CodexHookResponse::AddPostToolContext {
                 context: case4_bash_post_diagnostic(
+                    bootstrap_root,
+                    input,
                     observation,
                     "Ody command execution started, but its result could not be determined (PartialOrUnknownEffect). The stored re-execution prohibition remains in force. Do not run the same command again.",
                 ),
@@ -1196,6 +1205,8 @@ fn reconcile_case4_bash_post(
     })()
     .map_err(|error| {
         case4_bash_post_diagnostic(
+            bootstrap_root,
+            input,
             observation,
             &format!(
                 "Ody's post-execution verification hook itself failed: {error}\nUntil the command result and execution state are checked, do not re-execute automatically."
@@ -1205,28 +1216,62 @@ fn reconcile_case4_bash_post(
     })
 }
 
-fn case4_bash_post_diagnostic(observation: BashToolObservation<'_>, status: &str) -> String {
+fn case4_bash_post_diagnostic(
+    bootstrap_root: &Path,
+    input: &CodexHookInput,
+    observation: BashToolObservation<'_>,
+    status: &str,
+) -> String {
     // Post output is an opaque JSON value. Do not guess a stderr field or infer success from it.
-    let original = match observation.tool_response() {
+    let mut original = match observation.tool_response() {
         None | Some(serde_json::Value::Null) => None,
         Some(serde_json::Value::String(text)) if text.trim().is_empty() => None,
         Some(serde_json::Value::Object(fields)) if fields.is_empty() => None,
         Some(serde_json::Value::Array(items)) if items.is_empty() => None,
         Some(value) => Some(value.to_string()),
     };
-    let mut diagnostic = match original {
-        Some(original) => format!("{status}\nOriginal tool response:\n{original}"),
-        None => format!("{status}\nOriginal error unavailable: no tool response was supplied."),
-    };
+    let mut status = status.to_owned();
     // The runner may echo the protected command in its output. Never repeat its one-use token.
+    // Redact before retaining the diagnostic as well as before presenting its excerpt.
     if let Ok(arguments) = parse_single_shell_command(observation.command()) {
         for pair in arguments.windows(2) {
             if pair[0] == "--admission-token" && !pair[1].is_empty() {
-                diagnostic = diagnostic.replace(&pair[1], "[REDACTED]");
+                status = status.replace(&pair[1], "[REDACTED]");
+                if let Some(original) = &mut original {
+                    *original = original.replace(&pair[1], "[REDACTED]");
+                }
             }
         }
     }
-    diagnostic
+    let Some(original) = original else {
+        return format!("{status}\nOriginal error unavailable: no tool response was supplied.");
+    };
+    let diagnostic = format!("{status}\nOriginal tool response:\n{original}");
+    if original.len() < 8192 {
+        return diagnostic;
+    }
+    let retained = (|| -> EntryResult<serde_json::Value> {
+        let encoded = CodexHookResponse::AddPostToolContext { context: diagnostic.clone() }
+            .encode(input)?;
+        crate::retained_output::reference(
+            bootstrap_root, input, &encoded, &current_hook_executable()?,
+        )
+    })();
+    match retained {
+        Ok(argv) => {
+            let mut end = 4096;
+            while !original.is_char_boundary(end) {
+                end -= 1;
+            }
+            format!(
+                "{status}\nOriginal tool response excerpt(call_id={}):\n{}\n[The remaining original text is preserved in the stored diagnostic]\nOdy exact output reference: {argv}. Read only the needed missing sections using next_offset and sha256. The reference contains this call's complete Ody diagnostic with the token redacted; it is not execution success or permission to rerun.",
+                serde_json::json!(observation.tool_use_id()), &original[..end],
+            )
+        }
+        Err(error) => format!(
+            "{diagnostic}\nOdy diagnostic source retention failed; delivering the original response directly: {error}"
+        ),
+    }
 }
 
 fn user_prompt_intent(prompt: &str) -> UserPromptIntent {
@@ -2156,9 +2201,19 @@ fn handle_project_response_in_phase(
         let bootstrap_root = verified_bootstrap.as_path();
         let expected_project_root = bootstrap_root.join("project");
         let project_root = expected_project_root.as_path();
-        let product_effect = ody_project_system::codex_hook::product_effect::classify(
-            input, bootstrap_root, project_root,
-        );
+        let project_prefix = crate::delegated_prompt_file::project_shell_prefix(bootstrap_root);
+        let prefixed_public_read = input.bash_pre_tool().is_some_and(|bash| {
+            bash.command().strip_prefix(&project_prefix)
+                .and_then(|command| parse_single_shell_command(command).ok())
+                .zip(current_hook_executable().ok())
+                .is_some_and(|(arguments, executable)| executable.to_str()
+                    .is_some_and(|path| public_read_only_command(&arguments, path)))
+        });
+        let product_effect = if prefixed_public_read {
+            ody_project_system::codex_hook::product_effect::ProductEffectObservation::NoKnownProductEffect
+        } else {
+            ody_project_system::codex_hook::product_effect::classify(input, bootstrap_root, project_root)
+        };
         known_product_effect = matches!(
             &product_effect,
             ody_project_system::codex_hook::product_effect::ProductEffectObservation::Known(_)
@@ -2231,7 +2286,6 @@ fn handle_project_response_in_phase(
         }
         // Only exact Ody control commands retain their existing protected admission path.
         // Ordinary file/command work is scoped before the Unbound early return as well.
-        let project_prefix = crate::delegated_prompt_file::project_shell_prefix(bootstrap_root);
         if let Some(bash) = input.bash_pre_tool()
             && let Some(reason) = project_prefixed_mutation_notice(
                 bash.command(), &project_prefix,
@@ -2321,12 +2375,11 @@ fn handle_project_response_in_phase(
             parse_single_shell_command(prefixed_read.unwrap_or(bash.command())).ok().is_some_and(|arguments| {
                 current_hook_executable().ok().and_then(|path| path.to_str().map(str::to_owned))
                     .is_some_and(|executable| {
-                        bash_command_target(&arguments, &executable) == BashCommandTarget::PublicReadOnly
+                        public_read_only_command(&arguments, &executable)
                             || prefixed_read.is_none()
                                 && bash_command_target(&arguments, &executable) == BashCommandTarget::PublicMutation
                             || arguments.first() == Some(&executable)
                                 && match arguments.get(1).map(String::as_str).zip(arguments.get(2).map(String::as_str)) {
-                                    Some(("trace", "list" | "show")) => true,
                                     Some(("hook", "status") | ("report", "start" | "status" | "stop" | "open")) => prefixed_read.is_none(),
                                     _ => false,
                                 }

@@ -1,5 +1,9 @@
 # Verification selection
 
+Read the section needed for selection/input review, a preparation rejection, or helper design/review; the examples are conditional, not an extra checklist for every check.
+
+## Selection and input review
+
 Use the actual [assistance commands](assistance.md): `definition` before fixing a new definition, then `verification` with current `verification_view`/`verification prepare` data and your explicit selections. Consume each check's original evidence, missing review references, environment sensitivity and engine blockers. This output is preparation, not validation or execution authority. For a new modification, apply the [fresh verification code rule](../../../ody_doc/05_read_before_path_that.md#fresh-verification); existing adoption/replay contracts do not authorize substituting historical tests or PASS.
 
 - When designing a definition before it is locked, identify each check's acceptance condition, actual callers/inputs, external state and output. Mark environment sensitivity from those dependencies, not from its name or the desire to reuse it. A wrapper may add toolchain, filesystem, GUI or service dependencies to an otherwise deterministic assertion. Record a reason for each flag and keep meaningful coverage when proposing a smaller check.
@@ -8,3 +12,45 @@ Use the actual [assistance commands](assistance.md): `definition` before fixing 
 - After an actual supplemental input, consume the current actionable head/argv together with `verification_view.checks[].changes_to_review`. Read the necessary original changes and explain their effect in `reason` and exact `reviewed_changes` references. A fresh head or copied ID list alone is not a semantic review. Do not introduce periodic refreshes when nothing changed.
 - If an instruction is already registered, use the current input-review operation for later input, as described by the contract. A normal question is still actual input; preserve it and decide its meaning. A material change follows the existing plan/approval path instead of a fabricated no-impact judgment.
 - Before `retry-test` or Execute, check why the previous PASS is no longer valid. If a valid direct PASS remains, repair the adoption review instead of executing to avoid its fields. An explicit rerun uses the actual later user request's SourceRef and scope in `rerun_request`; never invent that request or treat an unrelated question as one. Invalid PASS evidence still cannot be adopted. Prepare success is not dispatch authorization or test execution.
+
+<a id="preparation-examples"></a>
+
+## Rejection and preparation examples
+
+Read the matching cases after [failure triage](../SKILL.md#failure-triage). These are review examples, not observations of a live incident or permission to execute. A proposed command/input change still follows the current selection, lock, role and host-permission contract. An unavailable original request leaves its cause unconfirmed.
+
+| Observed evidence | Next judgment or action |
+| --- | --- |
+| A helper's `command.program` is rejected | Inspect the exact invocation/target, cwd and declared environment against the reported boundary. Distinguish lookup failure from policy or host denial. A Python helper's rejection does not make Python a product requirement or Rust a remedy. |
+| The executable resolves, but the error names `tree.exclude[i]` or an actual dependency read | Check the field's purpose. A relative exclusion names what not to read; current collection skips `.git`/`.xavi` without reading them. An actual protected-input read remains prohibited. Preserve the exact rejected request/version if behavior differs; changing helper language does not correct the same input definition. |
+| The command used BootstrapRoot where ProjectRoot was required | Compare requested, received and effective cwd under the [shell/environment guidance](../../ody-shell-environment/SKILL.md). Correct the applicable input/prefix; do not infer a language failure or replay an earlier uncertain execution. |
+| The selected helper executable is absent from the actual declared environment, but the product does not require it | This is helper preparation. Consider an already available, suitable tool only within the current command/definition and approval boundaries; do not install software or rewrite the audit by default. Missing from one declared PATH does not prove missing everywhere. |
+| Before execution, a manifest/build/check contract requires a dependency that is actually unavailable | Preserve the missing prerequisite and UNRUN result; have the authorized preparation role or approved complete adapter supply it through the existing path. An already executed required command's unexpected failure remains FAIL. Do not relabel the dependency as optional or count preparation success as product PASS. |
+| Diagnostics show `managed_selected:false` | No managed contract is stored. Prepare an admissible request using the current role/stage operation; this is not direct execution permission. |
+| `managed_selected:true`, `definition_locked_by:null` | Correct rejected preparation within approved scope using the current operation. Keep managed v2; lack of a lock is not permission to fall back to legacy/free-form. |
+| `definition_locked_by` identifies worker Pre, with zero checks executed | Preserve the fixed definition. Review actual FAIL/UNRUN for preparation correction; a genuine definition change needs the admissible Stage 2 revision and fresh Stage 3 approval. Do not manufacture a FAIL or equate zero executions with an unlocked definition. |
+| This request is `PreEffectRejected`, but an earlier run is Reserved/Started or has unknown effects | Query that original run using its supplied status command. Preserve its identity and effects; do not start a replacement, infer completion from a missing record, or use sealing `result_argv` as a progress query. |
+
+<a id="helper-review"></a>
+
+## Designing or reviewing a verification helper
+
+Use this section only when a proposed or existing helper affects a check's observations. First identify the approved acceptance condition and the observation needed to judge it. Prefer existing commands and their raw results when sufficient. Add only the missing capture, parsing or comparison work; retain a usable prepared helper instead of rewriting it. Line count is not a quality limit, and a helper's language is not automatically a product dependency.
+
+Design or code changes belong to the authorized preparation role before definition locking, or to the existing correction/revision path afterward. Test does not rewrite product code, tests or fixtures. Give the current role the applicable acceptance condition, observed producer format and exact permitted evidence locations through the existing instruction contract; do not add a parallel result schema. Managed v2 uses the registered complete command and runner capture, not an unregistered wrapper or direct execution.
+
+Review the applicable examples below against actual code/artifacts. They are illustrative mistakes, not findings about an unavailable original audit tool.
+
+| Review example | What the review must establish |
+| --- | --- |
+| A graceful cancellation is presented as crash recovery | Separate the triggers and required postconditions. A cancellation result proves only the approved cancellation condition; crash recovery needs its own actual interruption/recovery evidence. Do not launch an unapproved destructive scenario to fill the gap. |
+| Edit and undo captures both write `capture.png` | Each required event must retain its own original evidence, correlated with the existing check/attempt and event. Use distinct permitted output locations before execution; a naming fix cannot recover overwritten bytes or authorize new output paths after locking. |
+| Raw search output contains `{"matches":[{"path":"a"}]}`, but the parser reads a missing `count` as zero | Compare the parser with the actual producer/version and required result semantics; preserve raw output. A missing/invalid field is not a valid empty result, and collecting output is not proof that search succeeded. |
+| A broad exception handler turns every error into an empty result/PASS, or a CLI string is used as a numeric value | Check the actual argument/output types at their boundary. Handle expected errors explicitly; retain unexpected errors, command/exit evidence and partial results. Do not convert a helper error into product success or erase the original failure while correcting the explanation. |
+| A macOS `openpty` call fails to compile | Read the actual platform/binding declaration and dependency version, then compare argument types and pointer requirements. Identify a confirmed mismatch as a helper defect while preserving the actual command's FAIL/UNRUN. Do not guess a replacement type, claim the product feature failed, or switch languages without cause. |
+| A generated Unix-socket path under a long TMPDIR cannot be created | Inspect the full encoded endpoint path, including generated suffixes, against the actual platform/library contract. If needed, prepare a shorter permitted runtime location and owned cleanup through the current definition/approval path. A global TMPDIR change or guessed constant is not a repair. |
+| Timing is recorded although the required feature result is wrong or unverified | Keep collection success and functional success separate. Include a sample in that check's successful-performance summary only when its acceptance condition and measurement are both valid. Retain failed/unknown samples with reasons outside that summary; do not report them as zero or silently discard them. An expected-failure test is judged by its own declared acceptance condition. |
+
+Apply the Stage 8 failure boundary in [workflow §3.8](../../../JOB_CYCLE_FLOW.md) to the actual result. An auxiliary reader/parser/recording error alone does not terminate a healthy running or review-waiting check. Preserve the error and correct only the permitted auxiliary processing; missing required evidence cannot be called PASS. A required command's unexpected failure or a required behavior/evidence mismatch stops further new checks in that attempt, preserving FAIL and remaining UNRUN. Finishing the permitted capture of already-produced output, reading preserved evidence and cleaning up owned resources are distinct from running the next check, gathering new performance samples or replaying the failed check. Test-code/fixture changes and reruns use the formal correction/new-attempt path.
+
+Review raw evidence → helper interpretation → functional judgment → performance summary/actual return as one chain. Keep the original error and partial evidence visible at each handoff. These document examples support review; they do not demonstrate real-agent behavior improvement, recovery of missing historical artifacts, or measured time/token savings.

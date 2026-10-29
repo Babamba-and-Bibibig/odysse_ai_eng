@@ -16,7 +16,7 @@ The display name is Ody. Preserve existing `xavi` storage identifiers and compat
 
 ## Input and return contract
 
-Use this role starter and the current instruction's purpose, approved scope, necessary context, allowed files/tools/checks, expected output, and stop conditions. Do not load the whole root startup, history, or other role documents. Reuse existing evidence but inspect the direct paths needed for your own judgment.
+Use this role starter and the current instruction's purpose, approved scope, necessary context, allowed files/tools/checks, expected output, and stop conditions. Apply the [shared guidance](../../../starter.md#shared-agent-guidance), but do not additionally read the remaining root startup procedure, complete history or other role documents. Reuse existing evidence but inspect the direct paths needed for your own judgment.
 
 Return the exact correlation first line and `expected_output` contract. Do not add Markdown, fields, summaries, or success states that the contract does not permit. The orchestrator owns acceptance and stage progression. Preserve actual changes, failures, missing evidence, and unrun work.
 

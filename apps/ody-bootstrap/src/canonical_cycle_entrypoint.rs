@@ -144,8 +144,12 @@ pub(crate) fn validate_protected_input(args: &[String], input: &[u8]) -> CliResu
             if state.attempt().is_some_and(|a| a.stage() == CanonicalStage::Verification) {
                 let text = std::str::from_utf8(input)?;
                 let authority = ControlBoundaryService::recovery_authority_from_snapshot(&records[..order])?;
-                let captured = ody_project_system::verification_inputs::prepare_request(text, Path::new(authority.repository_root()))?;
-                selective_verification::preflight(&captured, &records[..order])?;
+                let project = Path::new(authority.repository_root());
+                crate::verification_entrypoint::diagnostics::dispatch_preparation(
+                    project, options.required_non_blank("db")?, &records[..order], || {
+                        let captured = ody_project_system::verification_inputs::prepare_request(text, project)?;
+                        Ok(selective_verification::preflight(&captured, &records[..order])?)
+                    })?;
             }
         }
     }
@@ -1089,10 +1093,12 @@ fn reserve_dispatch_with(
             stage7_work_input_for_new_reservation(&caller_stage_work_input, &correction_source)?
         }
     } else if attempt.stage() == CanonicalStage::Verification {
-        let captured = ody_project_system::verification_inputs::prepare_request(
-            &caller_stage_work_input, Path::new(authority.repository_root()))?;
-        selective_verification::prepare(&captured, prefix, attempt,
-            authority.runtime_session_id(), &turn_id)?
+        let project = Path::new(authority.repository_root());
+        crate::verification_entrypoint::diagnostics::dispatch_preparation(project, database, prefix, || {
+            let captured = ody_project_system::verification_inputs::prepare_request(&caller_stage_work_input, project)?;
+            Ok(selective_verification::prepare(&captured, prefix, attempt,
+                authority.runtime_session_id(), &turn_id)?)
+        })?
     } else {
         caller_stage_work_input.clone()
     };
@@ -1131,21 +1137,17 @@ fn reserve_dispatch_with(
         && selective_verification::is_declared(&stage_work_input) {
         ody_domain::canonical_delegation::STAGE8_SELECTIVE_CHECK_MATRIX_OUTPUT_CONTRACT
     } else { expected_output };
+    let shared_starter = bootstrap_root.as_deref()
+        .or_else(|| Path::new(authority.repository_root()).parent())
+        .ok_or("delegate ProjectRoot has no BootstrapRoot")?.join("starter.md");
     let cautions = format!(
-        "{cautions}; you are the assigned delegate: read the complete role_starter_path and \
-         current task, not the root-only starter/00-05 startup; when only your own command is \
-         pending, await its existing native session and keep the outer functions.exec yield \
-         longer than the native wait (current tool examples: outer 60000ms, exec_command \
-         30000ms, empty write_stdin 50000ms); do not nest subsecond functions.wait polling \
-         around a running native wait; short stdin writes and actual review checkpoints may \
-         need short waits; inspect actual new output and never pass required live review \
-         automatically; do not add unrequested product README/status/history synchronization \
-         to a code or copy change; required Ody records and requested documentation remain; \
-         job cycle shell commands must explicitly start with cd to ProjectRoot \
-         (BootstrapRoot/project) for the subject program: the host Bash hook may omit the \
-         exec tool's workdir; common Ody documents and role instructions are read-only; Ody \
-         databases, reports, instructions/returns and verification records stay in BootstrapRoot \
-         and use their existing authorized Ody operations, never move them into the subject project"
+        "{cautions}; read {}#shared-agent-guidance and the complete role_starter_path/current task, \
+         not the root-only starter/00-05 startup. Those documents own command waiting, output \
+         handling and requested-document scope. Product shell commands must start with cd to \
+         ProjectRoot: the host Bash hook may omit workdir. Read Ody documents by absolute path; \
+         invoke supplied official Ody argv standalone. Keep Ody DB, instructions/returns, reports \
+         and verification records in BootstrapRoot using their authorized operations.",
+        shared_starter.display(),
     );
     let cautions = if matches!(attempt.stage(), CanonicalStage::Implementation | CanonicalStage::Correction) {
         let root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())
@@ -1572,78 +1574,24 @@ fn delegated_execution_contract(
     if stage == CanonicalStage::Verification {
         return Ok((
             STAGE8_CHECK_MATRIX_OUTPUT_CONTRACT,
-            "do not manufacture runtime or result evidence; declare exact repository-owned \
-             output paths and TMPDIR before execution; classify entries as declared expected \
-             outputs, owned transient tool residue, unexpected-but-owned residue, or unowned \
-             residue; ownership grants cleanup authority but does not make an entry expected; \
-             preserve all verification evidence until Stage 9 report readback; apply_patch may \
-             only add new evidence files in legacy execution contracts, explicitly declared by the root in the stored work-input \
-             JSON verification_evidence_files array, using file names relative to the current \
-             verification evidence directory provided by the harness; an agent-written scope file \
-             grants no permission; managed v2 instead uses only its official runner for output creation; \
-             never update, delete, move or overwrite existing evidence",
-            "raw return remains unjudged until orchestra review; zero exit with compiler or tool \
-             stderr is command success with a diagnostic disclosure, while an explicit semantic \
-             or output mismatch remains a separate verification failure; reuse producer formats \
-             already supplied or inspected; when a format is unknown, inspect its types and keys, \
-             extract the required evidence, compute lengths/hashes/comparisons and preserve \
-             structured results in the same tool execution; do not return to the model separately \
-             for metadata, keys, content and serialization of the same evidence; chain already \
-             authorized mechanical steps only after checking each actual exit/result, and return \
-             at the next new semantic review, required checkpoint, permission wait or failure; \
-             distinguish whole-request equality, \
-             source/context, candidate state, result content and storage-assigned identities; \
-             a false comparison must never be reported as equal; distinguish permission requests, \
-             actual execution, HTTP elapsed, checkpoint review and final-return waiting; \
-             internal saved-prefix notices do not prove user approval UI or a user response; \
-             a timestamp written before submitting a command is a request timestamp, not proof \
-             of approval or process start; environment assignments and output redirections can \
-             require approval of the complete shell command even when the program prefix was \
-             approved; only when the approved work includes browser verification, first read \
-             skills/ody_skills/references/browser-verification.md under BootstrapRoot; \
-             that reference supplies browser preparation, capture and connection guidance; \
-             keep live-review stdin open through the native session, using tty when required; \
-             EOF before or during required review is missing input, never a passed checkpoint; \
-             retain the closed-input state so pending and subsequent review waits fail; \
-             do not add elapsed-time expiry for execution authority, approval or review input; \
-             derive assertions from approved behavior, not incidental wording; \
-             accept equivalent valid producer forms (for example clone && cd \
-             versus separate shell lines) while checking the required command order; \
-             distinguish helper errors from actual product failures; \
-             reuse the declared preparation and prior unchanged baselines; compare identities \
-             and hashes inside tool code and return mismatching paths, affected check IDs and \
-             unchanged counts instead of printing whole baselines or every prior check object; \
-             inspect new, changed or not-yet-reviewed semantic evidence rather than rereading \
-             unchanged evidence already accepted for reuse; invoke the approved \
-             program directly instead of introducing a measurement wrapper requiring new permission; \
-             capture large stdout/stderr directly to declared files and inspect only necessary \
-             fields, never reconstruct raw bytes from model-visible tool output; preserve nanosecond \
-             integers as decimal strings across JSON/JavaScript; native polling wall_time_seconds \
-             is not full process elapsed; while your own command is running, wait on its existing \
-             native session for completion or the next required checkpoint, within the tool and \
-             reporting limits; do not alternate a separate sleep with short empty polls or add \
-             repeated file/DB/process scans without a concrete verification or live-review need; \
-             inspect actual new output and preserve required checkpoint reviews; \
-             terminate only an owned, identity-checked process through \
-             its approved signal path",
-            "report every check separately as PASS, FAIL, or UNRUN; classify command success by \
-             zero exit and its explicit result contract; preserve compiler or tool stderr from a \
-             zero-exit command as diagnostic evidence rather than command failure",
-            "after the first unexpected nonzero exit of an approved required verification command \
-             or confirmed behavior, quality or required-evidence mismatch, stop the remaining \
-             verification checks; evaluate planned negative checks against their explicit contract; \
-             an auxiliary reader, query, comparison explanation or recording error alone must not \
-             terminate a running or review-waiting verification process; preserve the original \
-             error and its correction, inspect actual producer data, and correct auxiliary handling; \
-             exec_command resolves with an exit_code on command failure, it does not necessarily \
-             throw: inspect completion and exit_code before any dependent action; never put an \
-             unchecked reader and a process signal or next check in one unconditional tool sequence; \
-             keep a required live review and its dependent signal in separate executions so the \
-             actual review result is inspected before termination; \
-             never pass a checkpoint or start the next request before required review completes; \
-             if required evidence remains unavailable, return the actual failure or UNRUN reason; \
-             do not edit product/test/fixture code or rerun a failed required check in the same \
-             attempt; diagnostic stderr or declared owned transient residue alone does not stop verification",
+            "Do not manufacture runtime or result evidence. Preserve all verification evidence \
+             through Stage 9 readback; never update, delete, move or overwrite it. Managed v2 \
+             permits only runner-produced outputs; legacy output files must be explicitly declared.",
+            "Apply the complete Test starter's execution, evidence and input-review rules. \
+             Inspect exit_code and the explicit result contract; diagnostic stderr alone is not FAIL. \
+             Preserve raw bytes through the runner or declared direct capture; never reconstruct \
+             them from model-visible output. Compare identities/hashes in tool code. Preserve \
+             required live review: EOF is missing input, never a passed checkpoint. Only when \
+             the approved work includes browser verification, first read \
+             skills/ody_skills/references/browser-verification.md under BootstrapRoot. \
+             No elapsed-time expiry grants or removes execution authority.",
+            "Return every required check as PASS, FAIL or UNRUN with actual evidence and reasons; \
+             the actual return remains unjudged until root review.",
+            "After the first unexpected required-check failure or required-evidence mismatch, \
+             stop remaining checks and preserve FAIL/UNRUN. Evaluate planned negative checks \
+             against their contract. Do not edit product/test/fixture code or rerun a failed check \
+             in the same attempt. Auxiliary errors alone do not terminate a running process or \
+             bypass required live review; follow the Test starter's correction procedure.",
         ));
     }
     if matches!(stage, CanonicalStage::Implementation | CanonicalStage::Correction) {

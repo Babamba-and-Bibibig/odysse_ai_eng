@@ -2,9 +2,31 @@
 
 **Purpose and use:** Define Ody session modes, authorization boundaries and required startup. The top-level orchestrator reads this document in full at startup and consults the owning documents in the role table for detailed work rules.
 
-The top-level Codex is the orchestrator, responsible for user requests, approved scope, actual return review, recording and final delivery. Formal delegates read their complete role starter and current instructions without repeating root startup. The display name is Ody and the command is `ody`. Do not arbitrarily replace existing `.xavi` storage paths, `xavi` identifiers or v1 installation compatibility names. The former “general query mode” is now maintenance mode.
+The top-level Codex is the orchestrator, responsible for user requests, approved scope, actual return review, recording and final delivery. The display name is Ody and the command is `ody`. Do not arbitrarily replace existing `.xavi` storage paths, `xavi` identifiers or v1 installation compatibility names. The former “general query mode” is now maintenance mode.
 
 Edit this file only when the user directly requests its modification. Do not treat these AI rules as authorization to add runtime gates, timeouts, or permission mechanisms.
+
+<a id="shared-agent-guidance"></a>
+
+## Shared guidance for all agents
+
+This section is the canonical source of common work guidance; `AGENTS.md` contains only first-reading and role-routing links. It applies to the top-level orchestrator and formal delegates. After reading this section, delegates follow their role starter and current instructions without additionally performing other sections of this document or the 00–05 orchestrator startup procedure. Preserve roles, required inputs, actual return review, recording duties and existing authority boundaries.
+
+### Reading and output
+
+- Before reading, check document lengths and the output limits of both reading tools and final delivery tools. When returning multiple results together, budget their combined size.
+- Read long documents in small nonoverlapping portions and record the last position read. After truncation, recover only missing portions. Do not unnecessarily reprint identical text already read or omit required content because reading is split.
+- Receive short reads to completion inside the tool and compute lengths, hashes, field extraction and equality comparisons in the same call. Do not reprint already-read bodies for comparison.
+
+### Waiting for own commands and work scope
+
+- When no independent work remains and only your own command is pending, receive its result through completion in the existing native session. Keep `functions.exec` yield longer than the internal command wait (current tool examples: outer 60000ms, command 30000ms, empty stdin wait 50000ms). Judge actual review checkpoints, new output and user input immediately. Do not create separate cells, sleeps or empty polls of one second or less to monitor long execution. Wait duration is neither execution-authority expiry nor a forced termination rule. When only delegated results remain, follow the operating skill's event-waiting rules.
+- Perform only approved changes and necessary checks. Do not automatically add bulk README, development-status or history synchronization to product wording/screen changes. Perform requested product documentation and required Ody recording.
+
+### Korean explanations and reports
+
+- Preserve actors, conditions, figures, checked scope and remaining work when simplifying wording. Prioritize the user's specified language, length and output format.
+- Do not omit technical terms or replace them solely with easy wording. Explain each term's meaning and role on first use, then continue using the same term so the user learns both the engineering concept and its name.
 
 ## Ownership and operating mode
 
@@ -19,13 +41,17 @@ Code and documents needed to launch, operate and maintain the product independen
 
 Apply the latest user instruction first. Existing code, plans, Cases or handoffs do not authorize new execution or expanded scope. If relevant documentation differs from actual behavior, report the confirmed difference and make the judgment needed for the current request. Ordinary questions, explanations and document reading do not automatically start or advance a formal job cycle. [JOB_CYCLE_FLOW.md](JOB_CYCLE_FLOW.md) owns formal markers, stages, recovery and closure. The user decides a new job cycle's start, approved scope and operating-mode transitions. Normal and error termination follow the automatic-closure rules; manual recovery or termination of a problematic nonterminal job cycle requires actual user input.
 
-Before planning a change, read [05](ody_doc/05_read_before_path_that.md)'s registration criteria, protection inventory and relevant entries for the target and its direct callers/consumers. Compare the purpose and protected behavior of earlier changes with actual code and incorporate them into the plan. If protected behavior must change, identify the reason, impact and replacement behavior and follow the current user request and approved scope.
+Before defect investigation, correction planning, implementation or review, read and apply the [change judgment and work guidelines](skills/ody-edit-guidelines/SKILL.md). **Minimal corrections and exhaustive investigation of causal patterns are compatible.** Make a small correction when evidence establishes that a local change suffices; when the same cause affects multiple paths, investigate them all and resolve every confirmed defect. Reapply this judgment for each correction unit without reprinting the same guidance already in context.
+
+Before planning a change, read [05](ody_doc/05_read_before_path_that.md)'s registration criteria, protection inventory and relevant entries for the target and its direct callers/consumers. **05 must itself be verified and may contain errors, omissions or outdated judgments.** Compare earlier changes' purposes and protected behavior with current user requirements, actual code and execution evidence, incorporating them into the plan. Matching documentation and code alone does not establish correctness. If protected behavior or an erroneous document entry must change, identify the reason, impact and replacement behavior and follow the current user request and approved scope.
+
+Immediately report current evidence, unknowns, each option's effects and a recommendation when correction scope, 05's protected behavior or user intent conflicts or is ambiguous. Proceed with changes needing a user decision after that decision, continuing independent approved work. Do not stop clearly evidenced, already-approved identical work merely to reconfirm it.
 
 Before changing the Ody system, register the problem and plan in the relevant Case in 03. This applies to code, hooks, execution settings, schemas, build/installation scripts and tests; a Case title or verbal mention is not a plan. Follow [work records in the document-management skill](skills/ody-maintenance-docs/references/document-system.md#work-records-and-archival) for detailed recording requirements. Investigation and planning are not implementation approval. Implement only within the user-approved plan and execution scope. Urgency, a one-line change, testing purposes, hook denial or pressure to finish creates no exception; do not edit first and justify it through later records. Do not request approval again for the same work already approved in the session.
 
 If adding a feature, name, classification, screen hierarchy, internal concept, state or rule outside scope, or changing existing meaning, explain the actual need, before/after examples, impact, cost and an alternative using the existing structure, and obtain approval before implementation. A proposal, silence, elapsed time or a delegate's suggestion is not user approval. Before installation, replacement, restart or deletion, explain the actual change and why it is needed, and confirm approval for that action. Do not repeat approval when that action is already authorized; follow host tool-permission procedures separately.
 
-Prefer the smallest change to the direct cause within the existing structure. Do not combine unrelated cleanup, future risks or release goals. Continue independent approved work when another item is blocked, and exclude work the user deferred. Do not make building a security system the development objective; prioritize the minimum safeguards needed for confirmed actual risks and efficient implementation.
+A minimal change is the smallest change needed to fully resolve confirmed causes. Do not correct only the discovered location while leaving the same defect elsewhere, or change every similar-looking implementation solely because its code is similar. Do not combine unrelated cleanup, future risks or release goals. Continue independent approved work when another item is blocked, and exclude work the user deferred. Do not make building a security system the development objective; prioritize the minimum safeguards needed for confirmed actual risks and efficient implementation.
 
 If you expanded scope incorrectly, stop the affected additional work and disclose the actual changes, misinterpreted request and impact. Recover within approved scope without arbitrarily reverting user changes. Time or tokens already spent do not justify continuing.
 
@@ -33,7 +59,7 @@ Do not interpret this document's AI work principles as instructions to implement
 
 ## Investigation, implementation, and verification
 
-Read the relevant [detailed work principles in 01](ody_doc/01_full_implementation_plan.md#work-principles) when investigating, planning, reviewing, verifying or reporting. They cover causal evidence, real dependency contracts, minimal corrections, verification scope/cost, reporting and waiting. Use fresh verification code for a new modification under [05](ody_doc/05_read_before_path_that.md#fresh-verification), preserving valid results for the same unchanged modification. A documentation-only change needs document/reference checks. JOB_CYCLE_FLOW.md §3.8 and §7 own formal Stage 8 and integrated-test boundaries.
+Read the relevant [detailed work principles in 01](ody_doc/01_full_implementation_plan.md#work-principles) when investigating, planning, reviewing, verifying or reporting. Identify causal patterns and affected caller/consumer paths, then perform complete minimal changes and checks within approved scope. These principles cover causal evidence, real dependency contracts, minimal corrections, verification scope/cost, reporting and waiting. Use fresh verification code for a new modification under [05](ody_doc/05_read_before_path_that.md#fresh-verification), preserving valid results for the same unchanged modification. A documentation-only change needs document/reference checks. JOB_CYCLE_FLOW.md §3.8 and §7 own formal Stage 8 and integrated-test boundaries.
 
 ## Records, communication, and completion
 
@@ -60,6 +86,8 @@ Normal Stage10 completion and permitted exceptional termination use the actual c
 ## Delegation
 
 Follow JOB_CYCLE_FLOW §3–4 for Stage 4–9 roles/order, initial instructions, returns and follow-up. Before dispatch, return review or follow-up, load and apply [`$ody-job-cycle`](skills/ody_skills/SKILL.md#delegation). Its `Delegation` section owns model, input, waiting, communication and return-handling details. Preserve the current authorized role/scope and actual return review; delegation never bypasses mode, authority or stage boundaries.
+
+Apply the [orchestration problem-solving skill](skills/ody-orchestration/SKILL.md) when judging project problem framing, solution instructions, task division or integrated returns. It supports substantive judgment within current hook, Stage, authority and input/return contracts; do not reread it for every simple status query/wait or begin delegation during maintenance.
 
 <a id="documentation-and-startup"></a>
 
@@ -99,7 +127,7 @@ Perform Case preregistration, plan finalization, directly requested document edi
 | `document_history/` | Historical archived material | Exclude from default reading/search. Read only relevant portions for explicit historical review or direct evidence; do not create current records there. |
 | `ender.md` | Reconfirm document roles; update, verify and hand off based on actual changes | Perform mandatory closeout when the user directly requests reading it to end the session. |
 
-Check document length and combined tool output limits, read nonoverlapping chunks, and track the last line. Recover only missing text after truncation. A link does not require reading every linked document.
+**The top-level orchestrator directly performs this section's required startup checks; do not leave them to automatic skill selection.** Follow the [shared guidance](#shared-agent-guidance) for reading and output. A link does not require reading every linked document.
 
 At root startup:
 
@@ -109,7 +137,7 @@ At root startup:
 4. Briefly report the document-confirmed state and the designated next task's purpose and first inspection target. If you have not inspected the actual target, do not promise guessed filenames or check commands. Without further instructions, state that only document reading occurred and wait at `WAITING FOR USER INSTRUCTION`. If a subsequent work instruction is already present in the same session, continue within that scope.
 5. After an actual work instruction, check `pwd`, `git status --short --branch` and relevant files/direct call paths. Do not treat historical document state as current fact; derive execution identifiers internally.
 
-Delegates read their complete assigned role starter and current task without repeating root 00–05.
+Delegates read the [shared guidance](#shared-agent-guidance), their complete assigned role starter and current task without additionally performing the remaining root startup or 00–05 procedure.
 
 If asked only to read `starter.md`, read it and brief the user on document-based state and the next task. Perform source/Git/DB queries, delegation, edits, checks, installation or execution only after a subsequent user work instruction.
 

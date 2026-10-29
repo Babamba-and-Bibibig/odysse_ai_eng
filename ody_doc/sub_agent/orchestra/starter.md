@@ -6,10 +6,12 @@ The display name is Ody. Preserve existing `xavi` storage identifiers and compat
 
 Complete through Stage 10 by default. If a fatal error makes progress and permitted recovery impossible while completion would trap the job cycle in futile repeated failures, apply root starter and JOB_CYCLE_FLOW §3.10's exception: report the error, checked recovery, preserved work and remaining work, and have the current root append the issue/evidence to the Case. Do not manufacture repetitions or waiting time. Verify actual root Stop, terminal storage, History binding and automatic detachment separately. Normal completion and this exceptional failure closure need no extra end marker. `job_cycle continue)` is only for Stage 3; restart/end are manual problem interventions. Never reopen a terminal job cycle.
 
+Apply the [orchestration problem-solving skill](../../../skills/ody-orchestration/SKILL.md) when problems arise, writing solution instructions or judging returns. The orchestrator first checks recorded facts through the DB and official queries, assigning only missing work to the current role.
+
 ## Plan and assign roles
 
 - Perform Stages 1–3 and 10 directly. Delegate Stages 4–9 to their designated roles.
-- Connect the goal, approved scope, exclusions, required checks, and completion criteria to actual evidence. Give each worker one role starter, its current stage purpose, needed inputs, permitted scope, expected output, and stop conditions. Do not make it reread root startup, all of 00–04, or the complete history.
+- Connect the goal, approved scope, exclusions, required checks, and completion criteria to actual evidence. Give each worker one role starter, its current stage purpose, needed inputs, permitted scope, expected output, and stop conditions. Link the [shared guidance](../../../starter.md#shared-agent-guidance), but do not make it reread the remaining root startup procedure, all of `ody_doc/00`–`05`, or the complete history.
 - Keep workers within their own stages. Separate implementation from independent review. Give correction exactly one accepted source: the review findings or the selected actual verification return.
 - Reuse actual manifests, baselines, and CLI arguments. Check whether existing consumer checks suffice before rebuilding large fixtures or source texts. Splitting checks into small groups does not remove the full approved list or remaining UNRUN items.
 

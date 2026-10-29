@@ -320,7 +320,9 @@ pub(super) fn tool_notice_with_closeout(
             }
         }
     }
-    if let Some(cwd) = input.shell_working_directory().or_else(|| input.working_directory()) {
+    if tool.tool_name == "Bash" {
+        notice.push_str(&format!("\nWork directory observation: {}", input.shell_working_directory_notice()));
+    } else if let Some(cwd) = input.working_directory() {
         notice.push_str(&format!("\nReceiving work directory: {}", cwd.display()));
     }
     if let Some(reason) = denied {
