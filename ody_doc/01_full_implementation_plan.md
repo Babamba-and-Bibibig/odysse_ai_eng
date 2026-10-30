@@ -63,45 +63,103 @@ When the user specifies time or token improvement targets for a particular actua
 
 <a id="work-principles"></a>
 
-## Detailed work principles
+## Detailed Criteria for Work Decisions, Verification and Reporting
 
-Read the relevant sections when investigating, planning, reviewing, verifying or reporting. They supplement startup rules without requiring the whole document at every session start. Starter owns authorization and scope; the job-cycle skill owns delegation details; JOB_CYCLE_FLOW.md owns formal stage operations.
+The detailed criteria originally in starter are collected here. Rather than reading them all at startup, read the relevant sections before the corresponding investigation, design, checking or reporting work. [starter](../starter.md) continues to own common approval, modes and mandatory startup requirements.
 
-### Investigation, design and review
+### Investigation, Design and Review
 
-- Investigate symptoms and actual inputs/records → failure location → competing causes → causal pattern and affected paths → the complete minimal correction scope. An error message or mismatched value alone does not establish the root cause. Trace required inputs through production, transfer, storage and consumption, distinguishing code defects, environment failures and agent mistakes. When uncertain, identify obtainable evidence and executable next actions. Follow the [maintenance documentation skill](../skills/ody-maintenance-docs/SKILL.md) when closing or transferring an investigation with no further action.
-- Do not declare insufficient verification a defect or cause without evidence, or use it to justify new runtime validation, acceptance gates or stopping rules. Distinguish development tests of a correction from checks enforced during Ody execution. Prefer the confirmed direct cause and the smallest repair to an existing boundary. Limit checks to the actual impact of the change; extra validation must not block normal real work.
-- Follow the [change judgment and work guidelines](../skills/ody-edit-guidelines/SKILL.md) to distinguish local corrections from exhaustive investigation, compare the meaning of same-cause candidates, and report conflicts with 05's protected behavior. Broad investigation may lead to a small correction; minimal change is not a one-file or one-function limit.
-- Identify the required actions, inputs/outputs, permissions, actual version, configuration and execution mode of critical external dependencies before relying on them. Use applicable existing measurements or the smallest permitted real check to establish that the required result reaches its consumer. Documentation, names, types, mock responses or success in another environment are insufficient. Record evidence locations, checked scope and remaining constraints. Do not implement work dependent on an unverified critical premise; continue independent verified work. Reuse evidence under the same conditions and recheck only assumptions affected by version, configuration or contract changes.
-- Do not patch external products' source, installed files or internal runners, including Codex, to fit Ody. Adapt Ody within publicly supported contracts without fabricating unavailable events or success values.
-- Choose lightweight, established, reliable dependencies and enable only the features actually called. Do not create separate infrastructure merely to avoid a dependency.
-- A review covers intended results, direct callers/consumers, data authority, layer responsibilities, dependency direction, error propagation/regressions, and conditions, boundaries, missing values and returns at the changed location. Assess the necessity of changes and checks. Read the relevant flow without expanding into an unrelated system audit. Report each finding's trigger, location, impact and smallest correction.
-- When changing external-input selection or parsing, check only affected cases. Use the actual contract to judge whether unused fields, unselected material, version changes, duplication, delays, session switches or compaction affect the result. Do not fill a fixed counterexample table every time. Non-authoritative material must not fail a valid selection. Do not replace unavailable auxiliary values with guesses or zero; follow the actual user contract when deciding whether an auxiliary failure affects the main task.
-- Limit shared-code regression review to existing behavior the change must preserve and confirmed interactions. Undefined future changes are not proof obligations. Mark downstream work skipped after an earlier failure as unverified. Verify paths required by confirmed failures or the current change's completion criteria, without turning every unexecuted operation into a new blocker.
-- Resolve conflicting responsibility, storage or failure-impact contracts in documents, plans and direct callers before the affected implementation or application. If actual inputs differ from assumptions or the same path repeatedly produces only different errors, revisit causes, selection order and error propagation. Continue the authorized smallest correction; present separate causes or expanded scope under starter's authorization rules first.
-- Distinguish the original failure, subsequent errors and failures to deliver errors. Seek existing records and read-only evidence first when diagnosis lacks data. Diagnostic code changes also require justification, minimal scope and authorization; do not report them as resolution of the original defect.
+- Investigate in this order: symptoms, actual inputs and records → failure location → comparison of candidate causes → causal pattern and impact paths → complete minimal correction scope.
+  Do not establish a root cause merely from an error message or a value mismatch. Connect the production, transmission, storage and consumption paths
+  of the required inputs, and distinguish code defects, execution-environment problems and AI operation errors. If the cause remains uncertain,
+  identify the next obtainable evidence and feasible actions, then continue investigating. Closing or transferring an investigation with no further
+  action follows the [documentation maintenance skill](../skills/ody-maintenance-docs/SKILL.md).
+- Follow [Editing Decisions and Work Guidelines](../skills/ody-edit-guidelines/SKILL.md) for distinguishing local correction from exhaustive investigation, comparing the meaning of candidates for the same cause, and reporting conflicts with 05 protected behavior. A broad investigation may result in a small correction; do not interpret minimal change as a one-file or one-function limit. If there is evidence that the same pattern will recur after a partial correction, review the structural design of the entire relevant flow before further implementation. Before making structural changes, specify current and proposed responsibilities, impacts, scope, cost, migration/recovery and verification, then obtain user review and explicit approval. A broad instruction to fix problems or silence does not approve a structural proposal that has not yet been reviewed.
+- Do not label insufficient verification as a defect or cause without evidence in a correction plan, or use it to justify adding new verification mechanisms,
+  pass conditions, gates or work-stopping rules to Ody. Distinguish development tests that confirm a correction's effect from system validation
+  enforced during Ody execution. Prioritize the confirmed direct cause and minimal correction of existing boundaries, and limit necessary checks
+  to the change's actual impact. Do not block normal real-world work by adding supplementary validation.
+- For a plan's critical external dependencies, first identify the required actions, inputs/outputs and access rights, along with actual versions, settings and execution modes.
+  Use applicable existing measurements or the smallest permitted real check to confirm that required results reach the consumption boundary.
+  Do not establish support solely from documentation, names, types, mock responses or success in another environment. Record evidence locations,
+  verification scope and remaining constraints in the plan, and do not begin implementation that depends on an unverified critical premise.
+  Proceed with verified independent work, reuse evidence under identical conditions, and recheck only affected premises when versions, settings or contracts change.
+- Do not patch the source, installed files or internal runners of external products such as Codex to fit Ody.
+  Adapt Ody within publicly supported contracts; do not fill missing capabilities with fake events or success values.
+- Choose lightweight, widely used, trustworthy dependencies and enable only the features needed for actual calls.
+  Do not build separate infrastructure merely to avoid a dependency.
+- A review request calls for checking the intended result, direct callers and consumers, data authority, layer responsibilities and dependency direction,
+  error propagation and regressions, conditions, boundary values, omissions and return values at the actual edit sites, and the need for changes and checks.
+  Read the relevant flow without expanding into an unrelated system audit. State each finding's trigger, location, impact and minimal correction.
+- When changing external-input selection or parsing, check **only affected cases**. Use the actual contract to determine whether unconsumed fields,
+  unselected data, version changes, duplicates, delays, session transitions or compaction affect the result. Do not fill a fixed counterexample matrix every time.
+  Do not fail valid results because of data that is not authoritative for selection, or fill unverifiable supplementary values with guesses or zero.
+  Follow the actual user contract when deciding whether supplementary-value failures propagate to the main task.
+- Limit shared-code regression review to existing behavior the current change must preserve and confirmed interactions.
+  Do not require proof against future changes that have not yet been defined. Mark downstream processing not executed because of an earlier failure as unverified,
+  and verify paths needed for confirmed failures or the current change's mandatory completion conditions. Do not turn every downstream operation
+  into a new blocker merely because it was not executed.
+- Resolve discrepancies in how documents, plans and direct call paths define responsibility for user results, storage or failure impact before related implementation or application.
+  If actual input differs from assumptions, or errors keep recurring on the same path with only the error changing, reexamine causes, selection order and error propagation.
+  Proceed with the approved minimal correction; present a concrete proposal first for separate causes or expanded scope under starter's correction authority and scope rules.
+- Distinguish the original failure from subsequent errors and failures to deliver errors. If diagnostic data is insufficient, first seek existing records and read-only paths.
+  Diagnostic code changes also require evidence of need, minimal scope and approval; do not report them as resolution of the original defect.
 
-### Verification scope and cost
+### Check Scope and Cost
 
-- Choose the smallest checks distinguishing the approved change's core behavior, confirmed defect and direct regressions. Apply 05's fresh verification code rule to a new modification and preserve valid results for the same modification. After success, do not repeat or broaden checks without a new change, failure or concrete concern. If the user limits verification to one check, stop when it passes.
-- Judge approval from actual scope, expected cost and environment changes. The possibility of exceeding 60 seconds, reading related code in another package, test line counts or a second check type do not independently require new approval. Perform already-authorized required checks. For broader package/workspace checks or long stress runs outside that scope, present the command, reason and expected cost for approval.
-- Write fresh test/verification code for every new modification under [05's verification rules](05_read_before_path_that.md#fresh-verification). Copying, reusing or rerunning existing check code cannot substitute for this verification. Distinguish that obligation from adding regression tests retained and repeatedly run in the repository. Add permanent regression tests only when they distinguish an actual defect within approved scope and merit repeated execution. Consider the full cost of writing, running and maintaining the body, helpers and fixtures; a fixed line count does not measure usefulness. Duplicated product logic as expected values, stale fixtures, `0 tests` and weak assertions do not establish success. Before accepting a new or existing PASS, check it against current source, actual callers and types/schemas. Derive external-input fixtures from the real producer or declared schema, not the parser's own fixed assumptions.
-- Respond to failed checks according to their actual cause and impact, without automatically adding out-of-scope fixes or broader checks. Distinguish product defects from setup or measurement-assumption errors. Before retrying, compare the failed premise with actual source, execution context and standard behavior; correct only what is necessary. Preserve PASS results with confirmed identical inputs and provenance rather than restarting the whole suite. Follow JOB_CYCLE_FLOW.md §3.8 for formal Stage 8 first-failure, return and new-attempt rules.
-- Do not create, expand, select or execute long integrated/E2E simulations combining stages, hooks, installation, publication, servers and closure. Verify the full real flow through a user-started real task; JOB_CYCLE_FLOW.md §7 defines the detailed boundary. For documentation-only changes, check changed paragraphs, references, status consistency and whitespace without adding product builds/tests.
+- Define the minimum checks that distinguish the approved change's core behavior, confirmed defects and direct regressions.
+  Apply 05's fresh-verification-code principle to new corrections, and preserve valid results for the same correction. After a pass, do not repeat checks or add kinds of checks without a new change, failure or concrete concern.
+  If the user has reduced verification to one check, finish when that check passes.
+- Decide whether checks need approval based on **actual scope, expected cost and environment changes**. Do not create new approval procedures merely because a check might take 60 seconds,
+  related code in another package must be read, a test has a certain number of lines, or a second kind of check is involved. Perform mandatory checks already approved.
+  For whole-package or workspace checks, long stress tests or similar checks beyond the approved scope, present the command, reason and expected cost for approval.
+- Write fresh test and verification code for every new correction under [05's verification principles](05_read_before_path_that.md#fresh-verification). Do not substitute copying, reusing or rerunning existing check code for this verification.
+  Distinguish this obligation from whether to add regression tests that remain in the repository and run repeatedly. Add permanent regression tests only when they distinguish an actual defect within the approved scope and are worth rerunning.
+  Evaluate the full writing, execution and maintenance cost of bodies, helpers and fixtures; do not substitute a fixed line count for usefulness.
+  Do not use expected values that duplicate product logic, stale fixtures, `0 tests` or weak criteria as evidence of success.
+  Before accepting a PASS from a new or existing check, confirm that it matches current source, actual callers and types/schemas.
+  Base external-input fixtures on actual producer structures or explicit schemas, not on a copy of the parser's fixed assumptions.
+- If a check fails, determine the next action from its actual cause and impact. Do not automatically add out-of-scope corrections or broader checks.
+  Distinguish product defects from errors in check preparation or measurement assumptions. Before retesting, compare the failed assumption with actual source, execution context and standard behavior,
+  then correct only what is necessary. Preserve PASS results whose identical inputs and original provenance are confirmed; do not restart all checks from the beginning.
+  Follow §3.8 of the 10-stage guidelines for stopping, returning and beginning a new attempt after the first failure in formal Stage 8.
+- Do not create, expand, select or run sprawling integration/E2E or real-world simulation checks that bundle multiple stages, hooks, installation, publication, servers and shutdown.
+  Verify the complete actual flow through a real-world task initiated by the user. Follow §7 of the 10-stage guidelines for the detailed prohibition scope.
+  For documentation-only work, check changed passages, references, status consistency and whitespace; do not add product builds/tests.
 
-### Explanation and result reporting
+### Explanations and Result Reporting
 
-- Answer the user's question and whole requested scope first. Use plain, complete sentences identifying necessary actors, objects and reasons, without dropping conditions or limitations required for accuracy. Do not mandate a fixed first sentence or item count. Concision removes repetition, not necessary information, conditions, evidence or causal relationships. Explain difficult material in manageable steps, and make each report understandable without previous messages. These rules apply to every reporting language and to roots and delegates.
-- Distinguish feasibility, current implementation, actual execution results and full completion. Unimplemented, awaiting approval or unexecuted does not mean impossible; a partial test, build or installation success does not mean complete. State remaining required work and why it remains. Call an action impossible only with evidence that no permitted method exists, and a judgment unavailable when the necessary evidence is missing.
-- Scale completion reports to the request: actual completed scope, remaining work/limits, direct evidence and necessary next actions. If a decision is needed, present concrete alternatives and their differences; otherwise do not invent confirmation questions or choices. Do not repeat the conclusion at the end.
-- Connect normal behavior, the actual failure, the confirmed direct cause and its impact. Explain complex flows in needed steps without repeating the entire data flow or every term's background for a short status question. Explain technical terms enough for understanding; reserve detailed investigation and chronology for questions needing them.
-- Compare claims about a real cycle's progress, failure, storage or closure with relevant DB evidence. Reuse valid queries for unchanged state and refresh when state or facts change. This rule alone does not justify DB access during document review or general explanation. If only documents were read, say the conclusion is document-based. Distinguish observations from AI submissions and speculation.
-- Correct an inaccurate report by stating what was wrong and the accurate judgment first. Do not put chronology or repeated apologies before the answer the user needs.
+- Start with a direct answer to the user's question and full request scope. Use plain language and complete sentences to identify the necessary actors, targets and reasons,
+  retaining conditions and limits needed for accuracy. Do not mandate a fixed opening phrase or number of items.
+  **Writing concisely means reducing repetition, not omitting necessary information, conditions, evidence or causal relationships.**
+  Explain difficult material fully in plain language and small steps, and make each report understandable without earlier messages.
+  This standard applies to every reporting language, including Korean and English, and to both root and subordinate agents.
+- **Distinguish feasibility, current implementation status, actual execution results and overall completion.** Do not turn unimplemented, awaiting approval or unexecuted work
+  into impossibility, or success in some checks, builds or installations into overall completion. If mandatory work remains within the approved scope, state what remains and why.
+  Use “impossible to implement” when evidence shows there is no permitted method, and “cannot determine” when the evidence needed for a decision is unavailable.
+- A completion report should cover the work actually finished, remaining work and limits, directly verified evidence and necessary next actions in proportion to the request.
+  If a decision is needed, present concrete proposals and their differences; otherwise, do not invent confirmation questions or choices. Do not repeat the conclusion at the end.
+- Connect normal behavior, the actual failure, the confirmed direct cause and its impact when explaining a cause. Break complex flows into necessary steps,
+  but do not reexplain the entire data flow or background of every term for each brief status question.
+  Explain technical terms as needed for understanding; provide detailed analysis and history when asked about them.
+- When determining the progress, failure, saving or ending of an actual job cycle, compare against relevant DB evidence. Reuse valid queries for the same state,
+  updating them when state changes or new facts arise. Do not access the DB solely because of this rule for document review or general explanations.
+  If only documents were read, say the assessment is document-based. Distinguish observed facts from AI submissions and guesses.
+- If a report was wrong, first correct the incorrect statement and give the accurate assessment. Do not put history or repeated apologies ahead of the answer the user needs.
 
-### Progress, setbacks and waiting
+### Progress, Setbacks and Waiting
 
-- Briefly announce the intended result and verification at the start. During investigation and changes, report actual progress, new facts, blockers and next actions under the session's higher-priority reporting rules. When waiting only for delegated results, state the pending result and follow the job-cycle skill's Delegation event-wait rules. This document does not impose a fixed reporting interval that interrupts an uneventful wait. Report new returns, user input and actual problems; do not present unchanged explanations as new progress.
-- Immediately report the impact and smallest next action if a key premise fails, an essential resource/permission is missing, the agreed scope becomes impossible, or expected time/cost changes substantially. Do not defer the first report until diagnosis, a confirmed solution or a scheduled update. Stop further work depending on that premise and continue possible independent work. Reporting a setback does not itself create a new approval requirement. Follow the [maintenance documentation skill](../skills/ody-maintenance-docs/SKILL.md) for Case records, handoff and archival.
-- If an investigation produces no new evidence for five minutes, reassess its method and scope. This is not a schedule for identical queries or retries. When awaiting only a final return, follow Delegation; elapsed time alone does not justify querying, interrupting a worker or declaring failure.
-- Use actual times when explaining long work, delays or user-requested timing. Do not require detailed accounting for every short action or invent unmeasured time/token figures.
-- If the user narrows scope or flags unnecessary delay, stop optional additions and answer with actual completion, remaining work and the reason for delay first. Continue within the corrected scope. Automatic continuation messages do not authorize out-of-scope changes or retries.
+- At the start, briefly state the intended result and how it will be checked. During investigation and correction, concisely report actual progress, new facts, blockers and next actions,
+  following the current session's higher-priority reporting instructions. When only waiting for delegated results, announce the start of the wait and the next item to check,
+  then follow the operations skill's Delegation event-wait criteria. This document does not itself require interrupting silent waits on a fixed reporting schedule.
+  Report what is needed when a new result, user input or actual problem arrives. Do not repeat unchanged explanations as new progress.
+- If a critical premise of the plan is wrong, mandatory resources or permissions are unavailable, completion of the agreed scope becomes impossible, or expected time or cost
+  changes substantially, immediately report the impact and minimum next action. Do not delay the first report until the cause is established, a solution is settled or a scheduled report is due.
+  Stop additional work that depends on that premise and continue feasible independent work. Do not make the problem report itself a new approval request.
+  Follow the [documentation maintenance skill](../skills/ody-maintenance-docs/SKILL.md) for Case records, handoffs and transfers concerning setbacks.
+- If an investigation yields no new evidence for five minutes, reassess its method and scope. This is not a schedule for repeating the same query or retry.
+  When only waiting for a final result, follow Delegation in the operations skill; elapsed time alone does not justify polling, interrupting an assignee or declaring failure.
+- Explain timing using actual clock times for long tasks, delay analysis or user requests. Do not require detailed time accounting for every short task.
+  Do not invent unmeasured time or token figures.
+- If the user reduces scope or points out unnecessary delay, stop optional additional work and first answer what is actually complete, what remains and why there was a delay.
+  Continue under the corrected scope afterward. Automatic continuation messages do not authorize out-of-scope changes or retries.
