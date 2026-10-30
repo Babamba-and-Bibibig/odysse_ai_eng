@@ -250,10 +250,14 @@ def cargo_executable(log, target):
     return outputs.pop()
 
 
-def build_candidate(root, work, files, status, old):
-    if status is None or not any(old.get(name) != files.get(name) for name in old.keys() | files.keys()
-                                 if name.startswith(("apps/", "systems/")) or name.endswith((".rs", "/Cargo.toml"))
-                                 or name in {"Cargo.toml", "Cargo.lock", ".cargo/config.toml"}):
+def compilation_path(name):
+    return (name.startswith(("apps/", "systems/")) or name.endswith((".rs", "/Cargo.toml"))
+            or name in {"Cargo.toml", "Cargo.lock", ".cargo/config.toml"})
+
+
+def build_candidate(root, work, files, status, old, *, rebuild=False):
+    if status is None or not (rebuild or any(
+            old.get(name) != files.get(name) for name in old.keys() | files.keys() if compilation_path(name))):
         return None
     source = work / "source"
     source.mkdir()
@@ -262,7 +266,7 @@ def build_candidate(root, work, files, status, old):
             atomic(source / name, data, mode)
     target = plain(root, "target/ody-update-build", directory=True)
     target.mkdir(parents=True, exist_ok=True)
-    print("Building the new Ody source. No AI calls are made.", flush=True)
+    print("Building the new Ody sources. No AI calls will be made.", flush=True)
     log = work / "build.log"
     with log.open("wb") as output:
         result = subprocess.run(["cargo", "build", "--release", "--locked", "-p", "ody-bootstrap",
@@ -270,7 +274,7 @@ def build_candidate(root, work, files, status, old):
                                  "--manifest-path", str(source / "Cargo.toml"), "--target-dir", str(target)],
                                 cwd=source, stdout=output, stderr=subprocess.STDOUT)
     if result.returncode:
-        raise ValueError("The build failed; the existing source was preserved. Log: " + str(log.relative_to(root)))
+        raise ValueError("The build failed; existing sources were preserved. Log: " + str(log.relative_to(root)))
     built = cargo_executable(log, target)
     candidate_directory = plain(root, "target/ody-updates/" + work.name, directory=True)
     candidate_directory.mkdir(parents=True, exist_ok=True)
@@ -309,15 +313,25 @@ def require_repository(root):
         raise ValueError("Resolve Git conflicts first.")
 
 
-def check_working(root, old, new, project_doc, ody_doc):
-    changed = git(root, "diff", "--cached", "--name-only", "-z", "HEAD").decode().split("\0")
-    if any(name and not name.startswith("project/") and not is_document(name) for name in changed):
+def staged_names(root, *, environment=None):
+    return set(filter(None, git(root, "diff", "--cached", "--name-only", "-z", "HEAD",
+                                environment=environment).decode().split("\0")))
+
+
+def owned_sources(files):
+    return {name for name in files if not name.startswith("project/") and not is_document(name)}
+
+
+def check_working(root, old, new, project_doc, ody_doc, *, force=False):
+    changed = staged_names(root)
+    if not force and any(not name.startswith("project/") and not is_document(name) for name in changed):
         raise ValueError("Preserve or resolve staged Ody source changes first.")
     for name, (mode, data) in old.items():
         if name.startswith("project/") or is_document(name):
             continue
-        if snapshot(root, name) != {"sha256": sha(data), "mode": mode}:
-            raise ValueError("Stopped because local Ody source has changed: " + name)
+        actual = snapshot(root, name)  # --force still rejects links and non-regular paths.
+        if not force and actual != {"sha256": sha(data), "mode": mode}:
+            raise ValueError("Stopped because local Ody sources were modified: " + name)
     changes = {}
     for name in sorted(old.keys() | new.keys()):
         # Do not claim a user document in HEAD/index, even when its update is deferred.
@@ -332,19 +346,32 @@ def check_working(root, old, new, project_doc, ody_doc):
     return changes
 
 
-def next_index(root, work, revision):
+def next_index(root, work, revision, *, replace=(), expected_index=None):
     index = plain(root, ".git/index")
     shutil.copy2(index, work / "index.before")
+    if expected_index is not None and snapshot(work, "index.before") != expected_index:
+        raise ValueError("Stopped because the Git index changed while preparing to apply the update.")
     environment = {"GIT_INDEX_FILE": str(work / "index.after")}
     git(root, "read-tree", revision, environment=environment)
-    # Preserve staged user documents and all staged product files, including deletions.
-    changed = set(filter(None, git(root, "diff", "--cached", "--name-only", "-z", "HEAD").split(b"\0")))
+    # Read one immutable index snapshot, including the staged bytes being replaced.
+    before_environment = {"GIT_INDEX_FILE": str(work / "index.before")}
+    changed = staged_names(root, environment=before_environment)
+    replaced = sorted(changed.intersection(replace))
+    patch_hash = None
+    if replaced:
+        data = git(root, "diff", "--cached", "--binary", "--full-index", "--no-ext-diff", "--no-textconv",
+                   "HEAD", "--", *replaced, environment=before_environment)
+        atomic(work / "staged.patch", data)
+        patch_hash = sha(data)
+    # Keep staged user documents, product files and paths outside release ownership.
+    changed = {name.encode() for name in changed.difference(replaced)}
     rows = {}
-    for row in filter(None, git(root, "ls-files", "--stage", "-z").split(b"\0")):
+    for row in filter(None, git(root, "ls-files", "--stage", "-z", environment=before_environment).split(b"\0")):
         rows[row.split(b"\t", 1)[1]] = row
     if changed:
         payload = b"".join(rows.get(name, b"0 " + b"0" * 40 + b"\t" + name) + b"\0" for name in sorted(changed))
         git(root, "update-index", "-z", "--index-info", data=payload, environment=environment)
+    return replaced, patch_hash
 
 
 def journal(root, transaction):
@@ -440,12 +467,17 @@ def recover(root, transaction):
     print("Restored the interrupted file update to its pre-update state.")
 
 
-def apply_update(root, work, old_head, new_head, files, changes, candidate):
-    next_index(root, work, new_head)
+def apply_update(root, work, old_head, new_head, files, changes, candidate, *, force=False, replace=(),
+                 expected_index=None):
+    replaced, patch_hash = next_index(root, work, new_head, replace=replace, expected_index=expected_index)
     directories = set()
     for name, states in changes.items():
         if states["before"]:
-            atomic(work / "before" / name, plain(root, name).read_bytes(), states["before"]["mode"])
+            path = plain(root, name)
+            data = path.read_bytes()
+            if {"sha256": sha(data), "mode": stat.S_IMODE(path.stat().st_mode)} != states["before"]:
+                raise ValueError("An update target changed before backup: " + name)
+            atomic(work / "before" / name, data, states["before"]["mode"])
         if states["after"]:
             for parent in PurePosixPath(name).parents:
                 if str(parent) != "." and not (root / parent).exists():
@@ -456,6 +488,7 @@ def apply_update(root, work, old_head, new_head, files, changes, candidate):
                    "index_before": sha((work / "index.before").read_bytes()),
                    "index_after": sha((work / "index.after").read_bytes()),
                    "lock_sha256": sha(token), "candidate": candidate,
+                   "force": force, "forced_staged_paths": replaced, "staged_patch_sha256": patch_hash,
                    "created_directories": sorted(directories, key=lambda name: (name.count("/"), name))}
     lock = plain(root, ".git/index.lock")
     journal(root, transaction)
@@ -490,7 +523,7 @@ def apply_update(root, work, old_head, new_head, files, changes, candidate):
     finish_install(root, transaction)
 
 
-def update(root, *, project_doc=False, ody_doc=False):
+def update(root, *, project_doc=False, ody_doc=False, force=False):
     require_repository(root)
     with update_lock(root) as state:
         pending = plain(root, STATE + "/pending.json")
@@ -502,29 +535,37 @@ def update(root, *, project_doc=False, ody_doc=False):
         manifest, old = public_tree(root, old_head)
         remote = official_remote(root, manifest["language"])
         status = installation(root)
-        print("Checking the official release. Unselected documents and the project will be preserved.", flush=True)
+        print("Checking the official release. Unselected documents and projects will be preserved.", flush=True)
         git(root, "fetch", "--no-tags", "--no-recurse-submodules", remote,
             "+refs/heads/main:refs/remotes/origin/main")
         new_head = git(root, "rev-parse", "refs/remotes/origin/main").decode().strip()
         git(root, "merge-base", "--is-ancestor", old_head, new_head)
         _, files = public_tree(root, new_head, manifest["language"])
-        changes = check_working(root, old, files, project_doc, ody_doc)
-        if not changes and new_head == old_head:
-            print("Already up to date. Unselected documents and the project were preserved.")
+        changes = check_working(root, old, files, project_doc, ody_doc, force=force)
+        replace = owned_sources(old) if force else set()
+        if not changes and new_head == old_head and not (force and staged_names(root).intersection(replace)):
+            print("Already up to date. Unselected documents and projects were preserved.")
             return
         work = state / uuid.uuid4().hex
         work.mkdir(mode=0o700)
-        candidate = build_candidate(root, work, files, status, old)
+        index_before_build = snapshot(root, ".git/index") if force else None
+        if force:
+            print("Forced update: local changes to existing release sources will be backed up before those sources are replaced with official sources.", flush=True)
+        candidate = build_candidate(root, work, files, status, old,
+                                    rebuild=force and any(compilation_path(name) for name in changes))
         # Recheck after a potentially long build; no live project is used as build input.
-        if check_working(root, old, files, project_doc, ody_doc) != changes:
+        if check_working(root, old, files, project_doc, ody_doc, force=force) != changes:
             raise ValueError("Stopped because local files changed during the build.")
+        if force and snapshot(root, ".git/index") != index_before_build:
+            raise ValueError("Stopped because the Git index changed during the build.")
         if installation(root) != status:
             raise ValueError("Stopped because the Ody installation changed during preparation.")
-        apply_update(root, work, old_head, new_head, files, changes, candidate)
+        apply_update(root, work, old_head, new_head, files, changes, candidate, force=force, replace=replace,
+                     expected_index=index_before_build)
         print("Ody update complete: " + new_head[:12])
-        print("Pre-update file backups: " + str(work.relative_to(root)) + "/before")
+        print("Pre-update file backup: " + str(work.relative_to(root)) + "/before")
         if status is None:
-            print("First installation was not performed. Run bash start.command if needed.")
+            print("Initial installation was not performed. Run bash start.command if needed.")
 
 
 def main():
@@ -532,10 +573,12 @@ def main():
     parser.add_argument("command", choices=("update",))
     parser.add_argument("-project_doc", action="store_true", help="also back up and reset the nine default project documents to barebone templates")
     parser.add_argument("-ody_doc", action="store_true", help="also back up and reset release-owned default Ody documents to barebone templates")
+    parser.add_argument("--force", action="store_true", help="Back up local and staged changes to existing release sources, then replace those sources with official sources")
     options = parser.parse_args()
     os.umask(0o077)
     try:
-        update(Path(__file__).resolve().parent, project_doc=options.project_doc, ody_doc=options.ody_doc)
+        update(Path(__file__).resolve().parent, project_doc=options.project_doc,
+               ody_doc=options.ody_doc, force=options.force)
     except (OSError, ValueError, KeyError, TypeError) as error:
         print("Ody update stopped: " + str(error), file=sys.stderr)
         print("Preserve existing data and backups in .xavi/updates. Rerun the same command to resume an interrupted update.", file=sys.stderr)

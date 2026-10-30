@@ -96,7 +96,28 @@ Run these commands in a regular terminal from your edition folder. The updater u
 
 The default updates **Ody source and package configuration only**, preserving the entire project and Ody documents. `-project_doc` resets only the nine initial project documents; `-ody_doc` resets only release-owned Ody documents, including the README, startup/closeout/workflow instructions, role guides, and skill documents. These options **replace the selected documents with barebone templates**. Additional user documents, product code, and the project's Git repository are preserved. Original files are backed up under `.xavi/updates/<id>/before/`, with the original root Git index in `index.before` beside that directory.
 
-You can update without ending the job cycle. Bound and pending cycles, databases, personal settings, and records are preserved. Local Ody source edits, conflicts, installation drift, another update's locks, or a different language remote stop the update without automatic overwrites. When Ody is already installed, the updater completes any required build before refreshing that installation while retaining its identity. It does not perform a first installation or initialize a project. Rerun the same command after an interruption; keep backups and existing locks. Use `./ody`; `/ody` would name a file at the OS root.
+You can update without ending the job cycle. Bound and pending cycles, databases, personal settings, and records are preserved. The default command stops on local Ody source edits without automatic overwrites. Conflicts, installation drift, another update's locks, or a different language remote also stop the update. When Ody is already installed, the updater completes any required build before refreshing that installation while retaining its identity. It does not perform a first installation or initialize a project. Rerun the same command after an interruption; keep backups and existing locks. Use `./ody`; `/ody` would name a file at the OS root.
+
+From the distribution root, run `./ody update --force` to back up local changes to source managed by the existing release and replace it with official source. To update the default Ody documents as well, run:
+
+```sh
+./ody update -ody_doc --force
+```
+
+`--force` replaces only content changes, deletions, permission changes, and staged changes in existing release source. It preserves the entire project and additional user files; replacing the nine default project documents requires selecting `-project_doc` separately. Force does not bypass collisions between new public paths and user files, links, installation tampering, active locks, or diverged Git history. Original files are saved under `.xavi/updates/<id>/before/`, the original Git index in `index.before`, and replaced staged source differences in `staged.patch`. Even when restoring modified source for the same official version, any required official executable is built first if an installation already exists.
+
+If the installed updater does not recognize `--force`, download the official updater to a temporary file and run it once. The example below runs from the **Korean distribution root**. For the English edition, replace `odysse_ai_kor.git` in the official URL with `odysse_ai_eng.git`. This does not manually overwrite files or initialize the project. After success, `--force` is available with the normal `./ody update` command.
+
+```sh
+(
+  set -e
+  git fetch --no-tags --no-recurse-submodules https://github.com/Babamba-and-Bibibig/odysse_ai_kor.git main
+  ody_updater=$(mktemp ./.ody-update.XXXXXX)
+  trap 'rm -f -- "$ody_updater"' EXIT
+  git show FETCH_HEAD:ody > "$ody_updater"
+  python3 "$ody_updater" update -ody_doc --force
+)
+```
 
 Safe new files and directories listed in the official `distribution/source-manifest.json` automatically enter the update inventory. Adding, renaming or deleting release files does not require changing the updater or running a separate command. Collisions with user-owned paths stop without overwriting them; document options and backup rules still apply.
 
