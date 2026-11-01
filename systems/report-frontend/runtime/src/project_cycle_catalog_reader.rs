@@ -798,6 +798,16 @@ fn read_frozen_authority_reporter_input(
         serde_json::from_str(serialized_handoff.trim()).map_err(|error| {
             integrity(format!("accepted V2 reporter input JSON is invalid: {error}"))
         })?;
+    if version == ody_domain::canonical_delegation::Stage9ReporterContractVersion::V5 {
+        let rows = draft.snapshot.records();
+        let position = rows.iter().position(|row| row.source().kind() == CanonicalSourceKind::InjectionBundle
+            && row.source().payload() == injection.encode()).ok_or_else(|| integrity("report injection absent"))?;
+        let expected = ody_application::services::stage_transition::report_reentry_binding(
+            &rows[..position], injection.attempt().sequence().get()).map_err(integrity)?;
+        if encoded["report_reentry"] != expected {
+            return Err(integrity("report reentry selection differs from its exact injection prefix"));
+        }
+    }
     let frozen_boundary = encoded
         .get("pre_reporter_boundary")
         .and_then(|boundary| boundary.get("canonical"))

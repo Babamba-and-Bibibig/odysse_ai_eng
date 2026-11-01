@@ -212,6 +212,13 @@ impl CanonicalSourceCommit {
                     "terminal interruption requires the dedicated close gate",
                 ));
             }
+            PersistedCycleAction::Judgment(judgment)
+                if judgment.kind() == JudgmentKind::StageTransitionReviewed =>
+            {
+                return Err(CanonicalCommitValidationError::SourceSemanticMismatch(
+                    "reviewed stage transition requires its dedicated application gate",
+                ));
+            }
             PersistedCycleAction::Judgment(_) => {}
         }
         if is_active_delegated_judgment(before, &action) {
@@ -222,6 +229,23 @@ impl CanonicalSourceCommit {
         if is_close_lifecycle_judgment(before, &action) {
             return Err(CanonicalCommitValidationError::SourceSemanticMismatch(
                 "Stage 9 close or Stage 10 judgment requires the close lifecycle application gate",
+            ));
+        }
+        Self::with_action_internal(expected_previous_order, before, after, source, action)
+    }
+
+    pub(crate) fn stage_transition_with_action(
+        expected_previous_order: u64,
+        before: CycleState,
+        after: CycleState,
+        source: CanonicalSourceEnvelope,
+        action: PersistedCycleAction,
+    ) -> Result<Self, CanonicalCommitValidationError> {
+        if !matches!(&action, PersistedCycleAction::Judgment(j)
+            if j.kind() == JudgmentKind::StageTransitionReviewed)
+        {
+            return Err(CanonicalCommitValidationError::SourceSemanticMismatch(
+                "stage transition requires its typed judgment",
             ));
         }
         Self::with_action_internal(expected_previous_order, before, after, source, action)
@@ -327,7 +351,7 @@ impl CanonicalSourceCommit {
             PersistedCycleAction::Judgment(judgment)
                 if matches!(
                     judgment.kind(),
-                    JudgmentKind::InterruptReceived | JudgmentKind::UserTerminated | JudgmentKind::FailureTerminated
+                    JudgmentKind::InterruptReceived | JudgmentKind::UserTerminated | JudgmentKind::FailureTerminated | JudgmentKind::StageTransitionReviewed
                 )
         ) {
             return Err(CanonicalCommitValidationError::SourceSemanticMismatch(
@@ -699,6 +723,10 @@ fn validate_direct_lineage_with_authority(
     prior: &[StoredCanonicalSource],
     authority: Option<&RecoveryAuthority>,
 ) -> Result<(), CanonicalCommitValidationError> {
+    if crate::services::stage_transition::is_record(record) {
+        return crate::services::stage_transition::validate_record(record, prior)
+            .map_err(|_| lineage_mismatch("invalid reviewed stage transition"));
+    }
     if crate::services::control_boundary_service::root_turn_recovery::is_record(record) {
         return crate::services::control_boundary_service::root_turn_recovery::record_is_exact(record, prior)
             .then_some(())
@@ -1999,6 +2027,10 @@ fn validate_judgment_source(
     source: &CanonicalSourceEnvelope,
     judgment: &PersistedJudgmentAction,
 ) -> Result<(), CanonicalCommitValidationError> {
+    if judgment.kind() == JudgmentKind::StageTransitionReviewed {
+        return crate::services::stage_transition::validate_source(before, source, judgment)
+            .map_err(|_| lineage_mismatch("invalid stage transition source"));
+    }
     let attempt =
         before.attempt().ok_or(CanonicalCommitValidationError::SourceSemanticMismatch(
             "judgment source requires an active cycle attempt",
@@ -2193,6 +2225,14 @@ fn validate_control_source(
         return delegation_recovery_service::validate_recovery_source(before, source, &data)
             .map_err(|error| lineage_mismatch(error.0));
     }
+    if kind == PersistedControlKind::DelegatedRestriction {
+        if payload != crate::services::code_change_evidence::projection_from_hash(source.payload_hash())
+            || !(4..=9).contains(&source.stage().number()) || source.role() != CanonicalRole::Orchestra
+            || source.kind() != CanonicalSourceKind::RuntimeBoundary {
+            return Err(lineage_mismatch("withdrawal source differs from its exact root judgment"));
+        }
+        return Ok(());
+    }
     if kind == PersistedControlKind::VerificationInputReview {
         if payload != crate::services::code_change_evidence::projection_from_hash(source.payload_hash())
             || source.stage() != CanonicalStage::Verification || source.role() != CanonicalRole::Orchestra
@@ -2220,7 +2260,7 @@ fn validate_control_source(
     }
     let expected = match kind {
         PersistedControlKind::RootTurnRecovery => unreachable!("root turn recovery was validated above"),
-        PersistedControlKind::VerificationExecution | PersistedControlKind::VerificationInputReview => {
+        PersistedControlKind::VerificationExecution | PersistedControlKind::VerificationInputReview | PersistedControlKind::DelegatedRestriction => {
             unreachable!("verification execution returned through its typed source validator")
         }
         PersistedControlKind::CodeChangeEvidence => {

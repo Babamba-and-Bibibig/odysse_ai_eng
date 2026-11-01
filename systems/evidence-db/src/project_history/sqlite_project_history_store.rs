@@ -212,6 +212,9 @@ impl ProjectHistoryStore for SqliteProjectHistoryStore {
             ProjectHistoryProjectionRowsV1::from_lifecycle(&current).map_err(|error| {
                 integrity_error(format!("current projections are invalid: {error}"))
             })?;
+        if event.kind() == ody_domain::project_history::LifecycleEventKindV1::ReportRevisionOpened {
+            super::schema::enable_report_revisions(&transaction)?;
+        }
         let after_rows = ProjectHistoryProjectionRowsV1::from_lifecycle(&next)
             .map_err(|error| integrity_error(format!("next projections are invalid: {error}")))?;
         if !before_rows

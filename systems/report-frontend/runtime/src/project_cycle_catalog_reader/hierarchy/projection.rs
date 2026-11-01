@@ -167,12 +167,15 @@ fn project_local_stage8_acceptance(
             )
         })
         .collect::<Vec<_>>();
-    if accepted.len() > 1 {
+    if accepted.windows(2).any(|pair| !local.iter().any(|item|
+        item.record.order() > pair[0].record.order()
+            && item.record.order() < pair[1].record.order()
+            && ody_application::services::stage_transition::is_record(item.record))) {
         return Err(integrity(
             "one cutoff-local segment contains multiple accepted Stage 8 judgments",
         ));
     }
-    let Some(accepted) = accepted.first().copied() else {
+    let Some(accepted) = accepted.last().copied() else {
         return Ok(LocalStage8Acceptance::None);
     };
     let Some(PersistedCycleAction::Judgment(action)) = accepted.record.action() else {
@@ -208,7 +211,7 @@ fn project_local_stage8_acceptance(
             judgment_order: accepted.record.order(),
         });
     };
-    if matrix.outcome() != Stage8CheckMatrixOutcome::Pass {
+    if !matrix.outcome().requirements_satisfied() {
         return Err(integrity(
             "AcceptedForReport conflicts with a non-passing cutoff-local Stage 8 matrix",
         ));
@@ -468,8 +471,8 @@ fn stage8_correction_boundary_kind(outcome: Stage8CheckMatrixOutcome) -> CycleCa
     match outcome {
         Stage8CheckMatrixOutcome::Fail => Ok(SegmentBoundaryKindV1::Failed),
         Stage8CheckMatrixOutcome::Unrun => Ok(SegmentBoundaryKindV1::InProgress),
-        Stage8CheckMatrixOutcome::Pass => Err(integrity(
-            "Stage 8 correction conflicts with an all-PASS cutoff-local matrix",
+        Stage8CheckMatrixOutcome::Pass | Stage8CheckMatrixOutcome::RequiredSetSatisfied => Err(integrity(
+            "Stage 8 correction conflicts with satisfied active requirements in the cutoff-local matrix",
         )),
     }
 }
@@ -1744,7 +1747,7 @@ fn validate_frozen_attempt<'a>(
         .ok_or_else(|| integrity("frozen V2 attempt has no source-record set"))?;
     // V4 omits observed source wrappers for delegated stages. The immutable IDs still bind to
     // the validated canonical records below; older inputs and early stages retain exact refs.
-    let compact_sources = reporter_contract_version == Stage9ReporterContractVersion::V4
+    let compact_sources = matches!(reporter_contract_version, Stage9ReporterContractVersion::V4 | Stage9ReporterContractVersion::V5)
         && stage >= 4;
     let source_evidence = attempt
         .get("source_evidence")

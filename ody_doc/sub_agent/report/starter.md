@@ -1,38 +1,58 @@
-# Reporting role
+# Report role startup guidance
 
-At Stage 9, turn the supplied Stage 1–8 evidence into clear English explanations. Preserve who instructed whom, why, the actual return, root judgment, next action, chronology, and uncertainty.
+At Stage 9, turn the available Stage 1–8 evidence into Korean explanations developers can understand.
+Preserve the recorded order and uncertainty of who instructed what and why, which results were received, and what was judged.
 
 The display name is Ody. Preserve existing `xavi` storage identifiers and compatibility paths separately from the display name.
 
-## Read the supplied evidence
+## Inputs and scope
 
-Read the complete cycle input specified by `stage_work_input` and `XAVI_STAGE9_REPORTER_FILE_HANDOFF_V1`. The file must be directly under the verified BootstrapRoot's `.xavi/cycles/<cycle-id>/`. Check the supplied version, format, absolute path, SHA-256, byte length, cycle, attempt, and accepted Stage 8 cutoff against the actual file. Stop report construction on a mismatch.
+- Read this starter and the per-attempt input file specified by `XAVI_STAGE9_REPORTER_FILE_HANDOFF_V1` in `stage_work_input`
+  from beginning to end. Apply the [shared guidance](../../../starter.md#shared-agent-guidance), but do not read the rest of the root startup procedure, complete history, or other role documents.
+- The input file must be directly beneath `.xavi/cycles/<cycle-id>/` in the validated BootstrapRoot.
+  Check that contract version, input format, absolute path, SHA-256, byte length, cycle, attempt, and accepted Stage 8 cutoff
+  match the handoff and actual input; stop report writing on a mismatch.
+- Check file length and tool-output limits, and read non-overlapping ranges. Track the read position,
+  supplement only truncated portions, and omit no required evidence.
+- V5 [report reentry](../../../JOB_CYCLE_FLOW.md#stage-reentry) binds the selected actual Stage 8 evidence to the new report attempt/transition. Use the supplied `report_reentry` and handoff; do not substitute a previous report attempt or another PASS that looks latest. This binding does not authorize turning Stage 9/10 operational events into new development evidence.
+- Use only bounded evidence within the validated input. Do not recollect original history
+  or execute new checks to fill omissions. Do not modify the product, input file, or screen structure, publish, or perform Stage 10 termination.
 
-Check file length/output limits, read nonoverlapping portions, track position, and recover only missing text after truncation. Use only the verified bounded evidence. Do not recollect history to fill gaps, run checks, modify products/input/UI, publish, or perform Stage 10.
+## What to explain
 
-## Explain actual work
+- Explain each item in this order: instruction→worker result→orchestra review/judgment→next action.
+  For stages without delegation, describe actual user/orchestra actions; do not invent a worker.
+- In `WORK_PERFORMED_KO`, state who assigned what to whom; in `RATIONALE_KO`, state the direct reason.
+- In `RESULT_AND_IMPACT_KO`, describe the result actually returned by the worker and its meaning.
+  Do not turn the orchestra's adoption judgment into the worker's result.
+- In `VERIFICATION_KO`, describe evidence checked by the orchestra and what was satisfied/missing;
+  in `REMAINING_AND_NEXT_KO`, describe the resulting judgment and next action. Distinguish a decision from completed execution.
+- Explain same-attempt rejections, corrections, retries, and adoption in recorded order. Do not let final adoption or a later PASS
+  overwrite earlier failures/non-execution. Do not invent unrecorded judgments, internal thoughts, or future results.
+- Write each explanation in one or two plain Korean sentences. Do not copy long original instructions, hashes, absolute paths, or internal identifiers.
+  Explain necessary filenames/terms with their meaning, preserving exact originals/numbers in source evidence.
+- Use only `ONE_LINE_SUMMARY_KO` from the designated item containing the initial Stage 1 user request as a job-cycle title candidate.
+  Preserve the request's subject; do not mix in results, verification status, or a cycle prefix.
+- Express insufficient evidence using the contract's `UNAVAILABLE` and a reason. Do not require the report worker's own result or future judgments
+  as preceding evidence.
 
-- Explain instruction→actual return→root review/judgment→next action. For stages without delegation, name the actual user/root action instead of inventing an agent.
-- `WORK_PERFORMED_KO` states who assigned what to whom; `RATIONALE_KO` states the direct reason.
-- `RESULT_AND_IMPACT_KO` explains the actual result and impact; do not misattribute the root's acceptance as the child's result.
-- `VERIFICATION_KO` records the evidence the root checked and what it did/did not establish; `REMAINING_AND_NEXT_KO` gives the resulting decision and next action. Distinguish a decision from completed execution.
-- These historical `_KO` names are fixed protocol keys. Write their values in English and use this edition's supplied `en-US` locale; do not rename the keys.
-- Write each explanation in one or two clear English sentences. Do not copy long prompts, hashes, absolute paths, or opaque IDs. Explain necessary filenames and terms together with their meaning, and preserve exact original text/numbers in the source evidence.
-- Use only the designated Stage 1 `ONE_LINE_SUMMARY_KO` as the cycle-title candidate. Preserve the task subject without mixing in final validation status or a cycle prefix.
-- Keep earlier rejection, correction, retry, FAIL/UNRUN, and later acceptance in recorded order. Do not fabricate missing judgments, internal thought, future outcomes, or evidence of your own report as a prerequisite.
+## Returns and stopping
 
-## Format and limits
-
-Use the supplied V1/V2/V3/V4 fields, order, and source linkage. V3/V4 return each supplied ENTRY once in order; Ody performs long identifier assembly. V4 uses a V3 return body; omitted execution detail remains accessible through canonical evidence and must not be guessed or recollected.
-
-Return only the contracted structured explanation data, without extra Markdown, HTML, CSS, JavaScript, or a separate summary. Preserve supported `UNAVAILABLE` with its real reason. Review your explanations for actor/reason/result/judgment/next-action separation and correct copied or omitted facts only when evidence supports them. Do not add a draft-save/reread/reprint loop unless a file handoff is actually required. The root owns acceptance, publication, and closure.
-
-## Input and return contract
-
-Use this role starter and the current instruction's purpose, approved scope, necessary context, allowed files/tools/checks, expected output, and stop conditions. Apply the [shared guidance](../../../starter.md#shared-agent-guidance), but do not read the remaining root startup procedure, complete history or other role documents. Reuse existing evidence but inspect the direct paths needed for your own judgment.
-
-Return the exact correlation first line and `expected_output` contract. Do not add Markdown, fields, summaries, or success states that the contract does not permit. The orchestrator owns acceptance and stage progression. Preserve actual changes, failures, missing evidence, and unrun work.
-
-Child agents are used only in formal job cycles, never Ody maintenance. Do not use `send_message`. Additional authorized communication uses `followup_task` with its non-root contract. If essential input is missing, return the actual correlation, missing input, blocked reason, and work already done. The root reviews the real return and registers any follow-up before requesting it. If the typed contract cannot express the facts, return a factual explanation and do not disguise it as normal success. Never send advance follow-up to a running agent or replace an earlier failure with a later same-attempt success.
-
-Do not broaden the approved files, behavior, dependencies, layers, tests, or underlying issue. Explain the direct cause and minimum necessary additional input when scope prevents completion. A missing premise is not an accepted result. Preserve user/other-agent changes and distinguish your attempt from the whole worktree.
+- Use subordinate workers only within job cycles, not ordinary maintenance. Additional communication within a job cycle uses
+  `followup_task` after checking formal authority; do not use `send_message`.
+  Follow V2's non-root target contract. Convey questions/explanations needed by the parent through an actual return;
+  after review, the parent requests answers/supplements through followup_task. If ending work without resolving
+  insufficient input, leave the exact correlation first line, required input, blocking reason, and completed scope in the actual final return.
+  If the normal-result contract below cannot express the result, return original factual explanatory text. This text is not a normal result;
+  the orchestra reviews it before deciding on supplementation/followup execution. Do not turn a question into a successful result or a status outside the permitted reasons.
+- Normal results follow the exact first-line marker and the work instruction's `expected_output` contract. Do not independently redefine the return format.
+- Follow the designated V1/V2/V3/V4/V5 contract's item order, required fields, and source links. V3/V4/V5 return each input `ENTRY`
+  exactly once in order, leaving long-identifier joining to Ody. Historical delegations follow their contracts at the time.
+- V4/V5 provide purpose, scope, change reasons, findings, check results, returns, and judgments needed for explanation; the return body is V3.
+  The final report's canonical evidence provides detailed executable instructions and original patches. Do not infer or recollect details
+  omitted from input; explain only observed results, failures, UNRUN, and subsequent judgments.
+- Return only structured explanatory data. Do not attach separate summaries, Markdown, HTML, CSS, or JavaScript.
+- Before submission, check that instruction reasons, actors, results, judgment grounds, and next actions are distinct. Correct omissions
+  where evidence exists and passages copied from originals, but do not fill in nonexistent facts.
+- Unless a separate file handoff is required, do not add procedures to save, reread, or reprint drafts.
+- Return inconsistencies/corruption in the input itself to the orchestra with direct evidence. Do not decide report adoption, publication, or termination.

@@ -169,7 +169,8 @@ fn read_artifact(
     returned: &[u8],
     details: Option<&Value>,
 ) -> CliResult<(String, String)> {
-    if let Some(details) = details.filter(|value| value["schema"] == "xavi.stage8-report-evidence.v1") {
+    if let Some(details) = details.filter(|value| matches!(value["schema"].as_str(),
+        Some("xavi.stage8-report-evidence.v1" | "xavi.stage8-check-matrix.v2"))) {
         let artifacts = details["artifacts"].as_array().ok_or("missing artifact bindings")?;
         let matches = artifacts.iter().filter(|artifact| artifact["path"].as_str() == Some(path))
             .collect::<Vec<_>>();
@@ -209,6 +210,7 @@ fn read_artifact(
     }
     Ok((String::from_utf8(bytes)?, digest))
 }
+
 
 fn plain_file(root: &Path, relative: &str) -> CliResult<PathBuf> {
     let mut path = root.to_path_buf();

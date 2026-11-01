@@ -207,6 +207,12 @@ pub(super) fn pre(args: &[String], input: &CodexHookInput) -> EntryResult<CodexH
         });
     }
     if tool.kind == ToolActivityKind::InterruptAgent && waiting {
+        if input.observed_runtime_agent_id().is_none()
+            && !matches!(view, DurableDelegatedLifecycleView::EarlyStopReceivedAwaitingPost(_))
+            && view.runtime_agent_id() == Some(target)
+            && ody_application::services::delegated_restriction_service::active(records, injection)?.interrupt_requested {
+            return Ok(CodexHookResponse::Continue.with_notice("Request interruption of the same worker according to the stored user withdrawal. The tool response is not evidence of process cancellation, execution ending or a final return, so check the original execution's actual observations and return"));
+        }
         return Ok(CodexHookResponse::DenyPreTool {
             reason: "Ody actor manipulation denied: wait for the actual final return. Record missing facts separately, then review the return before sending a follow-up instruction".into(),
         });

@@ -46,7 +46,7 @@ pub struct DeveloperPresentationV1 {
 
 impl DeveloperPresentationV1 {
     /// The only locale emitted by this contract.
-    pub const LOCALE: &str = "en-US";
+    pub const LOCALE: &str = "ko-KR";
 
     /// The stable versioned identifier for this presentation contract.
     pub const FORMAT_IDENTIFIER: &str = "xavi.developer-presentation.v1";

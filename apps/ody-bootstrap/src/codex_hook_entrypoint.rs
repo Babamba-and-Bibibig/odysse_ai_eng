@@ -74,6 +74,7 @@ use crate::{CliOptions, is_codex_agent_name, json_string};
 
 type EntryResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
+
 fn resolve_hook_project_roots(input: &str) -> EntryResult<VerifiedProjectRoots> {
     resolve_installed_project_roots(input)
 }
@@ -98,6 +99,7 @@ use read_phase::HookReadPhase;
 pub(crate) mod clarification;
 mod delegation_cleanup;
 mod delegation_control;
+mod withdrawal;
 mod followup;
 mod operational_tokens;
 mod product_effect;
@@ -166,6 +168,9 @@ fn bash_command_target(arguments: &[String], executable: &str) -> BashCommandTar
         return BashCommandTarget::OtherOdy;
     }
     match arguments.get(2).map(String::as_str) {
+        Some("transition") if !arguments.iter().any(|arg| arg == "--input-json") => {
+            BashCommandTarget::PublicReadOnly
+        }
         Some("status" | "context" | "verify" | "summary" | "prompt") => {
             BashCommandTarget::PublicReadOnly
         }
@@ -182,6 +187,7 @@ fn bash_command_target(arguments: &[String], executable: &str) -> BashCommandTar
             | "omission-report"
             | "delegation-recovery"
             | "recovery"
+            | "transition"
             | "report-close"
             | "stage9-close"
             | "report-presentation"
@@ -489,6 +495,7 @@ fn require_lower_hex_sha256(value: &str, field: &str) -> EntryResult<()> {
 
 fn case4_operation_name(command: &str) -> EntryResult<&'static str> {
     Ok(match command {
+        "transition" => "ReviewStageTransition",
         "plan" => "AppendOrchestraPlan",
         "judge" => "SubmitJudgment",
         "clarify" => "ResumeClarification",
@@ -503,8 +510,8 @@ fn case4_operation_name(command: &str) -> EntryResult<&'static str> {
         "stage9-close" => "JudgeStage9Close",
         "report-presentation" => "RecordReportPresentation",
         "final-close" => "FinalClose",
-        "create" => return Err("cycle creation remains owned by the formal Start hook".into()),
-        _ => return Err(format!("unsupported protected cycle mutation: {command:?}").into()),
+        "create" => return Err("job cycle creation remains owned by the formal Start hook".into()),
+        _ => return Err(format!("unsupported protected job cycle mutation: {command:?}").into()),
     })
 }
 
@@ -817,10 +824,10 @@ fn case4_operation_intent(
     let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory
         .load_snapshot(context.database_path(), context.cycle_id())?;
     let contract = NextOperationService::project_snapshot(context.cycle_id(), &snapshot)?;
-    let contract = constrain_next_operation_except(
+    let contract = constrain_next_operation_from_snapshot(
         contract,
         Path::new(root.bootstrap_root),
-        context.database_path(),
+        &snapshot,
         authenticated_pending_id,
     )?;
     let contract = if requested_operation == "ReserveDelegatedFollowup"
@@ -836,6 +843,9 @@ fn case4_operation_intent(
     } else if requested_operation == "RecordDelegationOmission" {
         let Some(report) = contract.omission_report_operation() else { return Ok(None); };
         report
+    } else if requested_operation == "ReviewStageTransition" {
+        let Some(review) = contract.stage_transition_operation() else { return Ok(None); };
+        review
     } else if requested_operation == "RuntimeRecovery" {
         let Some(review) = contract.runtime_recovery_operation() else { return Ok(None); };
         review
@@ -2099,10 +2109,10 @@ fn handle_project(
     let encoded = stage_notice::encode_in_phase(args, &input, &response, display.as_ref(), &mut reads)?;
     let progress = trace.as_ref().and_then(|trace| {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-        match trace.prepare_progress_report_in_phase(&input, &response, replayed, now, &mut reads) {
+        match trace.prepare_report_in_phase(&input, &response, replayed, now, &mut reads) {
             Ok(progress) => progress,
             Err(error) => {
-                eprintln!("Failed to prepare Ody progress-report context; original control and tool results are preserved: {error}");
+                eprintln!("Ody progress-report context preparation failed; original control and tool results are preserved: {error}");
                 None
             }
         }
@@ -2159,7 +2169,9 @@ fn handle_project_response_in_phase(
         }));
     }
     if input.is_observation_only() {
-        return Ok(CodexHookResponse::Continue);
+        return Ok(withdrawal::permission(args, input, reads).unwrap_or_else(|error| {
+            CodexHookResponse::DenyPermission { message: format!("Ody user withdrawal check failed: {error}. Do not treat this as approval or cancellation of an existing permission request.") }
+        }));
     }
     if user_prompt_intent == Some(UserPromptIntent::Ambiguous) {
         let response = CodexHookResponse::Block {
@@ -2317,6 +2329,14 @@ fn handle_project_response_in_phase(
             (arguments.first().map(String::as_str) == current_hook_executable().ok()?.to_str()
                 && crate::verification_entrypoint::is_command(&arguments)).then_some(arguments)
         });
+        let restriction_command = input.bash_pre_tool().and_then(|bash| {
+            let arguments = parse_single_shell_command(bash.command()).ok()?;
+            (arguments.first().map(String::as_str) == current_hook_executable().ok()?.to_str()
+                && crate::delegated_restriction_entrypoint::is_command(&arguments)).then_some(arguments)
+        });
+        if restriction_command.is_some() && !matches!(&association, ProjectHookAssociation::Bound(_)) {
+            return Ok(CodexHookResponse::DenyPreTool { reason: "User withdrawals can be recorded only in the currently associated job cycle".into() });
+        }
         let assist_command = input.bash_pre_tool().and_then(|bash| {
             let arguments = parse_single_shell_command(bash.command()).ok()?;
             (arguments.first().map(String::as_str) == current_hook_executable().ok()?.to_str()
@@ -2385,7 +2405,7 @@ fn handle_project_response_in_phase(
                                 }
                     })
             })
-        }) || memory_command.is_some() || code_command.is_some() || document_command.is_some() || verification_command.is_some() || assist_command.is_some() || output_command.is_some();
+        }) || memory_command.is_some() || code_command.is_some() || document_command.is_some() || verification_command.is_some() || restriction_command.is_some() || assist_command.is_some() || output_command.is_some();
         let scope_denial = if !ody_control || matches!(&association, ProjectHookAssociation::Unbound)
             && input.observed_runtime_agent_id().is_some()
         {
@@ -2613,6 +2633,22 @@ fn handle_project_response_in_phase(
                         CodexHookResponse::DenyPreTool { reason: "assistance requires the current root or assigned delegate; it only transforms supplied JSON".into() }
                     });
                 }
+                if let Some(arguments) = &restriction_command {
+                    let is_root = input.observed_runtime_agent_id().is_none()
+                        && root_formal_turn_status_in_records(input, records) == RootFormalTurnStatus::Current;
+                    let delegate = product_effect::current_child(input, records, state)?;
+                    let view = DelegatedLifecycleService::project_snapshot(records, state)?;
+                    let encoded = view.injection().map(CompleteDelegatedInjection::encode);
+                    let injection_id = records.iter().rev().find(|r| r.source().kind() == CanonicalSourceKind::InjectionBundle
+                        && encoded.as_deref() == Some(r.source().payload())).map(|r| r.source().record_id());
+                    let root_id = ody_application::services::control_boundary_service::root_turn_recovery::latest_root(records)
+                        .map(|r| r.source().record_id());
+                    let allowed = (is_root || delegate.is_some())
+                        && crate::delegated_restriction_entrypoint::matches_scope(arguments, bootstrap_root, injection_id, root_id, is_root);
+                    return Ok(if allowed { CodexHookResponse::Continue } else { CodexHookResponse::DenyPreTool {
+                        reason: "Only the current root may record a user withdrawal, and reads must also be bound to the same worker, instruction and workspace".into(),
+                    }});
+                }
                 if let Some(arguments) = &verification_command {
                     let delegate = product_effect::current_child(input, records, state)?;
                     let view = DelegatedLifecycleService::project_snapshot(records, state)?;
@@ -2648,8 +2684,7 @@ fn handle_project_response_in_phase(
                     let reader = root_formal_turn_status_in_records(input, records) == RootFormalTurnStatus::Current
                         || delegate.is_some();
                     let allowed = reader && (!mutation || delegate.as_ref().and_then(|view|view.injection())
-                        .is_some_and(|injection| injection.stage_code_change_contract_version()
-                            == Some(ody_domain::project_report::StageCodeChangeVersion::V3)))
+                        .is_some_and(|injection| injection.stage_code_change_contract_version().is_some_and(|version| version.is_stored_reference())))
                         && crate::code_evidence_entrypoint::matches_scope(arguments, bootstrap_root, injection_id, context.cycle_id());
                     return Ok(if allowed { CodexHookResponse::Continue } else { CodexHookResponse::DenyPreTool {
                         reason: "code evidence requires the current actor, exact injection and workspace".into(),
@@ -2673,6 +2708,9 @@ fn handle_project_response_in_phase(
                     return Ok(if allowed { CodexHookResponse::Continue } else {
                         CodexHookResponse::DenyPreTool { reason: "Ody memory requires the current formal root and exact workspace/session".to_owned() }
                     });
+                }
+                if !ody_control && let Some(response) = withdrawal::pre(input, &snapshot, bootstrap_root)? {
+                    return Ok(response);
                 }
                 if !ody_control && let Some(response) = product_effect::managed_execution_gate(input, &snapshot, bootstrap_root)? {
                     return Ok(response);
@@ -4610,11 +4648,29 @@ fn constrain_next_operation_except(
     database: &Path,
     authenticated_pending_id: Option<&str>,
 ) -> EntryResult<NextOperationContract> {
-    if contract.operation() != Some(NextOperation::SubmitJudgment) {
+    if contract.operation().is_none()
+        && contract.runtime_recovery_operation().is_none()
+        && contract.omission_report_operation().is_none()
+    {
         return Ok(contract);
     }
     // This is an independent execution-constraint read, not reuse of the rendered contract.
     let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, contract.cycle_id())?;
+    constrain_next_operation_from_snapshot(contract, bootstrap_root, &snapshot, authenticated_pending_id)
+}
+
+fn constrain_next_operation_from_snapshot(
+    contract: NextOperationContract,
+    bootstrap_root: &Path,
+    snapshot: &ody_application::services::canonical_evidence_service::CanonicalCycleSnapshot,
+    authenticated_pending_id: Option<&str>,
+) -> EntryResult<NextOperationContract> {
+    if contract.operation().is_none()
+        && contract.runtime_recovery_operation().is_none()
+        && contract.omission_report_operation().is_none()
+    {
+        return Ok(contract);
+    }
     if snapshot.records().last().is_none_or(|head| {
         head.order().get() != contract.snapshot_head_order()
             || head.source().envelope_hash() != contract.snapshot_head_hash()
@@ -4627,26 +4683,71 @@ fn constrain_next_operation_except(
         .map(|record| (record.order().get(), record.source().envelope_hash()))
         .collect::<Vec<_>>();
     let admissions = BashAdmissionStore::new(bootstrap_root, contract.cycle_id())?;
-    if admissions.unresolved_submit_judgment_at_heads_except(&heads, authenticated_pending_id)? {
-        Ok(contract
-            .with_execution_constraint(NextOperationExecutionConstraint::UnresolvedSubmitJudgment))
-    } else {
-        Ok(contract)
+    let unresolved = admissions.unresolved_operations_at_heads_except(&heads, authenticated_pending_id)?;
+    Ok(apply_admission_constraints(contract, &unresolved))
+}
+
+fn apply_admission_constraints(
+    contract: NextOperationContract,
+    unresolved: &[(String, ody_project_system::codex_hook::UnresolvedBashExecution)],
+) -> NextOperationContract {
+    use ody_project_system::codex_hook::UnresolvedBashExecution as Execution;
+    // Pending/Executing are real work boundaries, never proof of a fatal finished execution.
+    let constraint = |select: &dyn Fn(&str) -> bool| {
+        let states = unresolved.iter().filter(|(operation, _)| select(operation))
+            .map(|(_, state)| *state).collect::<Vec<_>>();
+        if states.contains(&Execution::Executing) {
+            Some(NextOperationExecutionConstraint::ProtectedOperationExecuting)
+        } else if states.contains(&Execution::Pending) {
+            Some(NextOperationExecutionConstraint::ProtectedOperationPending)
+        } else if states.contains(&Execution::PartialOrUnknown) {
+            Some(NextOperationExecutionConstraint::ProtectedOperationEffectUnknown)
+        } else { None }
+    };
+    let canonical = constraint(&|operation| operation != "RecordDelegationOmission");
+    // A generic root-review form with no current execution evidence cannot reconcile a
+    // protected mutation. Keep recovery available only for an actual recoverable execution.
+    let recoverable_execution = contract.runtime_recovery_context().is_some_and(|context| {
+        context.injection_id.is_some()
+            && (context.return_proof_id.is_some()
+                || context.execution_end_proof_id.is_some()
+                || context.interruption_record_id.is_some())
+    });
+    let recovery = match canonical {
+        // A recovery's own uncertain result must never hide other work that is still
+        // pending or running. Stop consumes this same precedence before deciding to close.
+        Some(NextOperationExecutionConstraint::ProtectedOperationPending
+            | NextOperationExecutionConstraint::ProtectedOperationExecuting) => canonical,
+        _ => constraint(&|operation| operation == "RuntimeRecovery")
+            .or(if recoverable_execution { None } else { canonical }),
+    };
+    let omission = constraint(&|operation| operation == "RecordDelegationOmission");
+    let primary = match contract.operation() {
+        Some(NextOperation::RuntimeRecovery) => recovery,
+        Some(NextOperation::RecordDelegationOmission) => omission,
+        // These commands share the canonical semantic boundary. A different command name
+        // must not dispose of an unclassified effect or launch work through that boundary.
+        _ => canonical,
+    };
+    let contract = contract.with_auxiliary_execution_constraints(recovery, omission);
+    match primary {
+        Some(constraint) => contract.with_execution_constraint(constraint),
+        None => contract,
     }
 }
 
 fn stage_work_name(stage: CanonicalStage) -> &'static str {
     match stage {
-        CanonicalStage::UserRequest => "Request intake",
-        CanonicalStage::OrchestraPlan => "Overall plan",
-        CanonicalStage::UserApproval => "Plan approval",
-        CanonicalStage::ImplementationPlanning => "Detailed plan",
-        CanonicalStage::Implementation => "Implementation",
-        CanonicalStage::Review => "Review",
-        CanonicalStage::Correction => "Correction",
-        CanonicalStage::Verification => "Verification",
-        CanonicalStage::ReportClose => "Reporting",
-        CanonicalStage::FinalReport => "Final delivery",
+        CanonicalStage::UserRequest => "Receive user request",
+        CanonicalStage::OrchestraPlan => "Create overall plan",
+        CanonicalStage::UserApproval => "User approval/correction",
+        CanonicalStage::ImplementationPlanning => "Detailed implementation planning",
+        CanonicalStage::Implementation => "Implementation work",
+        CanonicalStage::Review => "Review implementation results",
+        CanonicalStage::Correction => "Fix reported issues",
+        CanonicalStage::Verification => "Testing/verification",
+        CanonicalStage::ReportClose => "Write result report",
+        CanonicalStage::FinalReport => "Final delivery/closure",
     }
 }
 

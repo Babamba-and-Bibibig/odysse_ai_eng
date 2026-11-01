@@ -13,7 +13,7 @@ use ody_domain::canonical_recovery::runtime::{CompletedReturnSource, RuntimeReco
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// Program-captured inputs and execution receipts for the explicitly selected v2 contract.
+/// Program-captured inputs and execution receipts for explicitly selected managed contracts.
 pub mod managed;
 pub mod result;
 pub(crate) mod validation_context;
@@ -28,7 +28,7 @@ const PLAN_SCHEMA: &str = "ody.stage8-work-plan.v1";
 const RESULT_SCHEMA: &str = "ody.stage8-execution.v1";
 
 /// Current root input guidance, shared by dispatch and next-operation.
-pub const INPUT_GUIDANCE: &str = "Compose a fresh ody.stage8-work-request.v2 from the current task and complete required check list; do not submit caller hashes or a copied stored plan. In current_task identify prerequisite artifacts, responsible role/stage, completion evidence and host requirements. verification prepare captures inputs and reports dispatch_preflight/definition_locked_by; it grants no execution or host permission, and dispatch recaptures inputs. Missing preparation is UNRUN for root review and Stage 7 correction, never manufactured FAIL. Once v2 is selected, legacy/free-form cannot replace it; worker Pre can lock the definition before any check runs. Preserve that definition for preparation correction; a genuine change requires an admissible verification-plan-revision-required judgment to Stage 2 and fresh Stage 3 approval. Inspect original unresolved runs instead of restarting reservations. Review new inputs with the original assignment's verification review-inputs before judging its actual return. See ody_doc/verification-reuse.md for the request schema; the worker's Test starter and injected argv own execution, input-review waiting and final sealing rules.";
+pub const INPUT_GUIDANCE: &str = "Compose a fresh ody.stage8-work-request.v2 from the current task and complete required check list; do not submit caller hashes or a copied stored plan. In current_task identify prerequisite artifacts, responsible role/stage, completion evidence and check-specific host requirements, applicable permission evidence or unknowns, and explicit user exclusions with their sources. Distinguish OS consent, host sandbox permission and actual test dependencies. Earlier injection success is not current permission; reuse an authorization only if it covers the exact current invocation. Match explicit exclusions to actual command branches; a locked definition requires the stored revision, not prose-only omissions. Request permission only for included effects not already authorized. verification prepare captures inputs and reports dispatch_preflight/definition_locked_by; it grants no execution or host permission, and dispatch recaptures inputs. Missing preparation is UNRUN for root review and Stage 7 correction, never manufactured FAIL. Once v2 is selected, legacy/free-form cannot replace it; worker Pre can lock the definition before any check runs. Preserve that definition for preparation correction; a narrow command/preparation change or explicit user exclusion uses a reviewed cycle transition with verification_revision, then a fresh v3 request referencing that transition. New goals, architecture or acceptance conditions require Stage 2 and fresh Stage 3 approval. Inspect original unresolved runs instead of restarting reservations. Review new inputs with the original assignment's verification review-inputs before judging its actual return. See ody_doc/verification-reuse.md for the request schema; the worker's Test starter and injected argv own execution, input-review waiting and final sealing rules.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -137,8 +137,12 @@ struct Execution {
 
 fn decode(text: &str) -> Result<Option<Work>> {
     let Ok(value) = serde_json::from_str::<Value>(text) else { return Ok(None) };
-    if !matches!(value.get("schema").and_then(Value::as_str), Some(REQUEST_SCHEMA | PLAN_SCHEMA | managed::REQUEST_SCHEMA | managed::PLAN_SCHEMA)) {
+    if !matches!(value.get("schema").and_then(Value::as_str), Some(REQUEST_SCHEMA | PLAN_SCHEMA | managed::REQUEST_SCHEMA | managed::PLAN_SCHEMA | managed::REVISION_REQUEST_SCHEMA | managed::REVISION_PLAN_SCHEMA)) {
         return Ok(None);
+    }
+    if !matches!(value["schema"].as_str(), Some(managed::REVISION_REQUEST_SCHEMA | managed::REVISION_PLAN_SCHEMA)) {
+        require(value["managed"].get("definition_revision").is_none(),
+            "historical plans cannot carry a definition revision field")?;
     }
     // Decode from the original bytes so duplicate keys are errors, not last-value-wins.
     serde_json::from_str(text)
@@ -149,7 +153,7 @@ fn decode(text: &str) -> Result<Option<Work>> {
 /// Selects the explicit version without interpreting arbitrary caller JSON as a new contract.
 pub fn is_declared(text: &str) -> bool {
     serde_json::from_str::<Value>(text).ok().is_some_and(|v| {
-        matches!(v.get("schema").and_then(Value::as_str), Some(REQUEST_SCHEMA | PLAN_SCHEMA | managed::REQUEST_SCHEMA | managed::PLAN_SCHEMA))
+        matches!(v.get("schema").and_then(Value::as_str), Some(REQUEST_SCHEMA | PLAN_SCHEMA | managed::REQUEST_SCHEMA | managed::PLAN_SCHEMA | managed::REVISION_REQUEST_SCHEMA | managed::REVISION_PLAN_SCHEMA))
     })
 }
 
@@ -257,7 +261,7 @@ fn plan(injection: &CompleteDelegatedInjection) -> Result<Option<Work>> {
     let work = decode(injection.stage_work_input())?
         .ok_or("selective contract has no current work plan")?;
     require(
-        matches!(work.schema.as_str(), PLAN_SCHEMA | managed::PLAN_SCHEMA) && work.binding.is_some(),
+        matches!(work.schema.as_str(), PLAN_SCHEMA | managed::PLAN_SCHEMA | managed::REVISION_PLAN_SCHEMA) && work.binding.is_some(),
         "selective contract requires the bound work plan",
     )?;
     shape(&work)?;
@@ -304,11 +308,14 @@ fn return_injection(
 }
 
 fn changes(records: &[StoredCanonicalSource], after: u64) -> Vec<String> {
+    let context = ValidationContext::new(records);
     records
         .iter()
         .filter(|r| {
             r.order().get() > after
                 && (super::code_change_evidence::is_record(r)
+                    || (super::stage_transition::is_record(r)
+                        && context.transition(r).is_ok_and(|t| t.verification_revision.is_some()))
                     || matches!(
                         r.source().kind(),
                         CanonicalSourceKind::UserBoundary
@@ -400,7 +407,8 @@ fn validate_selection(work: &Work, records: &[StoredCanonicalSource]) -> Result<
     // Once execution may have started, keep the entire required set under this approval.
     // An unexecuted instruction still permits the existing, authorized Revise path.
     for record in
-        records.iter().rev().filter(|r| r.source().kind() == CanonicalSourceKind::InjectionBundle)
+        records.iter().rev().filter(|r| r.source().kind() == CanonicalSourceKind::InjectionBundle
+            && work.managed.as_ref().is_none_or(|m| m.definition_revision.is_none()))
     {
         let injection = context.instruction(record)
             .map_err(|e| e.to_string())?;
@@ -448,6 +456,7 @@ fn validate_adoption_checks(checks: &[Check], records: &[StoredCanonicalSource])
             "PASS reuse crosses cycle or approval scope",
         )?;
         let original = context.plan(&injection)?.ok_or("historical PASS has no per-check input contract; preserve it but do not automatically adopt it")?;
+        managed::revision::validate_continuity(check, &original, records, origin.order().get())?;
         let matrix = context
             .matrix(&injection, origin.source().payload())
             .map_err(|e| e.to_string())?;
@@ -520,10 +529,10 @@ fn validate_adoption_checks(checks: &[Check], records: &[StoredCanonicalSource])
 pub fn preflight(text: &str, records: &[StoredCanonicalSource]) -> Result<()> {
     let _context = ValidationContext::new(records);
     require(!managed::selected(records) || managed::is_managed(text),
-        "this job cycle selected managed verification; submit its v2 contract")?;
+        "this cycle selected managed verification; submit v2 or the current stored revision's v3 contract")?;
     if let Some(work) = decode(text)? {
         require(
-            matches!(work.schema.as_str(), REQUEST_SCHEMA | managed::REQUEST_SCHEMA) && work.binding.is_none(),
+            matches!(work.schema.as_str(), REQUEST_SCHEMA | managed::REQUEST_SCHEMA | managed::REVISION_REQUEST_SCHEMA) && work.binding.is_none(),
             "compose a fresh request; do not submit a previous bound plan",
         )?;
         validate_selection(&work, records)?;
@@ -546,7 +555,9 @@ pub fn prepare(
         "selective verification requires Stage 8",
     )?;
     let cutoff = records.last().ok_or("dispatch has no canonical cutoff")?;
-    work.schema = if work.managed.is_some() { managed::PLAN_SCHEMA } else { PLAN_SCHEMA }.into();
+    work.schema = if work.managed.as_ref().is_some_and(|m| m.definition_revision.is_some()) {
+        managed::REVISION_PLAN_SCHEMA
+    } else if work.managed.is_some() { managed::PLAN_SCHEMA } else { PLAN_SCHEMA }.into();
     work.binding = Some(Binding {
         cycle_id: cutoff.source().cycle_id().into(),
         attempt: attempt.sequence().get(),
@@ -575,6 +586,9 @@ pub fn validate_injection(
         "explicit selective work input lacks its declared return contract",
     )?;
     let Some(work) = context.plan(injection)? else { return Ok(()) };
+    require(injection.declares_revised_verification_contract()
+        == work.managed.as_ref().is_some_and(|m| m.definition_revision.is_some()),
+        "instruction output version differs from its definition revision")?;
     let binding = work.binding.as_ref().ok_or("plan binding is absent")?;
     require(
         binding.cycle_id == injection.cycle_id()
@@ -598,18 +612,21 @@ fn validate_matrix(
     work: &Work,
     matrix: &Stage8CheckMatrix,
 ) -> Result<ody_domain::canonical_delegation::Stage8ExecutionSummary> {
+    let revised = work.managed.as_ref().is_some_and(|m| m.definition_revision.is_some());
+    let details: Value =
+        serde_json::from_slice(matrix.detailed_raw_evidence()).map_err(|e| e.to_string())?;
+    let excluded = if revised { details["coverage"]["excluded"].as_array().ok_or("revision exclusions missing")?
+        .iter().filter(|e| e["request"]["selector"].is_null()).count() } else { 0 };
     require(
-        matrix.rows().len() == work.checks.len()
+        matrix.rows().len() == work.checks.len() + excluded
             && work
                 .checks
                 .iter()
                 .all(|check| matrix.rows().iter().any(|row| row.check_id() == check.id)),
         "return omitted or added a required check",
     )?;
-    let details: Value =
-        serde_json::from_slice(matrix.detailed_raw_evidence()).map_err(|e| e.to_string())?;
     require(
-        details["schema"] == "xavi.stage8-report-evidence.v1"
+        details["schema"] == if revised { "xavi.stage8-check-matrix.v2" } else { "xavi.stage8-report-evidence.v1" }
             && details["scope"].as_str().is_some_and(nonblank)
             && details["limitations"].as_str().is_some_and(nonblank),
         "return needs observed coverage and limitations",
@@ -652,7 +669,22 @@ fn validate_matrix(
             "artifact is undeclared, duplicated or has an invalid digest",
         )?;
     }
-    require(checks.len() == work.checks.len(), "return details have missing or duplicate checks")?;
+    require(checks.len() == matrix.rows().len(), "return details have missing or duplicate checks")?;
+    if revised {
+        for row in matrix.rows() {
+            let matching = checks.iter().filter(|c| c["id"].as_str() == Some(row.check_id())).collect::<Vec<_>>();
+            require(matching.len() == 1, "revision details must cover every required row exactly once")?;
+            let detail = matching[0];
+            let wire = details["rows"].as_array().and_then(|rs| rs.iter().find(|r| r["check_id"].as_str() == Some(row.check_id())))
+                .ok_or("revision row absent")?;
+            require(wire["basis"] == detail["basis"], "row and detail provenance differ")?;
+            if !work.checks.iter().any(|c| c.id == row.check_id()) {
+                require(row.state() == Stage8CheckState::Unrun && detail["basis"] == json!({"kind":"unrun"})
+                    && ["name", "method", "actual_result"].iter().all(|key| detail[*key].as_str().is_some_and(nonblank)),
+                    "whole excluded checks must remain explicit unverified rows")?;
+            }
+        }
+    }
     for check in &work.checks {
         let entries = checks
             .iter()
@@ -791,6 +823,8 @@ pub fn current_view(records: &[StoredCanonicalSource]) -> Result<Option<Value>> 
     Ok(Some(
         json!({"schema":"ody.current-verification.v1","instruction_record_id":owner.source().record_id(),
         "return_record_id":latest_return.map(|r| r.source().record_id()),"checks":checks,
+        "definition_revision":managed::revision::resolve(&work, records)?.map(|(reference, revision)|
+            json!({"reference":reference,"coverage":managed::revision::coverage(&revision)})),
         "validation_error":validation_error,"input_guidance":if latest_return.is_some() {
             "Review the exact returned result and current input-review state before judgment. Preserve FAIL/UNRUN and original receipt identities; a returned or sealed assignment is not restarted."
         } else if work.managed.is_some() {

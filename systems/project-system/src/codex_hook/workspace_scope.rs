@@ -183,8 +183,10 @@ pub fn pre(
             ))
     {
         let notice = "[Ody · normal mode (Ody maintenance)] Sub-agents are prohibited. The root performs maintenance; delegated actors are available only through formal job cycle delegation.";
+        let summary = "Sub-agents cannot be used in maintenance mode.";
         return Some(
-            CodexHookResponse::DenyPreTool { reason: notice.to_owned() }.with_notice(notice),
+            CodexHookResponse::DenyPreTool { reason: notice.to_owned() }
+                .with_denial_summary(summary).with_notice(summary),
         );
     }
     let (skill_roots, plugin_cache) = skill_locations(bootstrap_root);
@@ -226,7 +228,9 @@ pub fn pre(
                 input.shell_working_directory_notice(),
             ));
         }
-        CodexHookResponse::DenyPreTool { reason: notice.clone() }.with_notice(notice)
+        let summary = format!("[Ody · {}] Blocked by the path check for the current work scope.", mode.name());
+        CodexHookResponse::DenyPreTool { reason: notice }
+            .with_denial_summary(summary.clone()).with_notice(summary)
     })
 }
 

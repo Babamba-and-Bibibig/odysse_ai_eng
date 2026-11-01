@@ -21,6 +21,9 @@ use crate::project_report::{Stage9CompactPresentationSequenceV3, Stage9Developer
 mod task_packet;
 pub mod followup;
 pub mod initial_review;
+pub mod restriction;
+/// Separate managed-v3 coverage wire format and strict decoder.
+pub mod revised_matrix;
 
 pub use task_packet::{
     DELEGATED_TASK_PACKET_V1_MAX_FIELD_BYTES, DELEGATED_TASK_PACKET_V1_MAX_PACKET_BYTES,
@@ -138,6 +141,16 @@ WIRE_FORMAT\tHEADER_LF_THEN_ONE_JSON_OBJECT
 ROOT_KEYS\tschema,evidence_record_id,evidence_sha256
 Before editing, use the installed Ody code-evidence capture command for every intended ProjectRoot-relative file (including absent new files). Ody retains the first before in this attempt; repeated capture never replaces it. After edits, use code-evidence seal with each changed file's reason and language. The program reads actual after files, computes hashes and full line diffs, stores them in canonical evidence, and prints the exact short final return. Return that text unchanged. Do not embed Base64, file bodies or hunk JSON in tool commands or the final answer. A large text diff is not an unavailable result. Keep the same attempt's earlier changes in followup results. Missing before evidence is an error; do not reconstruct it from HEAD or a different attempt. Root and independent review must read the stored evidence as needed before judging.";
 
+/// A short reference to program-generated canonical evidence, never an inline diff.
+pub const STORED_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT_V4: &str = "XAVI_STAGE_CODE_CHANGE_SET_CONTRACT_V4
+LINE_ENDING\tLF
+TRAILING_BYTES\tFORBIDDEN
+HEADER\tXAVI_STAGE_CODE_CHANGE_REFERENCE_V2
+SCHEMA\txavi.stage-code-change-reference.v2
+WIRE_FORMAT\tHEADER_LF_THEN_ONE_JSON_OBJECT
+ROOT_KEYS\tschema,evidence_record_id,evidence_sha256
+Before editing, use the installed Ody code-evidence capture command for every intended ProjectRoot-relative file (including absent new files). Ody retains the first before in this attempt; repeated capture never replaces it. After edits, use code-evidence seal with each changed file's reason and language. The program reads actual after files, computes hashes and full line diffs, stores them in canonical evidence, and prints the exact short final return. Return that text unchanged. Do not embed Base64, file bodies or hunk JSON in tool commands or the final answer. A large text diff is not an unavailable result. Keep the same attempt's earlier changes in followup results. Missing before evidence is an error; do not reconstruct it from HEAD or a different attempt. Root and independent review must read the stored evidence as needed before judging.";
+
 /// Exact future Stage 6 JSON output contract for typed review findings.
 pub const STAGE_REVIEW_FINDING_SET_OUTPUT_CONTRACT: &str =
     "XAVI_STAGE_REVIEW_FINDING_SET_CONTRACT_V1
@@ -182,7 +195,7 @@ UNAVAILABLE\tSECTIONS=-\tUNAVAILABLE_REASON=NON_NULL_VALUE
 TEMPLATE_BEGIN
 XAVI_STAGE9_DEVELOPER_PRESENTATIONS_V1
 FORMAT_IDENTIFIER\txavi.developer-presentation.v1
-LOCALE\ten-US
+LOCALE\tko-KR
 PRESENTATION
 LOGICAL_CYCLE_ID\t<logical-cycle-id>
 REPORT_INPUT_KEY\t<report-input-key>
@@ -222,7 +235,7 @@ UNAVAILABLE\tSECTIONS=-\tUNAVAILABLE_REASON=NON_NULL_VALUE
 TEMPLATE_BEGIN
 XAVI_STAGE9_DEVELOPER_PRESENTATIONS_V1
 FORMAT_IDENTIFIER\txavi.developer-presentation.v1
-LOCALE\ten-US
+LOCALE\tko-KR
 PRESENTATION
 LOGICAL_CYCLE_ID\t<logical-cycle-id>
 REPORT_INPUT_KEY\t<report-input-key>
@@ -260,7 +273,7 @@ UNAVAILABLE\tSECTIONS=-\tUNAVAILABLE_REASON=NON_NULL_VALUE
 TEMPLATE_BEGIN
 XAVI_STAGE9_DEVELOPER_PRESENTATIONS_V3
 FORMAT_IDENTIFIER\txavi.developer-presentation.v3
-LOCALE\ten-US
+LOCALE\tko-KR
 PRESENTATION
 ENTRY\t<1..N>
 TRANSFORMATION_STATUS\t<AVAILABLE|UNAVAILABLE>
@@ -295,7 +308,42 @@ UNAVAILABLE\tSECTIONS=-\tUNAVAILABLE_REASON=NON_NULL_VALUE
 TEMPLATE_BEGIN
 XAVI_STAGE9_DEVELOPER_PRESENTATIONS_V3
 FORMAT_IDENTIFIER\txavi.developer-presentation.v3
-LOCALE\ten-US
+LOCALE\tko-KR
+PRESENTATION
+ENTRY\t<1..N>
+TRANSFORMATION_STATUS\t<AVAILABLE|UNAVAILABLE>
+ONE_LINE_SUMMARY_KO\t<value|->
+WORK_PERFORMED_KO\t<value|->
+RATIONALE_KO\t<value|->
+RESULT_AND_IMPACT_KO\t<value|->
+VERIFICATION_KO\t<value|->
+REMAINING_AND_NEXT_KO\t<value|->
+UNAVAILABLE_REASON\t<value|->
+END_PRESENTATION
+XAVI_STAGE9_DEVELOPER_PRESENTATIONS_END_V3
+TEMPLATE_END";
+
+/// Narrative-only evidence with the established V3 numbered presentation return body.
+pub const STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V5: &str =
+    "XAVI_STAGE9_DEVELOPER_PRESENTATION_CONTRACT_V5
+LINE_ENDING\tLF
+TRAILING_NEWLINE\tFORBIDDEN
+TRAILING_BYTES\tFORBIDDEN
+PRESENTATION_BLOCK_COUNT\t1..N
+NULL\t-
+INPUT_FORMAT_IDENTIFIER\txavi.stage9-reporter-evidence.v5
+INPUT_ATTEMPT_CARDINALITY\tEXACTLY_ONE_PRESENTATION_PER_LOGICAL_ATTEMPT_AUTHORITY_OWNER
+INPUT_ENTRY_NUMBERS\tEXACTLY_1_THROUGH_N_IN_ORDER
+INPUT_FACT_FIELDS\tPURPOSE_SCOPE_CHANGE_REASONS_FINDINGS_CHECK_RESULTS_RETURN_AND_DECISIONS
+INPUT_DETAIL_BOUNDARY\tEXECUTION_INSTRUCTIONS_AND_PATCH_TEXT_REMAIN_IN_CANONICAL_REPORT_EVIDENCE
+VALUE\tUTF8_ONE_LINE_NO_TAB_NO_CONTROL_NO_NUL
+NON_NULL_VALUE\tNONBLANK_AND_NOT_-
+AVAILABLE\tSECTIONS=NON_NULL_VALUE\tUNAVAILABLE_REASON=-
+UNAVAILABLE\tSECTIONS=-\tUNAVAILABLE_REASON=NON_NULL_VALUE
+TEMPLATE_BEGIN
+XAVI_STAGE9_DEVELOPER_PRESENTATIONS_V3
+FORMAT_IDENTIFIER\txavi.developer-presentation.v3
+LOCALE\tko-KR
 PRESENTATION
 ENTRY\t<1..N>
 TRANSFORMATION_STATUS\t<AVAILABLE|UNAVAILABLE>
@@ -321,19 +369,21 @@ pub enum Stage9ReporterContractVersion {
     V3,
     /// Narrative evidence without execution-only detail, using the V3 entry return body.
     V4,
+    /// Report reentry with an exact transition and selected artifact/verification basis.
+    V5,
 }
 
 impl Stage9ReporterContractVersion {
     /// Whether this version preserves exact logical-attempt authority ownership.
     #[must_use]
     pub const fn uses_authority_owner(self) -> bool {
-        matches!(self, Self::V2 | Self::V3 | Self::V4)
+        matches!(self, Self::V2 | Self::V3 | Self::V4 | Self::V5)
     }
 
     /// Whether the return binds numbered entries to identities in its immutable input.
     #[must_use]
     pub const fn uses_compact_entries(self) -> bool {
-        matches!(self, Self::V3 | Self::V4)
+        matches!(self, Self::V3 | Self::V4 | Self::V5)
     }
 }
 
@@ -374,10 +424,19 @@ impl Stage8CheckRow {
 pub enum Stage8CheckMatrixOutcome {
     /// Every row is `PASS`.
     Pass,
+    /// Every active requirement passed; explicit user exclusions remain unverified.
+    RequiredSetSatisfied,
     /// At least one row is `FAIL`, regardless of any other row.
     Fail,
     /// No row is `FAIL` and at least one row is `UNRUN`.
     Unrun,
+}
+
+impl Stage8CheckMatrixOutcome {
+    /// Whether the reviewed active requirements permit reporting; never turns exclusions into PASS.
+    pub const fn requirements_satisfied(self) -> bool {
+        matches!(self, Self::Pass | Self::RequiredSetSatisfied)
+    }
 }
 
 /// Strictly decoded Stage 8 check matrix and optional exact detailed evidence.
@@ -1066,6 +1125,11 @@ impl CompleteDelegatedInjection {
         &self.input.purpose
     }
 
+    /// Returns the exact role constraints and retained transition context.
+    pub fn cautions(&self) -> &str {
+        &self.input.cautions
+    }
+
     /// Returns exact delegated work information without the rendered prompt envelope.
     #[must_use]
     pub fn work_information(&self) -> &str {
@@ -1151,7 +1215,14 @@ impl CompleteDelegatedInjection {
     #[must_use]
     pub fn declares_selective_verification_contract(&self) -> bool {
         self.attempt.stage() == CanonicalStage::Verification
-            && self.declares_exact_correlated_output(STAGE8_SELECTIVE_CHECK_MATRIX_OUTPUT_CONTRACT)
+            && (self.declares_exact_correlated_output(STAGE8_SELECTIVE_CHECK_MATRIX_OUTPUT_CONTRACT)
+                || self.declares_revised_verification_contract())
+    }
+
+    /// Selects the new decoder from the immutable instruction, never from returned bytes.
+    pub fn declares_revised_verification_contract(&self) -> bool {
+        self.attempt.stage() == CanonicalStage::Verification
+            && self.declares_exact_correlated_output(revised_matrix::OUTPUT_CONTRACT)
     }
 
     /// Returns whether this Stage 5/7 injection declares the exact code-change-set contract.
@@ -1168,7 +1239,9 @@ impl CompleteDelegatedInjection {
             self.attempt.stage(),
             CanonicalStage::Implementation | CanonicalStage::Correction
         ) { return None; }
-        if self.declares_exact_correlated_output(STORED_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT) {
+        if self.declares_exact_correlated_output(STORED_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT_V4) {
+            Some(StageCodeChangeVersion::V4)
+        } else if self.declares_exact_correlated_output(STORED_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT) {
             Some(StageCodeChangeVersion::V3)
         } else if self.declares_exact_correlated_output(STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT) {
             Some(StageCodeChangeVersion::V2)
@@ -1232,6 +1305,9 @@ impl CompleteDelegatedInjection {
         }
         if self.declares_exact_correlated_output(STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V3) {
             return Some(Stage9ReporterContractVersion::V3);
+        }
+        if self.declares_exact_correlated_output(STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V5) {
+            return Some(Stage9ReporterContractVersion::V5);
         }
         if self.declares_exact_correlated_output(STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V4) {
             return Some(Stage9ReporterContractVersion::V4);
@@ -2713,6 +2789,9 @@ fn decode_stage8_check_matrix(
         payload.split_once('\n').ok_or(DelegationError::InvalidStage8CheckMatrix)?;
     if correlation_line != injection.delegated_return_correlation_line() {
         return Err(DelegationError::InvalidStage8CheckMatrix);
+    }
+    if injection.declares_revised_verification_contract() {
+        return revised_matrix::decode(after_correlation);
     }
     let mut remaining = after_correlation
         .strip_prefix(STAGE8_CHECK_MATRIX_MAGIC)

@@ -409,11 +409,17 @@ pub(super) fn observe_in_snapshot(
             },
         );
     if connected {
+        let withdrawal_guidance = if snapshot.state().attempt().is_some_and(|attempt| (4..=9).contains(&attempt.stage().number())) {
+            current_hook_executable().ok().map(|executable| format!(
+                "\nIf the user explicitly withdraws execution, GUI, permission-request, or editing authority, first use the following read argv to check the actual input and current assignee, then submit the withdrawal scope and basis through delegation restriction's official recording argv: {}. For notification/interruption of the same assignee, use only targets provided by the stored result and preserve the original execution and actual return. Do not infer withdrawal from an ordinary question.",
+                json!([executable, "delegation", "restriction", "--repo-root", root.bootstrap_root])
+            )).unwrap_or_default()
+        } else { String::new() };
         let recovery = recover_returns::after_user_input(input, context.database_path(), root)
-            .unwrap_or_else(|error| Some(format!("Actor state verification failed after supplementary input: {error}; existing evidence and approved scope are preserved")))
+            .unwrap_or_else(|error| Some(format!("Failed to check assignee state after supplementary input: {error}; existing evidence and approval scope remain unchanged")))
             .unwrap_or_default();
         Ok(CodexHookResponse::AddUserPromptContext {
-            context: format!("Ody supplementary input is now bound to the current formal turn. The stage, existing approval and delegate are preserved; only the current delegate may execute product work. Input attachment does not mean delegate startup, verification execution or completed return review. Inspect stored returns and execution effects first. Do not reuse commands from the snapshot before attachment; use the existing status query to obtain the latest head and argv before the next control execution.\n{recovery}"),
+            context: format!("Ody supplementary input is now bound to the current formal turn. The stage, existing approval, and assignee remain unchanged; only the current assignee may execute product work. Input attachment does not mean the assignee has started, checks have run, or return review is complete. Check stored returns and execution effects first. Do not reuse commands from the snapshot before attachment; use the existing status query to check the latest head and argv before the next control execution.\n{recovery}{withdrawal_guidance}"),
         })
     } else {
         Ok(CodexHookResponse::AddUserPromptContext {

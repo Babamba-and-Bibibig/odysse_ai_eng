@@ -203,7 +203,7 @@ fn validate_identity(connection: &Connection) -> ProjectHistoryStoreResult<()> {
     let user_version: i64 = connection
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|error| integrity_error(format!("user_version cannot be read: {error}")))?;
-    if application_id != APPLICATION_ID || user_version != USER_VERSION {
+    if application_id != APPLICATION_ID || !matches!(user_version, USER_VERSION | 2) {
         return Err(integrity_error(format!(
             "unexpected project-history identity {application_id}/{user_version}"
         )));
@@ -212,7 +212,11 @@ fn validate_identity(connection: &Connection) -> ProjectHistoryStoreResult<()> {
 }
 
 fn validate_schema_objects(connection: &Connection) -> ProjectHistoryStoreResult<()> {
-    let expected = expected_schema();
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|error| integrity_error(format!("schema version unavailable: {error}")))?;
+    let expected = expected_schema().into_iter().map(|(kind, name, table, sql)| {
+        (kind, name, table, if version == 2 { revision_schema_sql(&sql) } else { sql })
+    }).collect::<Vec<_>>();
     let mut statement = connection
         .prepare(
             "SELECT type, name, tbl_name, sql FROM sqlite_schema
@@ -254,4 +258,44 @@ fn validate_schema_objects(connection: &Connection) -> ProjectHistoryStoreResult
 
 fn normalize(sql: &str) -> String {
     sql.trim().trim_end_matches(';').split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn revision_schema_sql(sql: &str) -> String {
+    sql.replace("        UNIQUE (project_id, triggering_cycle_id),\n", "")
+        .replace("            OR existing.triggering_cycle_id = NEW.triggering_cycle_id\n", "")
+}
+
+/// Runs only inside the first explicit report-revision event's write transaction.
+/// Existing event, publication and input bytes are copied unchanged; no generic open migrates.
+pub(super) fn enable_report_revisions(connection: &Connection) -> ProjectHistoryStoreResult<()> {
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|error| storage_error(format!("schema version unavailable: {error}")))?;
+    if version == 2 { return Ok(()); }
+    validate(connection)?;
+    // These are temporary transactional copies of the two constrained projection tables.
+    // Their event stream remains authoritative and is checked again before commit.
+    connection.execute_batch(
+        "CREATE TEMP TABLE ody_revision_publications AS SELECT * FROM stage9_publications;
+         CREATE TEMP TABLE ody_revision_inputs AS SELECT * FROM stage9_publication_inputs;
+         DROP TABLE stage9_publication_inputs;
+         DROP TABLE stage9_publications;",
+    ).map_err(|error| storage_error(format!("report revision projection preparation failed: {error}")))?;
+    for (table, sql) in TABLES.iter().filter(|(table, _)| matches!(*table, "stage9_publications" | "stage9_publication_inputs")) {
+        connection.execute_batch(&revision_schema_sql(sql))
+            .map_err(|error| storage_error(format!("report revision table failed: {error}")))?;
+        let temporary = if *table == "stage9_publications" { "ody_revision_publications" } else { "ody_revision_inputs" };
+        connection.execute_batch(&format!("INSERT INTO {table} SELECT * FROM {temporary};"))
+            .map_err(|error| storage_error(format!("report revision exact copy failed: {error}")))?;
+        let predicate = NO_REPLACE_GUARDS.iter().find(|(name, _)| name == table).unwrap().1;
+        connection.execute_batch(&revision_schema_sql(&no_replace_trigger_sql(table, predicate)))
+            .map_err(|error| storage_error(format!("report revision guard failed: {error}")))?;
+        for operation in ["update", "delete"] {
+            connection.execute_batch(&immutable_trigger_sql(table, operation))
+                .map_err(|error| storage_error(format!("report revision immutability guard failed: {error}")))?;
+        }
+    }
+    connection.execute_batch(
+        "DROP TABLE temp.ody_revision_inputs; DROP TABLE temp.ody_revision_publications; PRAGMA user_version = 2;",
+    ).map_err(|error| storage_error(format!("report revision schema finalization failed: {error}")))?;
+    validate(connection)
 }

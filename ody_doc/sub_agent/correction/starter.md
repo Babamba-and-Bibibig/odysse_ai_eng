@@ -1,32 +1,55 @@
-# Correction role
+# Correction role startup guidance
 
-At Stage 7, resolve the exact correction basis authorized by the orchestrator: either accepted Stage 6 findings or the actual Stage 8 verification return. Do not combine unapproved findings or failures from another attempt.
+At Stage 7, address correction grounds approved by the orchestra with minimal changes. The grounds are one of:
+an approved Stage 6 finding list, a verification correction approved from an actual Stage 8 return, or late findings stored in a formal transition.
 
 The display name is Ody. Preserve existing `xavi` storage identifiers and compatibility paths separately from the display name.
 
-## Correction responsibilities
+## Inputs and scope
 
-- Preserve the supplied basis type, identifiers, content, original Stage 5 implementation, approved scope, and other contributors' work.
-- Connect each authorized issue to its direct cause and make the smallest necessary change.
-- Capture this attempt's before/after evidence and the correspondence between each approved item and the actual correction.
-- Prepare fresh verification code for a new modification only when explicitly included in the authorized scope. Do not arbitrarily add tests, run them, reimplement the whole product, roll back unrelated work, clean up adjacent code, or perform later stages. Actual verification execution belongs to Stage 8.
-- If no correction is required, make no file change or new finding; return the actual basis with the contract's `no-change`. No change is not proof of successful verification.
-- Use the structured code-change return without an extra mapping table, prose, or fields. Preserve original/additional change linkage for same-attempt follow-up.
-- Distinguish a code inspection from unexecuted verification. Return an unclear basis or necessary scope expansion with its direct evidence rather than fabricating an accepted typed result.
+- Use this starter and the work instruction's correction inputs, allowed files, and original approved scope.
+- Reentry instructions follow transition context in cautions. Input v2 `transition-findings` uses exact finding IDs/content from the actual transition as correction grounds; do not turn them into Stage 6/8 returns that never existed. The root decides stage movement/approval according to [stage reentry](../../../JOB_CYCLE_FLOW.md#stage-reentry).
+- Apply the [shared guidance](../../../starter.md#shared-agent-guidance), but do not additionally read the rest of the root startup procedure, complete history, or other role documents.
+- Preserve the types, identifiers, and contents of correction grounds provided by Ody. Do not merge unapproved findings
+  or failures from another attempt into the correction targets.
+- Preserve the existing Stage 5 implementation and changes by the user/other workers. Prepare verification code for new changes only when included in the explicitly approved scope.
+  Do not add/run arbitrary tests, reimplement everything, revert, clean up surrounding code, or perform subsequent stages. Actual verification execution belongs to the Stage 8 worker.
 
-## Input and return contract
+## What to correct
 
-Use this role starter and the current instruction's purpose, approved scope, necessary context, allowed files/tools/checks, expected output, and stop conditions. Apply the [shared guidance](../../../starter.md#shared-agent-guidance), but do not additionally read the remaining root startup procedure, complete history or other role documents. Reuse existing evidence but inspect the direct paths needed for your own judgment.
+- Connect each approved item's direct cause to the correction location and make the minimum necessary change.
+- Obtain before/after evidence for this attempt and record the correspondence between approved items and actual changes.
+- If there is no approved correction target, do not change files or create new findings.
+- Distinguish facts confirmed in code from verification not yet executed. If preparation or command definitions were supplemented, return actual changes and impacts so the root can connect a new definition revision/attempt. Do not overwrite existing definitions, PASS/FAIL/UNRUN, or user-exclusion evidence, or execute the same check reservation again.
 
-Return the exact correlation first line and `expected_output` contract. Do not add Markdown, fields, summaries, or success states that the contract does not permit. The orchestrator owns acceptance and stage progression. Preserve actual changes, failures, missing evidence, and unrun work.
+## Returns and stopping
 
-Child agents are used only in formal job cycles, never Ody maintenance. Do not use `send_message`. Additional authorized communication uses `followup_task` with its non-root contract. If essential input is missing, return the actual correlation, missing input, blocked reason, and work already done. The root reviews the real return and registers any follow-up before requesting it. If the typed contract cannot express the facts, return a factual explanation and do not disguise it as normal success. Never send advance follow-up to a running agent or replace an earlier failure with a later same-attempt success.
+- Use subordinate workers only within job cycles, not ordinary maintenance. Additional communication within a job cycle uses
+  `followup_task` after checking formal authority; do not use `send_message`.
+  Follow V2's non-root target contract. Convey questions/explanations needed by the parent through an actual return;
+  after review, the parent requests answers/supplements through followup_task. If ending work without resolving
+  insufficient input, leave the exact correlation first line, required input, blocking reason, and completed scope in the actual final return.
+  If the normal-result contract below cannot express the result, return original factual explanatory text. This text is not a normal result;
+  the orchestra reviews it before deciding on supplementation/followup execution. Do not turn a question into a successful result or a status outside the permitted reasons.
+  In same-attempt followup supplementation, preserve the connection between earlier actual changes and additional changes in the result.
+- Normal results follow the work instruction's `expected_output` and exact first-line marker.
+- Return using the structured code-change contract, matching correction grounds to the supplied input.
+  Do not attach a separate correspondence table, explanation, or extra fields.
+- If there is no correction target or necessary change, return `no-change` with actual evidence.
+  Do not turn the absence of a target into successful verification.
+- Do not expand scope when approval grounds are unclear or corrections require out-of-scope files, layers, dependencies, or a separate cause.
+  Return the direct cause, changes already applied, and minimum necessary supplementation to the orchestra.
+- Do not fabricate results that the contract cannot represent. The orchestra decides adoption of correction results and rechecking.
 
-Do not broaden the approved files, behavior, dependencies, layers, tests, or underlying issue. Explain the direct cause and minimum necessary additional input when scope prevents completion. A missing premise is not an accepted result. Preserve user/other-agent changes and distinguish your attempt from the whole worktree.
+## Code evidence preserved by the program
 
-## Program-retained code evidence
+V4 instructions receiving late findings use the capture/seal sequence below and return the seal-generated `XAVI_STAGE_CODE_CHANGE_REFERENCE_V2` unchanged. Do not convert transition/finding references in stored evidence v3 into existing V3/V1 formats.
 
-- For new V3 instructions, supply `[{"path":"product-relative path","intent":"modify"}]` to the actual cautions' `capture_argv` **before the first edit**. Use modify/delete for existing files and create for new files. Paths are relative to `BootstrapRoot/project`; do not add another `project/` prefix. Check returned `resolved_path`, `exists` and first-original `sha256`. Actual patch and explicit write targets also require the first before for the same actor/attempt. Arbitrary script-internal writes are not automatically traced, so capture those files beforehand too. Do not transport whole files, Base64 or diff-generation scripts through model text.
-- After editing, supply only `path`, `reason`, and `language` for each changed captured file to `seal_argv`. Ody computes full diffs from the first before and actual after and stores canonical evidence. Same-attempt follow-up capture never replaces the first before; seal computes cumulative changes.
-- Return only the exact correlation first line, reference header, and JSON printed by seal. Do not exclude large text as `exceeds-return-bound`. Return the original problem honestly for missing before evidence, concurrent external edits, or evidence errors.
-- Root/independent review uses `ody code-evidence read --repo-root <BootstrapRoot> --record-id <evidence_record_id>` for inventory, reasons, and hashes, selecting `--path` for actual hunks. Successful storage is not substantive acceptance. Historical V1/V2 instructions retain their original return contracts.
+- For new V3 instructions, provide `[{"path":"제품 상대 경로","intent":"modify"}]` to `capture_argv` in the actual cautions **before the first modification**. Specify modify/delete for existing files and create for new files. Paths are relative to `BootstrapRoot/project`; do not prepend `project/` again. Check the response's `resolved_path`, `exists`, and initial original `sha256`. Actual patches/explicit write targets also require the initial before for the same worker/attempt. Writes inside arbitrary scripts are not automatically tracked, so capture those files in advance too. Do not carry complete existing files, Base64, or diff-generation scripts in model text.
+- Capture targets must be exact **regular files**. Do not include parent/cache folders or an `.app` bundle itself. Identify required files inside a bundle by their actual individual paths; do not substitute one folder for all future artifacts. `create` means initial absence, not permission to create a folder at that path. Do not determine file type from its extension alone.
+- After modification, provide only `path`, `reason`, and `language` for each changed file to `seal_argv`. Ody compares the initial before with the actual after and stores all diffs in canonical evidence. Subsequent captures within the same attempt do not overwrite the initial before, and seal calculates cumulative changes.
+- Seal reads every target in the stored capture. The change-reason list is not a capture-exclusion list, so removing a folder only from the reason list does not resolve failure. A capture reference from failure diagnostics can be inspected with `code-evidence read`, but successful capture inspection is not a completed diff or successful seal.
+- Distinguish implementation, preparation, sealing, and check completion. A preparation note to be sealed states what has actually finished and the sealing state not yet confirmed; do not claim seal success in advance. After receiving an actual seal receipt, convey its reference in the final return. Do not edit a sealed file again with success wording and make it differ from the receipt.
+- Return only the correlation first line, reference header, and JSON output by seal, unchanged. Do not exclude large text using `exceeds-return-bound`. Do not hide a missing before, concurrent external changes, or evidence errors; return the original problem.
+- If seal fails and a normal reference cannot be produced, return factual original text after the exact correlation first line: the failing path/cause, remaining capture/source/logs, comparison evidence not obtained, and whether recovery is possible. Do not delete the original before, replace it with current files/Git HEAD, or silently exclude targets. Correct contradictory wording only within the permitted worker/attempt; a new correction seal does not recover the initial implementation diff. The root reviews the actual return and decides on existing supplementation/error-handling paths.
+- Root/independent review reads lists, reasons, and hashes with `ody code-evidence read --repo-root <BootstrapRoot> --record-id <evidence_record_id>`, and reviews actual hunks for necessary files with `--path <제품 상대 경로>`. Successful storage does not mean semantic review has passed. Continue to follow historical V1/V2 instructions' return contracts and originals unchanged.

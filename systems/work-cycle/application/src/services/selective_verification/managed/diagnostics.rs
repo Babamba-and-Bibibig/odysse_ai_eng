@@ -51,16 +51,19 @@ pub fn inspect(records: &[StoredCanonicalSource], state: CycleState) -> Result<V
         "managed_selected":managed_selected,
         "current_assignment":current_assignment,
         "definition_locked_by":locked_by,
+        "definition_revision":if records.iter().any(|r| r.source().kind() == CanonicalSourceKind::UserApproval) {
+            revision::latest_revision(records)?.map(|(reference, revision)|json!({"reference":reference,"coverage":revision::coverage(&revision)}))
+        } else {None},
         "execution_history_present":execution_history_present,
         "runs":runs,
         "execution_authorized":false,
         "selection_guidance":if managed_selected {
-            "This cycle selected managed v2; an unlocked definition does not permit a legacy/free-form downgrade."
+            "This cycle selected managed verification; an unlocked definition does not permit a legacy/free-form downgrade."
         } else {
             "No managed contract is stored. A fresh managed or legacy request still requires the current role, stage and dispatch guards; this is not direct execution permission."
         },
         "correction_guidance":if locked_by.is_some() {
-            "Preserve the locked definition. Review actual FAIL/UNRUN for preparation correction to Stage 7. A genuine definition change requires an admissible verification-plan-revision-required judgment to Stage 2 and fresh Stage 3 approval; no executions observed is not an unlock."
+            "Preserve the locked definition and actual return. A narrow command/preparation change or explicit user exclusion uses a reviewed verification_revision transition to Stage 7 preparation or fresh Stage 8, then its v3 request. New goals, architecture or acceptance require Stage 2 and fresh Stage 3 approval; no executions observed is not an unlock."
         } else {
             "Correct the rejected input within the approved scope, then use the current operation. Missing preparation is UNRUN, not a manufactured FAIL."
         },

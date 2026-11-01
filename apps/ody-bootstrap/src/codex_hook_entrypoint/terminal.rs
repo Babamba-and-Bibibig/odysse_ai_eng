@@ -23,7 +23,7 @@ use crate::project_history_entrypoint::{
 };
 
 use super::{
-    EntryResult, RootContext, captured_at, constrain_next_operation, open_control_read_only,
+    EntryResult, RootContext, captured_at, open_control_read_only,
     validate_root_authority,
 };
 
@@ -342,30 +342,36 @@ pub(super) fn route_stop_boundary_with_outcome(
                         None,
                     ));
                 }
-                let constraint = (|| -> EntryResult<_> {
-                    let store =
-                        ody_evidence_db::CanonicalEvidenceStoreFactory.open_read_only(database)?;
-                    let contract = NextOperationService::new(store).inspect(cycle_id)?;
-                    Ok(constrain_next_operation(
+                let constrained = (|| -> EntryResult<_> {
+                    let contract = NextOperationService::project_snapshot(cycle_id, &snapshot)?;
+                    super::constrain_next_operation_from_snapshot(
                         contract,
                         Path::new(root.bootstrap_root),
-                        database,
-                    )?
-                    .execution_constraint())
+                        &snapshot,
+                        None,
+                    )
                 })();
-                match constraint {
-                    Ok(Some(NextOperationExecutionConstraint::UnresolvedSubmitJudgment)) => {
-                        return close_failed_cycle(
-                            input,
-                            database,
-                            root,
-                            "The judgment execution effect is unresolved, so work cannot safely continue. The command was not executed again.",
-                        );
+                match constrained {
+                    Ok(contract) if contract.execution_constraint().is_some() => {
+                        if contract.execution_constraint()
+                            == Some(NextOperationExecutionConstraint::ProtectedOperationEffectUnknown)
+                            && contract.runtime_recovery_operation()
+                                .is_none_or(|recovery| recovery.operation().is_none())
+                        {
+                            return close_unresolved_protected_effect(input, database, root, &contract);
+                        }
+                        return Ok(StopBoundaryOutcome::new(CodexHookResponse::Block {
+                            reason: format!("{} {}",
+                                contract.unavailable_reason().unwrap_or("The protected command's execution state must be checked."),
+                                if contract.runtime_recovery_operation().is_some_and(|recovery| recovery.operation().is_some()) {
+                                    "First review the formal RuntimeRecovery provided for the current state."
+                                } else { "Preserve the existing execution and approval waits." }),
+                        }, None));
                     }
                     Err(error) => {
                         return Ok(StopBoundaryOutcome::new(
                             CodexHookResponse::Block { reason: format!(
-                                "Ody Stop execution constraint inspection failed: {error}; cycle state was not changed. A failed lookup alone does not permit ending an unfinished response. Preserve the original execution effects and check the formal recovery path."
+                                "Ody Stop execution constraint inspection failed: {error}; job cycle state was not changed. Inspection failure alone does not permit ending an unfinished response. Preserve the original execution effects and check the formal recovery path."
                             ) },
                             None,
                         ));
@@ -498,6 +504,37 @@ pub(super) fn route_stop_boundary_with_outcome(
             "Ody terminal binding failed: {error}"
         ))),
     }
+}
+
+fn close_unresolved_protected_effect(
+    input: &CodexHookInput,
+    database: &Path,
+    root: &RootContext<'_>,
+    expected: &ody_application::services::next_operation_service::NextOperationContract,
+) -> EntryResult<StopBoundaryOutcome> {
+    let admissions = ody_project_system::codex_hook::BashAdmissionStore::new(root.bootstrap_root, root.cycle_id)?;
+    let _lock = match admissions.try_cycle_control_lock() {
+        Ok(lock) => lock,
+        Err(error) => return Ok(StopBoundaryOutcome::new(CodexHookResponse::Block {
+            reason: format!("Could not bind the protected command's state to termination: {error}. The existing execution state is preserved and termination will not proceed."),
+        }, None)),
+    };
+    let snapshot = CanonicalEvidenceStoreFactory.load_snapshot(database, root.cycle_id)?;
+    let contract = NextOperationService::project_snapshot(root.cycle_id, &snapshot)?;
+    let contract = super::constrain_next_operation_from_snapshot(
+        contract, Path::new(root.bootstrap_root), &snapshot, None,
+    )?;
+    if contract.snapshot_head_order() != expected.snapshot_head_order()
+        || contract.snapshot_head_hash() != expected.snapshot_head_hash()
+        || contract.execution_constraint() != Some(NextOperationExecutionConstraint::ProtectedOperationEffectUnknown)
+        || contract.runtime_recovery_operation().is_some_and(|recovery| recovery.operation().is_some())
+    {
+        return Ok(StopBoundaryOutcome::new(CodexHookResponse::Block {
+            reason: "Execution evidence changed during termination review. Recheck the current state and permitted recovery; do not close with an error using the previous evidence.".into(),
+        }, None));
+    }
+    close_failed_cycle(input, database, root,
+        "The protected command's execution result is unresolved, so safe progress is impossible, and no execution or recovery is currently permitted. The original execution evidence and error were preserved, and the effect was not executed again.")
 }
 
 pub(super) fn bind_terminal_history(

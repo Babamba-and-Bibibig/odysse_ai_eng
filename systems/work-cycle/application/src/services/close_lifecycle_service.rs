@@ -292,6 +292,7 @@ impl CloseLifecycleService {
         let report_positions = records
             .iter()
             .enumerate()
+            .skip(super::stage_transition::report_epoch_start(records))
             .filter_map(|(position, record)| {
                 (record.source().kind() == CanonicalSourceKind::ReportClose).then_some(position)
             })
@@ -350,6 +351,7 @@ impl CloseLifecycleService {
         let presentation_positions = records
             .iter()
             .enumerate()
+            .skip(super::stage_transition::report_epoch_start(records))
             .filter_map(|(position, record)| {
                 (record.source().kind() == CanonicalSourceKind::ReportPresentation)
                     .then_some(position)
@@ -919,7 +921,7 @@ fn report_prefix_proofs(
 fn require_accepted_stage8_pass(
     outcome: Stage8CheckMatrixOutcome,
 ) -> CloseLifecycleResult<Stage8CheckMatrixOutcome> {
-    if outcome != Stage8CheckMatrixOutcome::Pass {
+    if !outcome.requirements_satisfied() {
         return Err(DelegatedLifecycleError::PersistedLifecycleInvalid(
             "report close requires the exact accepted Stage 8 PASS matrix",
         )

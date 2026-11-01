@@ -10,6 +10,8 @@ pub mod execution;
 pub mod input_review;
 /// Read-only preparation diagnostics over the caller's verified snapshot.
 pub mod diagnostics;
+/// Atomic, approval-preserving definition revisions and explicit exclusions.
+pub mod revision;
 
 
 
@@ -17,6 +19,10 @@ pub mod diagnostics;
 pub const REQUEST_SCHEMA: &str = "ody.stage8-work-request.v2";
 /// Stored program-produced instruction.
 pub const PLAN_SCHEMA: &str = "ody.stage8-work-plan.v2";
+/// Fresh request tied to an existing reviewed definition revision.
+pub const REVISION_REQUEST_SCHEMA: &str = "ody.stage8-work-request.v3";
+/// Captured instruction using that exact revision.
+pub const REVISION_PLAN_SCHEMA: &str = "ody.stage8-work-plan.v3";
 
 /// One deterministic input definition. Locations used only for display are deliberately absent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +187,8 @@ struct Selection {
 #[serde(deny_unknown_fields)]
 struct Request {
     schema: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    definition_revision: Option<String>,
     current_task: String,
     change_summary: String,
     definition: Definition,
@@ -196,6 +204,9 @@ struct Request {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManagedPlan {
+    /// Exact canonical transition ID; omitted in unchanged historical v2 plans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition_revision: Option<String>,
     /// Reviewed input and command definition.
     pub definition: Definition,
     /// Actual program observation at dispatch.
@@ -208,7 +219,7 @@ pub struct ManagedPlan {
 pub fn is_managed(text: &str) -> bool {
     serde_json::from_str::<Value>(text)
         .ok()
-        .is_some_and(|v| matches!(v["schema"].as_str(), Some(REQUEST_SCHEMA | PLAN_SCHEMA)))
+        .is_some_and(|v| matches!(v["schema"].as_str(), Some(REQUEST_SCHEMA | PLAN_SCHEMA | REVISION_REQUEST_SCHEMA | REVISION_PLAN_SCHEMA)))
 }
 
 /// Extracts only a fresh definition, rejecting supplied snapshots/hashes and old bound plans.
@@ -217,7 +228,7 @@ pub fn request_definition(text: &str) -> Result<Option<Definition>> {
         return Ok(None);
     }
     let request: Request = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    require(request.schema == REQUEST_SCHEMA, "submit a fresh v2 request, not a stored plan")?;
+    validate_request_version(text, &request)?;
     validate_definition(&request.definition)?;
     Ok(Some(request.definition))
 }
@@ -225,7 +236,7 @@ pub fn request_definition(text: &str) -> Result<Option<Definition>> {
 /// Compiles a fresh caller request with values supplied by the filesystem adapter.
 pub fn capture_request(text: &str, snapshot: Snapshot) -> Result<String> {
     let request: Request = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    require(request.schema == REQUEST_SCHEMA, "expected a fresh managed request")?;
+    validate_request_version(text, &request)?;
     validate_snapshot(&request.definition, &snapshot)?;
     let ids = request.selections.iter().map(|s| &s.id).collect::<BTreeSet<_>>();
     require(
@@ -251,7 +262,7 @@ pub fn capture_request(text: &str, snapshot: Snapshot) -> Result<String> {
         })
         .collect();
     let work = Work {
-        schema: REQUEST_SCHEMA.into(),
+        schema: request.schema,
         current_task: request.current_task,
         change_summary: request.change_summary,
         frozen_inputs: snapshot.frozen.clone(),
@@ -261,6 +272,7 @@ pub fn capture_request(text: &str, snapshot: Snapshot) -> Result<String> {
         runtime_paths: request.runtime_paths,
         binding: None,
         managed: Some(ManagedPlan {
+            definition_revision: request.definition_revision,
             definition: request.definition,
             snapshot,
             rerun_requests: request
@@ -280,6 +292,15 @@ pub fn capture_request(text: &str, snapshot: Snapshot) -> Result<String> {
     }
     shape(&work)?;
     serde_json::to_string(&work).map_err(|e| e.to_string())
+}
+
+fn validate_request_version(text: &str, request: &Request) -> Result<()> {
+    let raw: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    require(match request.schema.as_str() {
+        REQUEST_SCHEMA => raw.get("definition_revision").is_none(),
+        REVISION_REQUEST_SCHEMA => request.definition_revision.as_deref().is_some_and(nonblank),
+        _ => false,
+    }, "submit a fresh v2 request, or v3 with a stored definition_revision ID")
 }
 
 /// Validates declarations without inferring semantic dependencies from code.
@@ -428,9 +449,11 @@ pub fn validate_snapshot(definition: &Definition, snapshot: &Snapshot) -> Result
 }
 
 pub(super) fn validate_plan(work: &Work) -> Result<()> {
-    let v2 = matches!(work.schema.as_str(), REQUEST_SCHEMA | PLAN_SCHEMA);
+    let v2 = matches!(work.schema.as_str(), REQUEST_SCHEMA | PLAN_SCHEMA | REVISION_REQUEST_SCHEMA | REVISION_PLAN_SCHEMA);
     require(v2 == work.managed.is_some(), "v1/v2 input contract and captured data differ")?;
     let Some(managed) = &work.managed else { return Ok(()) };
+    require(matches!(work.schema.as_str(), REVISION_REQUEST_SCHEMA | REVISION_PLAN_SCHEMA)
+        == managed.definition_revision.is_some(), "revision reference requires the v3 plan contract")?;
     validate_snapshot(&managed.definition, &managed.snapshot)?;
     require(
         same_inputs(&work.frozen_inputs, &managed.snapshot.frozen)
@@ -636,9 +659,10 @@ pub(super) fn validate_selection(work: &Work, records: &[StoredCanonicalSource])
             "this job cycle selected managed verification; a legacy input cannot disable it",
         );
     };
-    if let Some((previous, locked_by)) = definition_lock(records)? {
+    revision::validate_selection(work, records)?;
+    if managed.definition_revision.is_none() && let Some((previous, locked_by)) = definition_lock(records)? {
         require(previous == managed.definition, &format!(
-            "dependency/command definition is fixed by {locked_by}; preserve it for preparation correction or a bound new attempt; a genuine definition change requires a valid FAIL/UNRUN return, verification-plan-revision-required to Stage 2, and fresh Stage 3 user approval"
+            "dependency/command definition is fixed by {locked_by}; preserve it for preparation correction or a bound new attempt; a narrow change requires a reviewed verification_revision transition and fresh v3 attempt; new goals, architecture or acceptance require Stage 2 and fresh Stage 3 user approval"
         ))?;
     }
     for check in &work.checks {
@@ -725,7 +749,7 @@ pub(super) fn allow_start_with_review(
 ) -> Result<()> {
     let context = ValidationContext::new(records);
     let work = context.plan(injection)?.ok_or("managed instruction absent")?;
-    require(work.managed.is_some(), "managed execution requires v2")?;
+    require(work.managed.is_some(), "managed execution requires v2/v3")?;
     let position = work
         .execution_order
         .iter()
@@ -777,6 +801,8 @@ pub fn review(text: &str, records: &[StoredCanonicalSource]) -> Result<Value> {
     }
     Ok(json!({"schema":"ody.verification-review.v2","checks":checks,
         "definition":work.managed.as_ref().map(|managed| &managed.definition),
+        "definition_revision":revision::resolve(&work, records)?.map(|(reference, revision)|
+            json!({"reference":reference,"coverage":revision::coverage(&revision)})),
         "dispatch_preflight":{"valid":preflight.is_ok(),"error":preflight.err()},
         "definition_locked_by":locked_by,"execution_authorized":false,
         "preparation":"Read-only input capture and dispatch preflight; no product preparation, reservation, host permission, or execution was performed. Recheck current state at dispatch."}))
@@ -794,6 +820,7 @@ pub fn result(
     let work = context.plan(injection)?.ok_or("managed plan absent")?;
     require(work.managed.is_some(), "result builder requires managed verification")?;
     let mut rows = String::new();
+    let mut revised_rows = Vec::new();
     let mut checks = Vec::new();
     let mut artifacts = Vec::new();
     let mut executed = Vec::new();
@@ -842,6 +869,7 @@ pub fn result(
             ),
         };
         rows.push_str(&format!("CHECK\t{}\t{state}\n", check.id));
+        revised_rows.push(json!({"check_id":check.id,"state":state,"basis":basis}));
         let command = &work
             .managed
             .as_ref()
@@ -857,13 +885,25 @@ pub fn result(
     }
     // Matrix row order is the required inventory; execution order is independently declared.
     executed.sort_by_key(|id| work.execution_order.iter().position(|item| item == id));
-    let details = json!({"schema":"xavi.stage8-report-evidence.v1","scope":scope,"limitations":limitations,
+    let mut details = json!({"schema":"xavi.stage8-report-evidence.v1","scope":scope,"limitations":limitations,
         "checks":checks,"artifacts":artifacts,"verification":{"schema":RESULT_SCHEMA,
         "frozen_before":work.frozen_inputs,"frozen_after":work.frozen_inputs,"executed":executed}});
-    let payload = format!(
-        "{}\nXAVI_STAGE8_CHECK_MATRIX_V1\n{rows}XAVI_STAGE8_CHECK_MATRIX_END_V1\n{details}",
-        injection.delegated_return_correlation_line()
-    );
+    let payload = if let Some((reference, revision)) = revision::resolve(&work, records)? {
+        for excluded in revision.exclusions.iter().filter(|e| e.request.selector.is_none()) {
+            let requirement = revision.required.iter().find(|c| c.id == excluded.request.check_id).ok_or("excluded requirement absent")?;
+            details["checks"].as_array_mut().unwrap().push(json!({"id":requirement.id,"name":requirement.acceptance,
+                "method":"Excluded by explicit user input; no execution", "actual_result":excluded.request.limitation,
+                "basis":{"kind":"unrun"},"observation_error":null}));
+            revised_rows.push(json!({"check_id":requirement.id,"state":"UNRUN","basis":{"kind":"unrun"}}));
+        }
+        details["schema"] = json!("xavi.stage8-check-matrix.v2");
+        details["definition_revision"] = json!(reference);
+        details["coverage"] = revision::coverage(&revision);
+        details["rows"] = json!(revised_rows);
+        format!("{}\nXAVI_STAGE8_CHECK_MATRIX_V2\n{details}", injection.delegated_return_correlation_line())
+    } else {
+        format!("{}\nXAVI_STAGE8_CHECK_MATRIX_V1\n{rows}XAVI_STAGE8_CHECK_MATRIX_END_V1\n{details}", injection.delegated_return_correlation_line())
+    };
     super::validate_return_with_records(injection, payload.as_bytes(), records)?;
     Ok(payload)
 }

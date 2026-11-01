@@ -106,12 +106,12 @@ From the distribution root, run `./ody update --force` to back up local changes 
 
 `--force` replaces only content changes, deletions, permission changes, and staged changes in existing release source. It preserves the entire project and additional user files; replacing the nine default project documents requires selecting `-project_doc` separately. Force does not bypass collisions between new public paths and user files, links, installation tampering, active locks, or diverged Git history. Original files are saved under `.xavi/updates/<id>/before/`, the original Git index in `index.before`, and replaced staged source differences in `staged.patch`. Even when restoring modified source for the same official version, any required official executable is built first if an installation already exists.
 
-If the installed updater does not recognize `--force`, download the official updater to a temporary file and run it once. The example below runs from the **Korean distribution root**. For the English edition, replace `odysse_ai_kor.git` in the official URL with `odysse_ai_eng.git`. This does not manually overwrite files or initialize the project. After success, `--force` is available with the normal `./ody update` command.
+If the installed updater does not recognize `--force`, retrieve the official updater into a temporary file and run it once. From the **root of the Korean or English distribution you are using**, first run `git remote get-url origin` to verify that it is the official repository for that language. The Korean repository is `Babamba-and-Bibibig/odysse_ai_kor`, and the English repository is `Babamba-and-Bibibig/odysse_ai_eng`. The commands below retain the existing `origin` SSH or HTTPS URL and authentication method. This does not manually overwrite files or initialize the project. After success, `--force` is available with the normal `./ody update` command.
 
 ```sh
 (
   set -e
-  git fetch --no-tags --no-recurse-submodules https://github.com/Babamba-and-Bibibig/odysse_ai_kor.git main
+  git fetch --no-tags --no-recurse-submodules origin main
   ody_updater=$(mktemp ./.ody-update.XXXXXX)
   trap 'rm -f -- "$ody_updater"' EXIT
   git show FETCH_HEAD:ody > "$ody_updater"

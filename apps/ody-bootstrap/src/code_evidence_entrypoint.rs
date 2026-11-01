@@ -8,7 +8,6 @@ use ody_application::services::delegated_lifecycle_service::{
 };
 use ody_domain::canonical_evidence::CanonicalSourceKind;
 use ody_domain::canonical_evidence::Sha256Digest;
-use ody_domain::project_report::StageCodeChangeVersion;
 use ody_evidence_db::CanonicalEvidenceStoreFactory;
 use ody_project_system::project_codex_hooks::{ProjectCodexHookManager, ProjectHookState};
 use serde_json::json;
@@ -16,6 +15,8 @@ use std::error::Error;
 use std::path::Path;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+
+pub(crate) const FILE_EVIDENCE_GUIDANCE: &str = "Capture exact regular files only; parent/cache directories and bundle roots are not targets. Create means an absent future file, not a future directory; never infer kind from an extension. Seal reads every retained capture path; changed-file reasons do not exclude paths. On failure preserve first-before evidence and return truthful facts with the exact correlation first line, the failed path, retained sources/logs and the missing sealed comparison. A capture record is not a completed diff. Do not prewrite seal success in a file being sealed or rewrite it just to announce success after the receipt. A later correction seal does not restore the original implementation diff.";
 
 pub(crate) fn is_command(arguments: &[String]) -> bool {
     arguments.get(1).is_some_and(|group| group == "code-evidence")
@@ -87,12 +88,12 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             .iter()
             .find(|record| record.source().record_id() == options.value("record-id").unwrap_or(""))
             .ok_or("code evidence record is unavailable")?;
-        println!("{}", code_change_evidence::read(record, options.value("path"))?);
+        println!("{}", code_change_evidence::inspect(record, options.value("path"))?);
         return Ok(());
     }
     let view = DelegatedLifecycleService::project_snapshot(records, snapshot.state())?;
     let injection = view.injection().ok_or("code evidence requires a current injection")?;
-    if injection.stage_code_change_contract_version() != Some(StageCodeChangeVersion::V3) {
+    if !injection.stage_code_change_contract_version().is_some_and(|version| version.is_stored_reference()) {
         return Err("this stored instruction does not declare the reference code contract".into());
     }
     let injection_record = records
@@ -111,7 +112,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             "project_root":root.join("project"),
             "capture_argv":[prefix[0],prefix[1],"capture","--repo-root",root,"--injection-record-id",injection_record.source().record_id(),"--input-json","<JSON array of {path:ProjectRoot-relative,intent:modify|create|delete}>"],
             "seal_argv":[prefix[0],prefix[1],"seal","--repo-root",root,"--injection-record-id",injection_record.source().record_id(),"--input-json","<JSON array of {path,reason,language}>"],
-            "instruction":"Capture before the first edit. Seal after edits. Keep first-before snapshots across followups. Copy only the exact short seal return into the final answer. Root/review: use code-evidence read --record-id, selecting --path for actual hunks."})
+            "instruction":format!("Capture before the first edit. Seal after edits. Keep first-before snapshots across followups. After successful seal copy only the exact short seal return into the final answer. Root/review: use code-evidence read --record-id, selecting --path for actual hunks. {FILE_EVIDENCE_GUIDANCE}")})
         );
         return Ok(());
     }
@@ -125,7 +126,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     let binding = DelegatedLifecycleService::executing_code_binding(
         records, injection_record.source().record_id(),
     )?;
-    let (before, _) = code_change_evidence::before_files(
+    let (before, before_sources) = code_change_evidence::before_files(
         records,
         injection_record.source().record_id(),
         binding.source().record_id(),
@@ -137,9 +138,11 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
                 serde_json::from_str(options.required_non_blank("input-json")?)?;
             (ody_project_system::code_snapshot::capture_before(&project_root, &requests, &before)?, None)
         }
-        "seal" => (ody_project_system::code_snapshot::capture(&project_root,
-            &before.iter().map(|file| file.path.clone()).collect::<Vec<_>>())?,
-            Some(serde_json::from_str(options.required_non_blank("input-json")?)?)),
+        "seal" => {
+            let (files, meanings) = prepare_seal(&project_root, &before, &before_sources,
+                options.required_non_blank("input-json")?, &injection.delegated_return_correlation_line())?;
+            (files, Some(meanings))
+        }
         _ => return Err("unsupported code evidence command".into()),
     };
     let paths = files.iter().map(|file| file.path.clone()).collect::<Vec<_>>();
@@ -173,6 +176,26 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         println!("{}", json!({"captured_first_before":captured,"cycle_id":cycle,"project_root":project_root,"first_before":summary}));
     }
     Ok(())
+}
+
+fn prepare_seal(
+    root: &Path,
+    before: &[code_change_evidence::SnapshotFile],
+    before_sources: &[String],
+    input: &str,
+    correlation_line: &str,
+) -> Result<(Vec<code_change_evidence::SnapshotFile>, Vec<FileMeaning>)> {
+    let meanings = serde_json::from_str(input)?;
+    let paths = before.iter().map(|file| file.path.clone()).collect::<Vec<_>>();
+    let files = ody_project_system::code_snapshot::capture(root, &paths).map_err(|error| {
+        // This failure precedes opening the writer. It says nothing about earlier seals.
+        json!({"operation":"code-evidence seal","phase":"read-after-before-append",
+            "seal_record_created_by_this_call":false,"error":error.to_string(),
+            "preserved_capture_record_ids":before_sources,"captured_paths":paths,
+            "failure_return_first_line":correlation_line,
+            "guidance":"Read the preserved capture references with code-evidence read. The reason list cannot remove captured paths. Preserve first-before evidence and return the failure and missing sealed comparison for root review; do not fabricate a seal reference or replace before with current files/Git HEAD."}).to_string()
+    })?;
+    Ok((files, meanings))
 }
 
 fn capture_summary(

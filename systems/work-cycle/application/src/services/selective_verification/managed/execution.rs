@@ -14,6 +14,7 @@ use ody_domain::canonical_evidence::{
 
 
 const SCHEMA: &str = "ody.verification-run.v2";
+const REVISION_SCHEMA: &str = "ody.verification-run.v3";
 const LEGACY_SCHEMA: &str = "ody.verification-run.v1";
 
 /// Preserve the store's effect proof until the execution caller has made its decision.
@@ -128,6 +129,9 @@ pub struct Receipt {
     /// Definition v2's exact bound argv/environment. Legacy receipt bytes omit this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Command>,
+    /// Exact revision reference, present only in v3 receipts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition_revision: Option<revision::Reference>,
     /// Actual observation.
     pub event: Event,
 }
@@ -193,7 +197,10 @@ pub fn decode(record: &StoredCanonicalSource) -> Result<Receipt> {
     require(is_record(record), "not a verification execution record")?;
     let data: Receipt =
         serde_json::from_slice(record.source().payload()).map_err(|e| e.to_string())?;
-    require(matches!(data.schema.as_str(), SCHEMA | LEGACY_SCHEMA), "unknown verification execution schema")?;
+    require(matches!(data.schema.as_str(), SCHEMA | LEGACY_SCHEMA | REVISION_SCHEMA), "unknown verification execution schema")?;
+    let raw: Value = serde_json::from_slice(record.source().payload()).map_err(|e| e.to_string())?;
+    require(if data.schema == REVISION_SCHEMA { data.definition_revision.is_some() }
+        else { raw.get("definition_revision").is_none() }, "execution version and revision differ")?;
     Ok(data)
 }
 
@@ -201,7 +208,7 @@ pub fn decode(record: &StoredCanonicalSource) -> Result<Receipt> {
 pub fn uses_input_review(injection: &CompleteDelegatedInjection, records: &[StoredCanonicalSource]) -> Result<bool> {
     for row in records.iter().filter(|r| is_record(r)) {
         let receipt = decode(row)?;
-        if receipt.schema == SCHEMA && receipt.run_id == run_id(injection, &receipt.check_id) {
+        if receipt.schema != LEGACY_SCHEMA && receipt.run_id == run_id(injection, &receipt.check_id) {
             return Ok(true);
         }
     }
@@ -265,7 +272,9 @@ fn validate_record_with_binding<'a>(
     let injection =
         context.instruction(owner).map_err(|e| e.to_string())?;
     let work = context.plan(&injection)?.ok_or("verification plan is absent")?;
-    require(work.managed.is_some(), "execution receipt requires the v2 contract")?;
+    require(work.managed.is_some(), "execution receipt requires a managed v2/v3 contract")?;
+    require(data.definition_revision == revision::reference(&injection, prior)?,
+        "execution receipt differs from its instruction's definition revision")?;
     require(data.command == recorded_command(&injection, prior, &data.check_id)?,
         "execution argv differs from the original definition and canonical attempt")?;
     let binding = prior
@@ -289,7 +298,7 @@ fn validate_record_with_binding<'a>(
     let previous = context.status(&data.run_id)?;
     match &data.event {
         Event::Sealed { after } => {
-            if data.schema == SCHEMA {
+            if data.schema != LEGACY_SCHEMA {
                 super::input_review::require_reviewed(&injection, prior)?;
             }
             require(
@@ -331,7 +340,8 @@ fn validate_record_with_binding<'a>(
                 "verification actor is not current",
             )?;
             matches_snapshot_in_context(&injection, before, context)?;
-            super::allow_start_with_review(&injection, prior, &data.check_id, data.schema == SCHEMA)?;
+            super::allow_start_with_review(&injection, prior, &data.check_id, data.schema != LEGACY_SCHEMA)?;
+            crate::services::delegated_restriction_service::active(prior, &injection)?.deny_program_start()?;
         }
         Event::Started { pid } => {
             require(
@@ -452,13 +462,15 @@ fn append_once(
     let context = ValidationContext::new(records);
     let injection =
         context.instruction(owner).map_err(|e| e.to_string())?;
+    let definition_revision = revision::reference(&injection, records)?;
     let data = Receipt {
-        schema: SCHEMA.into(),
+        schema: if definition_revision.is_some() { REVISION_SCHEMA } else { SCHEMA }.into(),
         run_id: run_id(&injection, check_id),
         injection_record_id: owner.source().record_id().into(),
         binding_record_id: binding.source().record_id().into(),
         check_id: check_id.into(),
         command: recorded_command(&injection, records, check_id)?,
+        definition_revision,
         event,
     };
     let id = format!("{}:{}", data.run_id, data.event.suffix());
@@ -546,6 +558,11 @@ fn validate_matrix_in_context(
     matches_snapshot_in_context(injection, after, context)?;
     let detail: Value =
         serde_json::from_slice(matrix.detailed_raw_evidence()).map_err(|e| e.to_string())?;
+    if let Some((reference, revision)) = revision::resolve(&work, records)? {
+        require(detail["definition_revision"] == json!(reference)
+            && detail["coverage"] == revision::coverage(&revision),
+            "return coverage or revision differs from the exact canonical definition")?;
+    }
     let declared: Execution =
         serde_json::from_value(detail["verification"].clone()).map_err(|e| e.to_string())?;
     let mut actual = Vec::new();

@@ -243,9 +243,11 @@ fn decode_judgment(value: &str) -> CycleCatalogReadResult<JudgmentKind> {
         "failure-terminated" => Ok(JudgmentKind::FailureTerminated),
         "verification-correction-required" => Ok(JudgmentKind::VerificationCorrectionRequired),
         "verification-plan-revision-required" => Ok(JudgmentKind::VerificationPlanRevisionRequired),
+        "stage-transition-reviewed" => Ok(JudgmentKind::StageTransitionReviewed),
         _ => Err(integrity("canonical judgment wire value is unsupported")),
     }
 }
+
 
 fn decode_unavailable_reason(
     value: &str,

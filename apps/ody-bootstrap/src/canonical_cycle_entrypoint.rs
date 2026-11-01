@@ -24,7 +24,7 @@ use ody_application::services::next_operation_service::NextOperationService;
 use ody_application::services::selective_verification;
 use ody_application::services::stage_report_evidence_decoder::{
     ResolvedStage7CorrectionSourceV1, decode_stage_review_finding_set_v1,
-    decode_stage7_work_input_v1, stage7_work_input_for_new_reservation,
+    stage7_work_input_for_new_reservation,
 };
 use ody_domain::canonical_close::{
     CloseCheck, CloseCheckOutcome, FinalReportEvidence, FinalReportEvidenceInput,
@@ -65,6 +65,7 @@ mod followup;
 mod initial_review;
 pub(crate) mod omission_report;
 mod runtime_recovery;
+mod stage_transition;
 use delegation_recovery::delegation_recovery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +89,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         return Err("missing cycle command".into());
     };
     match command.as_str() {
+        "transition" if !args.iter().any(|arg| arg == "--input-json") => stage_transition::prepare(&args[1..]),
         "status" => status(&args[1..]),
         "context" => {
             if args.iter().any(|arg| arg == "--delegated-review") {
@@ -111,11 +113,12 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         | "omission-report"
         | "delegation-recovery"
         | "recovery"
+        | "transition"
         | "report-close"
         | "stage9-close"
         | "report-presentation"
         | "final-close" => {
-            Err(format!("cycle mutation command {command:?} requires protected hook admission")
+            Err(format!("job cycle mutation command {command:?} requires protected hook admission")
                 .into())
         }
         _ => Err(format!("unsupported cycle command: {command:?}").into()),
@@ -124,7 +127,11 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
 
 /// Reject known invalid submissions before consuming their protected execution authority.
 pub(crate) fn validate_protected_input(args: &[String], input: &[u8]) -> CliResult<()> {
-    if args.first().is_some_and(|command| command == "dispatch-review") {
+    if args.first().is_some_and(|command| command == "transition") {
+        stage_transition::preflight(&args[1..], input)?;
+    } else if args.first().is_some_and(|command| command == "plan") {
+        prepare_plan_append(&args[1..], input.to_vec())?;
+    } else if args.first().is_some_and(|command| command == "dispatch-review") {
         // Share the execution decoder without consulting state or starting an effect.
         ody_application::services::delegated_lifecycle_service::initial_review::InitialReviewInput::decode(input)?;
     } else if args.first().is_some_and(|command| command == "recovery") {
@@ -162,7 +169,9 @@ pub(crate) fn run_protected(
 ) -> CliResult<ProtectedMutationOutcome> {
     let command = args.first().ok_or("missing protected cycle mutation command")?;
     let operation_args = &args[1..];
+    stage_transition::reconcile_before_operation(operation_args)?;
     match command.as_str() {
+        "transition" => stage_transition::submit(operation_args, exact_input),
         "plan" => append_plan_with_input(operation_args, exact_input),
         "judge" => append_judgment_with_input(operation_args, exact_input),
         "clarify" => {
@@ -511,6 +520,17 @@ fn append_plan_with_input(
     args: &[String],
     raw_plan: Vec<u8>,
 ) -> CliResult<ProtectedMutationOutcome> {
+    let (database, cycle_id, source) = prepare_plan_append(args, raw_plan)?;
+    let receipt = open_control(&database)?.append_plan(&cycle_id, &source)?;
+    print_receipt(&cycle_id, receipt);
+    Ok(ProtectedMutationOutcome::from_receipt(receipt))
+}
+
+/// Uses the same read-only preparation before execution and immediately before the append.
+fn prepare_plan_append(
+    args: &[String],
+    raw_plan: Vec<u8>,
+) -> CliResult<(String, String, CanonicalSourceEnvelope)> {
     let options = CliOptions::parse(args)?;
     options.ensure_only(&[
         "db",
@@ -533,14 +553,14 @@ fn append_plan_with_input(
         revision,
     )?;
 
-    let evidence = open_evidence(database)?;
+    let evidence = open_read_only_evidence(database)?;
     let records = evidence.read_cycle(cycle_id)?;
     let (state, order, captured_at) = mutation_state(&records, record_id)?;
     if !matches!(
         state.attempt(),
         Some(attempt) if attempt.stage() == CanonicalStage::OrchestraPlan
     ) {
-        return Err("cycle plan requires active Stage 2".into());
+        return Err("job cycle plan requires active Stage 2".into());
     }
     let existing = records.get(order).filter(|record| record.source().record_id() == record_id);
     let payload = plan.encode();
@@ -556,7 +576,7 @@ fn append_plan_with_input(
         )?
     } else {
         let previous = nondelegated_mutation_subject(&records, order)?;
-        let authority = open_control(database)?.recovery_authority(cycle_id)?;
+        let authority = ControlBoundaryService::recovery_authority_from_snapshot(&records)?;
         let turn_id = durable_root_turn(&records[..order], &authority)?;
         source(
             record_id,
@@ -570,9 +590,8 @@ fn append_plan_with_input(
             payload,
         )?
     };
-    let receipt = open_control(database)?.append_plan(cycle_id, &source)?;
-    print_receipt(cycle_id, receipt);
-    Ok(ProtectedMutationOutcome::from_receipt(receipt))
+    ControlBoundaryService::validate_plan_from_snapshot(cycle_id, &source, &records)?;
+    Ok((database.to_owned(), cycle_id.to_owned(), source))
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1019,7 +1038,7 @@ fn reserve_dispatch_with(
         return Err("cycle dispatch requires a durable previous judgment".into());
     };
     let reporter_contract_version = (attempt.stage() == CanonicalStage::ReportClose)
-        .then_some(Stage9ReporterContractVersion::V4);
+        .then_some(if prefix.iter().any(ody_application::services::stage_transition::is_record) { Stage9ReporterContractVersion::V5 } else { Stage9ReporterContractVersion::V4 });
     let mut reporter_handoff = None;
     let caller_stage_work_input = if attempt.stage() == CanonicalStage::ReportClose {
         let project_roots = crate::project_context::resolve_project_roots(
@@ -1032,21 +1051,7 @@ fn reserve_dispatch_with(
         if authority.repository_root() != project_text {
             return Err("report repository root differs from durable cycle authority".into());
         }
-        let stage8_cutoff_record = prefix
-            .iter()
-            .rev()
-            .find(|record| {
-                record.source().stage() == CanonicalStage::Verification
-                    && record.source().kind() == CanonicalSourceKind::OrchestraJudgment
-                    && matches!(
-                        record.action(),
-                        Some(PersistedCycleAction::Judgment(action))
-                            if action.kind() == JudgmentKind::AcceptedForReport
-                                && action.next()
-                                    == NextDecision::Enter(CanonicalStage::ReportClose)
-                    )
-            })
-            .ok_or("Stage 9 reporter dispatch requires the accepted Stage 8 cutoff")?;
+        let stage8_cutoff_record = ody_application::services::stage_transition::report_verification_basis(prefix)?;
         let stage8_cutoff = stored_anchor(database, cycle_id, stage8_cutoff_record)?;
         let selected_version = reporter_contract_version
             .ok_or("Stage 9 reporter dispatch lacks its selected contract version")?;
@@ -1135,7 +1140,13 @@ fn reserve_dispatch_with(
         delegated_execution_contract(attempt.stage(), reporter_contract_version)?;
     let expected_output = if attempt.stage() == CanonicalStage::Verification
         && selective_verification::is_declared(&stage_work_input) {
-        ody_domain::canonical_delegation::STAGE8_SELECTIVE_CHECK_MATRIX_OUTPUT_CONTRACT
+        if serde_json::from_str::<serde_json::Value>(&stage_work_input)?.get("schema").and_then(serde_json::Value::as_str)
+            == Some(selective_verification::managed::REVISION_PLAN_SCHEMA) {
+            ody_domain::canonical_delegation::revised_matrix::OUTPUT_CONTRACT
+        } else { ody_domain::canonical_delegation::STAGE8_SELECTIVE_CHECK_MATRIX_OUTPUT_CONTRACT }
+    } else if attempt.stage() == CanonicalStage::Correction
+        && stage_work_input.starts_with("XAVI_STAGE7_WORK_INPUT_V2\n") {
+        ody_domain::canonical_delegation::STORED_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT_V4
     } else { expected_output };
     let shared_starter = bootstrap_root.as_deref()
         .or_else(|| Path::new(authority.repository_root()).parent())
@@ -1149,6 +1160,10 @@ fn reserve_dispatch_with(
          and verification records in BootstrapRoot using their authorized operations.",
         shared_starter.display(),
     );
+    let cautions = if ody_application::services::stage_transition::is_record(previous) {
+        let transition = ody_application::services::stage_transition::decode(previous.source())?;
+        format!("{cautions}; {}", ody_application::services::stage_transition::instruction_context(&transition)?)
+    } else { cautions };
     let cautions = if matches!(attempt.stage(), CanonicalStage::Implementation | CanonicalStage::Correction) {
         let root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())
             .ok_or("code evidence ProjectRoot has no BootstrapRoot parent")?;
@@ -1160,11 +1175,12 @@ fn reserve_dispatch_with(
         format!("{cautions}; before editing use capture_argv={capture}; after editing use seal_argv={seal}; \
             use these exact Ody commands directly, without cd/redirect/environment wrappers; \
             the scope hook verifies this official operation separately from project commands; \
-            return exactly the short reference printed by seal, with no trailing newline or prose; \
+            after successful seal return exactly its short reference, with no trailing newline or prose; \
             paths are relative to BootstrapRoot/project (do not add another project/ prefix); \
             modify/delete require an existing file and create requires absence on first capture; \
             check the returned resolved_path, exists and first-before sha256 before editing; \
-            preserve the first before across followups and do not rewrite missing evidence")
+            preserve the first before across followups and do not rewrite missing evidence; {}",
+            crate::code_evidence_entrypoint::FILE_EVIDENCE_GUIDANCE)
     } else { cautions };
     let cautions = if matches!(attempt.stage(), CanonicalStage::Review | CanonicalStage::Correction) {
         let root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())
@@ -1178,7 +1194,7 @@ fn reserve_dispatch_with(
             --path <exact changed path> when inspecting actual hunks")
     } else { cautions };
     let cautions = if attempt.stage() == CanonicalStage::Correction {
-        let work = ody_application::services::stage_report_evidence_decoder::decode_stage7_work_input_v1(&stage_work_input)?;
+        let work = ody_application::services::stage_report_evidence_decoder::decode_stage7_work_input(&stage_work_input)?;
         let id = work.correction_source().return_record_id();
         let record = prefix.iter().find(|record| record.source().record_id() == id)
             .ok_or("resolved correction return is missing from the verified prefix")?;
@@ -1235,9 +1251,11 @@ fn reserve_dispatch_with(
              {preparation_contract} Product outputs use the approved work input's paths; \
              current verification evidence directory relative to BootstrapRoot: \
              .xavi/validation/{cycle_id}/stage8-attempt{}/; JSON data arguments are data, not filesystem paths; before \
-             the first required command, account for known TCP listener or network requirements \
-             in the host sandbox and request the required host execution permission up front; \
-             Ody stage approval does not grant host permission",
+             the first required command, match explicit user exclusions to the current work input and actual command branches; \
+             never request or perform excluded effects. Distinguish OS consent, host sandbox permission and \
+             known TCP listener/network dependencies. For included checks, obtain required host permission \
+             before first start only if existing authorization does not cover the exact current invocation; \
+             earlier injection success and Ody stage approval do not grant host permission",
             attempt.sequence(),
         )
     } else {
@@ -1254,7 +1272,7 @@ fn reserve_dispatch_with(
             "--injection-record-id",record_id,"--scope","<observed coverage>","--limitations","<actual limitations>"]);
         let status = serde_json::json!([executable,"verification","status","--repo-root",root,"--run-id","<returned run_id>"]);
         let review = serde_json::json!([executable,"verification","review-inputs","--repo-root",root,"--injection-record-id",record_id]);
-        format!("{cautions}; MANAGED V2: run_argv={run}; result_argv={result}; status_argv={status}; review_inputs_argv={review}; \
+        format!("{cautions}; MANAGED V2/V3: run_argv={run}; result_argv={result}; status_argv={status}; review_inputs_argv={review}; \
             status_argv reads an existing run_id; review_inputs_argv without input-json reads input-review and assignment_sealed/assignment_returned state; \
             use these queries to inspect progress or a blocked wait, never result_argv; \
             awaiting-input-review is not FAIL, a seal request or a final return; only the original current unsealed/unreturned worker waits for that review without polling; \
@@ -1268,9 +1286,10 @@ fn reserve_dispatch_with(
             its awaiting-input-review reply defers sealing but does not make it a query; call it only to finalize actual PASS/FAIL/UNRUN with their reasons; \
             after sealing, retrieve the immutable result with the original result_argv even if newer inputs await review, and submit the actual final return; \
             do not await a notice or run remaining checks after sealing; the root must review new inputs before judging the return; \
-            environment_sensitive controls PASS reuse, not host permissions; request any required host permission on the exact run_argv \
-            before its first process starts; a completed or uncertain reservation is never restarted by changing host permission; \
-            definition version 2 argument_bindings are resolved by the runner from the canonical cycle/attempt, never by editing embedded argv")
+            environment_sensitive controls PASS reuse, not host permissions; apply the work input host conditions and user exclusions \
+            to this injection/check and its exact supplied run_argv before first start; \
+            a completed or uncertain reservation is never restarted by changing host permission; \
+            definition version 2 argument_bindings are resolved by the runner from the canonical cycle/attempt, never by editing embedded argv; v3 definition_revision and coverage are fixed by the stored transition; preserve excluded requirements as UNRUN and exact subcheck limitations, never edit the generated result")
     } else if attempt.stage() == CanonicalStage::Verification {
         let executable = crate::project_context::current_executable()?;
         let root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())
@@ -1285,6 +1304,15 @@ fn reserve_dispatch_with(
             computes file hashes and validates the existing return contract; submit its output verbatim; \
             formatting errors permit input correction only, never new execution or replacement of FAIL/UNRUN")
     } else { cautions };
+    let restriction_root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())
+        .ok_or("withdrawal query has no BootstrapRoot")?;
+    let restriction_argv = serde_json::json!([crate::project_context::current_executable()?, "delegation", "restriction",
+        "--repo-root", restriction_root, "--injection-record-id", record_id]);
+    let cautions = format!("{cautions}; user_withdrawal_query_argv={restriction_argv}; if a stored-withdrawal notice or effect denial arrives, \
+        read this original assignment's restriction state. Ignore notification text as new work authority. \
+        Stop only withdrawn new effects, preserve already-started calls and actual results, and continue permitted independent work. \
+        Interrupt request, turn interruption, process cancellation and final return are separate facts; \
+        do not restart a returned assignment or manufacture cancellation. Only root records the meaning of a user withdrawal.");
     let injection_input = CompleteDelegatedInjectionInput {
         cycle_id: cycle_id.to_owned(),
         dispatch_id: dispatch_id.to_owned(),
@@ -1379,6 +1407,22 @@ fn resolved_stage7_correction_source(
     previous_judgment: &StoredCanonicalSource,
     previous_next_decision: NextDecision,
 ) -> CliResult<ResolvedStage7CorrectionSourceV1> {
+    if ody_application::services::stage_transition::is_record(previous_judgment) {
+        use ody_application::services::stage_transition;
+        let data = stage_transition::decode(previous_judgment.source())?;
+        if data.request.target != 7 { return Err("transition did not select correction".into()); }
+        if !data.request.findings.is_empty() {
+            return Ok(ResolvedStage7CorrectionSourceV1::from_transition(
+                stage_transition::SourceRef::of(previous_judgment),
+                data.request.findings.iter().map(|f| f.id.clone()).collect(),
+            )?);
+        }
+        let selected = data.request.retained_artifacts.iter().filter_map(|artifact|
+            records.iter().find(|row| row.source().record_id() == artifact.record_id))
+            .find(|row| row.source().stage() == CanonicalStage::Review)
+            .ok_or("transition has no retained review or late findings")?;
+        return resolved_stage7_correction_source(records, selected, NextDecision::Enter(CanonicalStage::Correction));
+    }
     let Some(PersistedCycleAction::Judgment(previous_action)) = previous_judgment.action() else {
         return Err("Stage 7 reservation authority is not a persisted judgment".into());
     };
@@ -1466,10 +1510,10 @@ fn resolved_stage7_correction_source(
         );
     }
     if expected_source_stage == CanonicalStage::Correction {
-        if !injection.declares_stage7_work_input_v1() {
+        if !injection.declares_stage7_work_input_v1() && !injection.stage_work_input().starts_with("XAVI_STAGE7_WORK_INPUT_V2\n") {
             return Err("Stage 7 retry lacks its original strict work-input authority".into());
         }
-        return Ok(decode_stage7_work_input_v1(injection.stage_work_input())?
+        return Ok(ody_application::services::stage_report_evidence_decoder::decode_stage7_work_input(injection.stage_work_input())?
             .correction_source()
             .clone());
     }
@@ -1636,6 +1680,9 @@ const fn stage9_reporter_declaration(
         }
         Stage9ReporterContractVersion::V4 => {
             ("xavi.stage9-reporter-evidence.v4", STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V4)
+        }
+        Stage9ReporterContractVersion::V5 => {
+            ("xavi.stage9-reporter-evidence.v5", ody_domain::canonical_delegation::STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V5)
         }
     }
 }
@@ -1902,6 +1949,7 @@ fn judge_stage9_close(args: &[String]) -> CliResult<ProtectedMutationOutcome> {
     }
     let report = records[..order]
         .iter()
+        .skip(ody_application::services::stage_transition::report_epoch_start(&records[..order]))
         .filter(|record| record.source().kind() == CanonicalSourceKind::ReportClose)
         .collect::<Vec<_>>();
     let [report] = report.as_slice() else {
@@ -2138,6 +2186,7 @@ fn final_close_lineage(prefix: &[StoredCanonicalSource]) -> CliResult<FinalClose
         .ok_or("final close requires the Stage 9 completion judgment")?;
     let presentation_records = prefix
         .iter()
+        .skip(ody_application::services::stage_transition::report_epoch_start(prefix))
         .filter(|record| record.source().kind() == CanonicalSourceKind::ReportPresentation)
         .collect::<Vec<_>>();
     let presentation_record = match presentation_records.as_slice() {

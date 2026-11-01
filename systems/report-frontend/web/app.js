@@ -8,13 +8,14 @@
   const skipLink = document.querySelector('.skip-link[href="#report-content"]');
   const publicationId = /^publication-v1-[0-9a-f]{64}$/;
   const digest = /^[0-9a-f]{64}$/;
-  const stageNames = [null, "Initial developer request", "Work planning", "Developer plan review and approval", "Detailed implementation planning", "Code implementation", "Independent code review", "Review corrections", "Testing and verification"];
+  const stageNames = [null, "Initial developer request", "Work planning", "Developer plan review and approval", "Implementation approach refinement", "Code implementation", "Independent code review", "Review corrections", "Testing and verification"];
   const acceptedKinds = { 1: "request-accepted", 2: "plan-ready-for-approval", 3: "approved", 4: "accepted-for-codegen", 5: "accepted-for-review", 6: "accepted-fix-list", 7: "accepted-for-test", 8: "accepted-for-report" };
   const stage1ThroughStage8Statuses = { complete: "Complete", failed: "Failed", interrupted: "Interrupted", blocked: "Blocked", incomplete: "Incomplete", unavailable: "Unavailable" };
-  const segmentEntryOrigins = { "normal-advance": "Normal progress", "fresh-start": "Start", restarted: "Restart", correction: "Correction", "resumed-wait": "Resume from waiting" };
+  const segmentEntryOrigins = { "normal-advance": "Normal progression", "fresh-start": "Start", restarted: "Restart", correction: "Correction", "resumed-wait": "Resumed from wait" };
   const segmentBoundaryKinds = { "in-progress": "In progress", waiting: "Waiting", interrupted: "Interrupted", failed: "Failed", blocked: "Blocked" };
   const segmentSuccessorKinds = new Set(["same-stage-restart", "next-stage", "correction-route", "same-attempt-continuation"]);
   const checkLabels = { pass: "PASS", fail: "FAIL", unrun: "UNRUN" };
+  const matrixOutcomeLabels = { ...checkLabels, "required-set-satisfied": "Applicable checks satisfied · Excluded items unverified" };
   const severityLabels = { blocker: "BLOCKER", high: "HIGH", medium: "MEDIUM", low: "LOW" };
   const lineKindLabels = { context: "CONTEXT", addition: "ADD", deletion: "DELETE" };
   const evidenceLabels = { observed: "Observed", unavailable: "Unavailable", missing: "Missing", "not-observed": "Not observed", "not-provider-attested": "Not provider-attested", "not-applicable": "Not applicable", unknown: "Unknown" };
@@ -65,7 +66,7 @@
     return value !== null && typeof value === "object" && !Array.isArray(value);
   }
 
-  function text(value, fallback = "No record in this snapshot") {
+  function text(value, fallback = "Not recorded in this snapshot") {
     return typeof value === "string" && value.length > 0 ? value : fallback;
   }
 
@@ -222,26 +223,29 @@
     decisions.forEach((decision, ordinal) => requireReference(index, decision.source_reference, `${path}.orchestra_decisions[${ordinal}].source_reference`));
     if (decisions.some((decision, ordinal) => ordinal > 0
       && decision.source_reference?.record_order <= decisions[ordinal - 1].source_reference?.record_order)) {
-      recordIntegrity(index, `${path} decision order differs from stored record order.`);
+      recordIntegrity(index, `${path}'s judgment order differs from the stored record order.`);
     }
     rawEvidence.forEach((evidence, ordinal) => validateEvidence(evidence, `${path}.raw_evidence[${ordinal}]`, index));
     if (isRecord(attempt.orchestra_decision)) requireReference(index, attempt.orchestra_decision.source_reference, `${path}.orchestra_decision.source_reference`);
     disclosures.forEach((disclosure, ordinal) => requiredObjects(disclosure, "references", `${path}.disclosures[${ordinal}]`, index).forEach((reference, referenceOrdinal) => requireReference(index, reference, `${path}.disclosures[${ordinal}].references[${referenceOrdinal}]`)));
     const changes = attempt.code_changes;
     if (isRecord(changes)) {
-      if (stage !== 5 && stage !== 7) recordIntegrity(index, `${path}.code_changes is restricted to Stage 5/7.`);
+      if (stage !== 5 && stage !== 7) recordIntegrity(index, `${path}.code_changes is only valid for Stage 5/7.`);
       const bases = requiredObjects(changes, "correction_bases", `${path}.code_changes`, index);
-      if (stage === 5 && bases.length > 0) recordIntegrity(index, `${path}.code_changes.correction_bases must be empty at Stage 5.`);
-      if (stage === 7 && bases.length === 0) recordIntegrity(index, `${path}.code_changes.correction_bases cannot be empty at Stage 7.`);
+      if (stage === 5 && bases.length > 0) recordIntegrity(index, `${path}.code_changes.correction_bases must be empty in Stage 5.`);
+      if (stage === 7 && bases.length === 0) recordIntegrity(index, `${path}.code_changes.correction_bases must not be empty in Stage 7.`);
       bases.forEach((basis, ordinal) => {
         const basisPath = `${path}.code_changes.correction_bases[${ordinal}]`;
         const stage6Finding = basis.kind === "stage6-finding" && positiveInteger(basis.review_attempt_sequence) && nonemptyString(basis.review_return_record_id) && nonemptyString(basis.finding_id);
         const stage6NoFindings = basis.kind === "stage6-no-findings" && positiveInteger(basis.review_attempt_sequence) && nonemptyString(basis.review_return_record_id);
         const stage8Verification = basis.kind === "stage8-verification" && positiveInteger(basis.verification_attempt_sequence) && nonemptyString(basis.verification_return_record_id);
-        if (!stage6Finding && !stage6NoFindings && !stage8Verification) recordIntegrity(index, `${basisPath} is invalid.`);
+        const transitionFinding = changes.format === "xavi.stage-code-change-set.v3" && basis.kind === "transition-finding"
+          && positiveInteger(basis.transition_order) && nonemptyString(basis.transition_record_id)
+          && sha256(basis.transition_payload_sha256) && sha256(basis.transition_envelope_sha256) && nonemptyString(basis.finding_id);
+        if (!stage6Finding && !stage6NoFindings && !stage8Verification && !transitionFinding) recordIntegrity(index, `${basisPath} is invalid.`);
       });
       const files = requiredObjects(changes, "files", `${path}.code_changes`, index);
-      const fileDiffContract = changes.format === "xavi.stage-code-change-set.v2";
+      const fileDiffContract = ["xavi.stage-code-change-set.v2", "xavi.stage-code-change-set.v3"].includes(changes.format);
       const unavailable = isRecord(changes.unavailable_reason);
       if ((!fileDiffContract && changes.format !== "xavi.stage-code-change-set.v1") || !Object.prototype.hasOwnProperty.call(changes, "unavailable_reason") || !["changed", "no-change", "unavailable"].includes(changes.outcome) || (changes.outcome === "changed") !== (files.length > 0) || (changes.outcome === "unavailable") !== unavailable || (unavailable && (!["binary-change", "unrepresentable-lines", "exceeds-return-bound"].includes(changes.unavailable_reason.code) || !nonemptyString(changes.unavailable_reason.detail) || (fileDiffContract && changes.unavailable_reason.code === "binary-change")))) recordIntegrity(index, `${path}.code_changes outcome shape is invalid.`);
       files.forEach((file, fileOrdinal) => {
@@ -256,7 +260,7 @@
           && nonemptyString(missingDiff.detail);
         if (fileDiffContract ? !(hunks.length > 0 && missingDiff === null || hunks.length === 0 && declaredMissingDiff)
           : (hunks.length === 0 || Object.prototype.hasOwnProperty.call(file, "diff_unavailable_reason"))) {
-          recordIntegrity(index, `${filePath} per-file change hunks or unavailability reason is invalid.`);
+          recordIntegrity(index, `${filePath}'s per-file change hunks or reasons for unavailable diffs are invalid.`);
         }
         hunks.forEach((hunk, hunkOrdinal) => {
           const hunkPath = `${filePath}.hunks[${hunkOrdinal}]`;
@@ -274,9 +278,9 @@
     }
     const review = attempt.review_findings;
     if (isRecord(review)) {
-      if (stage !== 6) recordIntegrity(index, `${path}.review_findings is restricted to Stage 6.`);
+      if (stage !== 6) recordIntegrity(index, `${path}.review_findings is only permitted in Stage 6.`);
       const findings = requiredObjects(review, "findings", `${path}.review_findings`, index);
-      if (review.format !== "xavi.stage-review-finding-set.v1" || (review.outcome === "findings") !== (findings.length > 0) || !["findings", "no-findings"].includes(review.outcome)) recordIntegrity(index, `${path}.review_findings outcome and findings disagree.`);
+      if (review.format !== "xavi.stage-review-finding-set.v1" || (review.outcome === "findings") !== (findings.length > 0) || !["findings", "no-findings"].includes(review.outcome)) recordIntegrity(index, `${path}.review_findings outcome and findings do not match.`);
       const findingIds = new Set();
       findings.forEach((finding, ordinal) => {
         const findingPath = `${path}.review_findings.findings[${ordinal}]`;
@@ -291,9 +295,9 @@
       requireReference(index, review.source_reference, `${path}.review_findings.source_reference`);
     }
     if (isRecord(attempt.stage8_check_matrix)) {
-      if (stage !== 8) recordIntegrity(index, `${path}.stage8_check_matrix is restricted to Stage 8.`);
+      if (stage !== 8) recordIntegrity(index, `${path}.stage8_check_matrix is only permitted in Stage 8.`);
       const rows = requiredObjects(attempt.stage8_check_matrix, "rows", `${path}.stage8_check_matrix`, index);
-      if (!checkLabels[attempt.stage8_check_matrix.outcome] || typeof attempt.stage8_check_matrix.detailed_raw_evidence !== "string") recordIntegrity(index, `${path}.stage8_check_matrix outcome or raw evidence is invalid.`);
+      if (!matrixOutcomeLabels[attempt.stage8_check_matrix.outcome] || typeof attempt.stage8_check_matrix.detailed_raw_evidence !== "string") recordIntegrity(index, `${path}.stage8_check_matrix outcome/raw evidence is invalid.`);
       rows.forEach((row, ordinal) => {
         if (!nonemptyString(row.check_id) || !checkLabels[row.state]) recordIntegrity(index, `${path}.stage8_check_matrix.rows[${ordinal}] is invalid.`);
       });
@@ -314,11 +318,11 @@
     const stageNumbers = new Set();
     for (const stage of requiredArray(owner, "stages", `${path}.stages`, index)) {
       if (!isRecord(stage) || !positiveInteger(stage.stage) || stage.stage > 8) {
-        recordIntegrity(index, `${path} has an invalid Stage value.`);
+        recordIntegrity(index, `${path}'s Stage value is invalid.`);
         continue;
       }
       if (stageNumbers.has(stage.stage)) {
-        recordIntegrity(index, `${path} contains duplicate Stage ${stage.stage}.`);
+        recordIntegrity(index, `${path} — Stage ${stage.stage} is duplicated.`);
         continue;
       }
       stageNumbers.add(stage.stage);
@@ -326,9 +330,9 @@
       const sequences = new Set();
       for (const attempt of requiredArray(stage, "attempts", `${path}.Stage ${stage.stage}.attempts`, index)) {
         if (!isRecord(attempt) || !positiveInteger(attempt.sequence)) {
-          recordIntegrity(index, `${path} Stage ${stage.stage} has an invalid attempt.`);
+          recordIntegrity(index, `${path} Stage ${stage.stage}'s attempt is invalid.`);
         } else if (sequences.has(attempt.sequence)) {
-          recordIntegrity(index, `${path} Stage ${stage.stage} contains duplicate attempt ${attempt.sequence}.`);
+          recordIntegrity(index, `${path} Stage ${stage.stage} attempt ${attempt.sequence} is duplicated.`);
         } else {
           sequences.add(attempt.sequence);
           attempts.push(attempt);
@@ -342,7 +346,7 @@
   function normalizeLegacyReport(data, index) {
     const overview = isRecord(data.project_overview) ? data.project_overview : {};
     if (!isRecord(data.project_overview)) {
-      recordIntegrity(index, "Missing old-V1 project_overview.");
+      recordIntegrity(index, "The old-V1 project_overview is missing.");
     }
     const formalSessions = requiredArray(overview, "formal_sessions", "project_overview.formal_sessions", index);
     const logicalCycles = requiredArray(overview, "logical_cycles", "project_overview.logical_cycles", index);
@@ -410,11 +414,11 @@
         fragment.sequence,
       ]);
       if (physicalKeys.has(key)) {
-        recordIntegrity(index, "Duplicate physical fragment key.", logicalAttempt);
+        recordIntegrity(index, "More than one physical fragment has the same key.", logicalAttempt);
       }
       physicalKeys.add(key);
       if (!fragment.reportInputKey) {
-        recordIntegrity(index, "Cannot construct a stable report-input key.", logicalAttempt);
+        recordIntegrity(index, "A stable report-input key cannot be created.", logicalAttempt);
       }
     }
     const preC15Attempt = logicalAttempt.fragments.every((fragment) => isPreC15Attempt(fragment.attempt));
@@ -437,7 +441,7 @@
     }
     logicalAttempt.mode = "typed-v2";
     if (roleless > 0) {
-      recordIntegrity(index, "Roleless legacy fragments are mixed with typed V2 fragments.", logicalAttempt);
+      recordIntegrity(index, "Roleless legacy fragments and typed V2 fragments are mixed.", logicalAttempt);
       return;
     }
     const authorities = logicalAttempt.fragments.filter(
@@ -447,13 +451,13 @@
       (fragment) => fragment.attempt.attempt_fragment_role.kind === "covered-by",
     );
     if (authorities.length !== 1 || authorities.length + covered.length !== roles.length) {
-      recordIntegrity(index, "Typed V2 does not have exactly one Authority or contains an unknown role.", logicalAttempt);
+      recordIntegrity(index, "There is not exactly one typed V2 Authority, or an unknown role is present.", logicalAttempt);
       return;
     }
     const authority = authorities[0];
     const owner = authority.attempt.attempt_fragment_role.owner;
     if (!owner || !validReference(owner.authority_record)) {
-      recordIntegrity(index, "Missing stable authority record.", logicalAttempt);
+      recordIntegrity(index, "No stable authority record is available.", logicalAttempt);
       return;
     }
     if (
@@ -462,7 +466,7 @@
       owner.attempt_sequence !== authority.sequence ||
       owner.owner_report_input_key !== authority.reportInputKey
     ) {
-      recordIntegrity(index, "Authority owner does not exactly match the logical key.", logicalAttempt);
+      recordIntegrity(index, "The Authority owner does not exactly match the logical key.", logicalAttempt);
     }
     const lineage = values(owner.lineage_report_input_keys);
     const physicalInputKeys = logicalAttempt.fragments.map((fragment) => fragment.reportInputKey);
@@ -471,7 +475,7 @@
       new Set(lineage).size !== lineage.length ||
       lineage.some((key) => !nonemptyString(key) || !physicalInputKeys.includes(key))
     ) {
-      recordIntegrity(index, "Authority lineage differs from the exact set of physical report-input keys.", logicalAttempt);
+      recordIntegrity(index, "The Authority lineage does not match the exact set of physical report-input keys.", logicalAttempt);
     }
     for (const fragment of covered) {
       const role = fragment.attempt.attempt_fragment_role;
@@ -479,7 +483,7 @@
         role.owner_report_input_key !== owner.owner_report_input_key ||
         !sameReference(role.authority_record, owner.authority_record)
       ) {
-        recordIntegrity(index, "CoveredBy reference does not match Authority.", logicalAttempt);
+        recordIntegrity(index, "The CoveredBy reference does not match the Authority.", logicalAttempt);
       }
       if (
         fragment.attempt.derived_developer_presentation !== null ||
@@ -490,17 +494,17 @@
         fragment.attempt.orchestra_decision !== null ||
         values(fragment.attempt.orchestra_decisions).length > 0
       ) {
-        recordIntegrity(index, "A CoveredBy fragment owns Authority-only presentation or typed evidence.", logicalAttempt);
+        recordIntegrity(index, "A CoveredBy fragment owns presentation or typed evidence reserved for Authority.", logicalAttempt);
       }
     }
     const currentDecision = effectiveDecision(authority.attempt);
     if (!currentDecision || !sameReference(owner.authority_record, currentDecision.source_reference)) {
-      recordIntegrity(index, "Authority record and effective decision source reference do not match exactly.", logicalAttempt);
+      recordIntegrity(index, "The Authority record and effective decision source reference do not match exactly.", logicalAttempt);
     }
     if (logicalAttempt.issues.length > 0) return;
     const recordId = owner.authority_record.record_id;
     if (index.authorityAttempts.has(recordId)) {
-      recordIntegrity(index, "Duplicate authority record ID.", logicalAttempt);
+      recordIntegrity(index, "The authority record ID is duplicated.", logicalAttempt);
       return;
     }
     logicalAttempt.primary = authority.attempt;
@@ -514,40 +518,40 @@
     for (const segment of index.cycles.flatMap((cycle) => cycle.segments)) {
       const previousWork = sessionWorkSequences.get(segment.session);
       if (previousWork !== undefined && previousWork >= segment.sessionWorkSequence) {
-        recordIntegrity(index, `Session ${segment.session.sequence} work order differs from actual progression.`);
+        recordIntegrity(index, `Session ${segment.session.sequence}'s work order differs from the actual progression order.`);
       }
       sessionWorkSequences.set(segment.session, segment.sessionWorkSequence);
       if (!cycleSequences.has(segment.cycle.id)) cycleSequences.set(segment.cycle.id, new Set());
       const sequences = cycleSequences.get(segment.cycle.id);
       if (sequences.has(segment.cycleSegmentSequence)) {
-        recordIntegrity(index, `${cycleLabel(segment.cycle)} contains duplicate segment sequence ${segment.cycleSegmentSequence}.`);
+        recordIntegrity(index, `${cycleLabel(segment.cycle)}'s segment sequence ${segment.cycleSegmentSequence} is duplicated.`);
       }
       sequences.add(segment.cycleSegmentSequence);
       const predecessorId = segment.continuedFromSegmentId;
       if (predecessorId === null) {
         if (segment.cycleSegmentSequence !== 1) {
-          recordIntegrity(index, `Segment ${segment.id} has a broken predecessor chain.`);
+          recordIntegrity(index, `segment ${segment.id}'s predecessor link is broken.`);
         }
         continue;
       }
       if (predecessorId === segment.id) {
-        recordIntegrity(index, `Segment ${segment.id} points to itself as predecessor.`);
+        recordIntegrity(index, `segment ${segment.id} references itself as its predecessor.`);
         continue;
       }
       const predecessor = index.segmentsById.get(predecessorId);
       if (!predecessor) {
-        recordIntegrity(index, `Segment ${segment.id} is missing predecessor ${predecessorId}.`);
+        recordIntegrity(index, `segment ${segment.id}'s predecessor ${predecessorId} is missing.`);
         continue;
       }
       if (predecessor.cycle !== segment.cycle) {
-        recordIntegrity(index, `Segment ${segment.id} has a predecessor in a different cycle.`);
+        recordIntegrity(index, `segment ${segment.id}'s predecessor belongs to a different job cycle.`);
         continue;
       }
       if (predecessor.cycleSegmentSequence + 1 !== segment.cycleSegmentSequence) {
-        recordIntegrity(index, `Segment ${segment.id} preceding work interval differs from actual progression.`);
+        recordIntegrity(index, `segment ${segment.id}'s preceding work segment differs from the actual progression order.`);
       }
       if (index.successorMap.has(predecessorId)) {
-        recordIntegrity(index, `Segment ${predecessorId} branches to multiple successors.`);
+        recordIntegrity(index, `segment ${predecessorId} branches into more than one successor.`);
       } else {
         index.successorMap.set(predecessorId, segment);
       }
@@ -579,38 +583,38 @@
     const data = legacyMode ? normalizeLegacyReport(source, index) : source;
     index.data = data;
     if (data.schema !== "xavi-project-report-data-v1") {
-      recordIntegrity(index, "Unsupported report data schema.");
+      recordIntegrity(index, "The report data schema is unsupported.");
     }
     if (!nonemptyString(data.project_id)) {
-      recordIntegrity(index, "Invalid report project_id.");
+      recordIntegrity(index, "The report's project_id is invalid.");
     }
     if (!legacyMode && !validFrontend(data.frontend)) {
-      recordIntegrity(index, "Invalid native report frontend identity.");
+      recordIntegrity(index, "The native report frontend identity is invalid.");
     }
     const roadmap = isRecord(data.project_roadmap) ? data.project_roadmap : {};
     if (!isRecord(data.project_roadmap) || roadmap.schema !== "xavi-project-roadmap-v1") {
-      recordIntegrity(index, "Unsupported roadmap schema.");
+      recordIntegrity(index, "The roadmap schema is unsupported.");
     }
     const roadmapCycles = requiredArray(roadmap, "cycles", "project_roadmap.cycles", index);
     const availablePublicationOwners = new Map();
     for (const [ordinal, cycleRoadmap] of roadmapCycles.entries()) {
       const path = `project_roadmap.cycles[${ordinal}]`;
       if (!isRecord(cycleRoadmap) || !nonemptyString(cycleRoadmap.logical_cycle_id) || !positiveInteger(cycleRoadmap.project_cycle_sequence)) {
-        recordIntegrity(index, `${path} has an invalid cycle identity.`);
+        recordIntegrity(index, `${path}'s job cycle identity is invalid.`);
         continue;
       }
       if (cycleRoadmap.presentation_label !== null && !nonemptyString(cycleRoadmap.presentation_label)) {
         recordIntegrity(index, `${path}.presentation_label is invalid.`);
       }
       if (index.cyclesById.has(cycleRoadmap.logical_cycle_id)) {
-        recordIntegrity(index, `Duplicate roadmap cycle ID: ${cycleRoadmap.logical_cycle_id}`);
+        recordIntegrity(index, `Duplicate roadmap job cycle ID: ${cycleRoadmap.logical_cycle_id}`);
         continue;
       }
       if (index.cyclesBySequence.has(cycleRoadmap.project_cycle_sequence)) {
-        recordIntegrity(index, `Duplicate roadmap cycle sequence: ${cycleRoadmap.project_cycle_sequence}`);
+        recordIntegrity(index, `Duplicate roadmap job cycle sequence: ${cycleRoadmap.project_cycle_sequence}`);
       }
       if (!legacyMode && !validPublication(cycleRoadmap.stage9_publication)) {
-        recordIntegrity(index, `${path} has an invalid publication state.`);
+        recordIntegrity(index, `${path}'s publication state is invalid.`);
       }
       const availableReference = cycleRoadmap.stage9_publication && cycleRoadmap.stage9_publication.availability === "available"
         ? cycleRoadmap.stage9_publication.reference
@@ -618,7 +622,7 @@
       if (validPublicationReference(availableReference)) {
         const owner = availablePublicationOwners.get(availableReference.publication_id);
         if (owner && owner !== cycleRoadmap.logical_cycle_id) {
-          recordIntegrity(index, `Available publication ${availableReference.publication_id} is linked to multiple cycles.`);
+          recordIntegrity(index, `available publication ${availableReference.publication_id} is linked to more than one job cycle.`);
         }
         availablePublicationOwners.set(availableReference.publication_id, cycleRoadmap.logical_cycle_id);
       }
@@ -645,7 +649,7 @@
     for (const [sessionIndex, sessionRoadmap] of roadmapSessions.entries()) {
       const sessionPath = `project_roadmap.formal_sessions[${sessionIndex}]`;
       if (!isRecord(sessionRoadmap) || !positiveInteger(sessionRoadmap.project_session_sequence) || !nonemptyString(sessionRoadmap.runtime_session_id)) {
-        recordIntegrity(index, `${sessionPath} has an invalid identity.`);
+        recordIntegrity(index, `${sessionPath}'s identity is invalid.`);
         continue;
       }
       const sequence = sessionRoadmap.project_session_sequence;
@@ -670,14 +674,14 @@
           ? index.cyclesById.get(relationship.logical_cycle_id)
           : null;
         if (!cycle) {
-          recordIntegrity(index, `${path} references a nonexistent roadmap cycle.`);
+          recordIntegrity(index, `${path} references a nonexistent roadmap job cycle.`);
           continue;
         }
         if (relationship.project_cycle_sequence !== cycle.sequence) {
-          recordIntegrity(index, `${path} cycle sequence differs from its cycle identity.`);
+          recordIntegrity(index, `${path}'s job cycle sequence differs from the job cycle identity.`);
         }
         if (occurrenceCycleIds.has(cycle.id)) {
-          recordIntegrity(index, `${path} contains duplicate cycle relationships.`);
+          recordIntegrity(index, `${path} contains a duplicate relationship to the same job cycle.`);
         }
         occurrenceCycleIds.add(cycle.id);
         const occurrence = { session, cycle, relationship, segments: [] };
@@ -687,7 +691,7 @@
           const segmentPath = `${path}.segments[${segmentIndex}]`;
           const continuationValid = segmentRoadmap && (segmentRoadmap.continued_from_segment_id === null || nonemptyString(segmentRoadmap.continued_from_segment_id));
           if (!isRecord(segmentRoadmap) || !nonemptyString(segmentRoadmap.segment_id) || !positiveInteger(segmentRoadmap.session_work_sequence) || !positiveInteger(segmentRoadmap.cycle_segment_sequence) || !continuationValid) {
-            recordIntegrity(index, `${segmentPath} has an invalid identity or continuation.`);
+            recordIntegrity(index, `${segmentPath}'s identity or continuation is invalid.`);
             continue;
           }
           if (index.segmentsById.has(segmentRoadmap.segment_id)) {
@@ -695,7 +699,7 @@
             continue;
           }
           if (sessionWorkSequences.has(segmentRoadmap.session_work_sequence)) {
-            recordIntegrity(index, `Session ${sequence} contains duplicate work sequence ${segmentRoadmap.session_work_sequence}.`);
+            recordIntegrity(index, `Session ${sequence}'s work sequence ${segmentRoadmap.session_work_sequence} is duplicated.`);
           }
           sessionWorkSequences.add(segmentRoadmap.session_work_sequence);
           const segment = {
@@ -736,7 +740,7 @@
       }
       const cycle = index.cyclesById.get(segment.logical_cycle_id);
       if (!cycle) {
-        recordIntegrity(index, `${provenance} segment references nonexistent cycle ${segment.logical_cycle_id}.`);
+        recordIntegrity(index, `${provenance} segment references nonexistent job cycle ${segment.logical_cycle_id}.`);
         return;
       }
       const sequenceValues = [segment.project_cycle_sequence, segment.session_work_sequence, segment.cycle_segment_sequence];
@@ -747,13 +751,13 @@
       const sessionWorkSequence = sequenceNumber(segment.session_work_sequence);
       const cycleSegmentSequence = sequenceNumber(segment.cycle_segment_sequence);
       const inputKey = reportInputKey(segment.input_identity);
-      if (!inputKey) recordIntegrity(index, `${provenance} has an invalid report input identity.`);
+      if (!inputKey) recordIntegrity(index, `${provenance}'s report input identity is invalid.`);
       const identityKind = segment.input_identity && segment.input_identity.kind;
       const firstClassId = identityKind === "first-class-segment"
         ? segment.input_identity.segment_id
         : null;
       if (segment.input_identity && segment.input_identity.kind === "legacy-range" && segment.input_identity.cycle_id !== segment.logical_cycle_id) {
-        recordIntegrity(index, `${provenance} legacy input cycle differs from the segment cycle.`);
+        recordIntegrity(index, `${provenance}'s legacy input job cycle differs from the segment's job cycle.`);
       }
       let candidates = [];
       if (identityKind === "first-class-segment" && nonemptyString(firstClassId)) {
@@ -767,12 +771,12 @@
         );
       }
       if (candidates.length !== 1) {
-        recordIntegrity(index, `${provenance} physical segment lacks exactly one roadmap counterpart.`);
+        recordIntegrity(index, `${provenance}'s physical segment does not have exactly one roadmap counterpart.`);
         return;
       }
       const declared = candidates[0];
       if (declared.cycle !== cycle || declared.session !== physicalSession || projectCycleSequence !== cycle.sequence || declared.sessionWorkSequence !== sessionWorkSequence || declared.cycleSegmentSequence !== cycleSegmentSequence || (firstClassId && firstClassId !== declared.id)) {
-        recordIntegrity(index, `${provenance} physical and roadmap segment identities do not match exactly.`);
+        recordIntegrity(index, `${provenance}'s physical/roadmap segment identity does not match exactly.`);
       }
       const entrance = segment.entrance;
       const physicalPredecessor = entrance && entrance.kind === "origin"
@@ -781,19 +785,19 @@
           ? entrance.segment_id
           : undefined;
       if (physicalPredecessor === undefined || physicalPredecessor !== declared.continuedFromSegmentId) {
-        recordIntegrity(index, `${provenance} continuation entrance does not exactly match the roadmap.`);
+        recordIntegrity(index, `${provenance}'s continuation entrance does not exactly match the roadmap.`);
       }
       const expectedSuccessor = index.successorMap.get(declared.id) || null;
       const physicalExit = segment.exit;
       if (physicalExit && physicalExit.kind === "continues-to" && nonemptyString(physicalExit.segment_id)) {
         if (!expectedSuccessor || physicalExit.segment_id !== expectedSuccessor.id) {
-          recordIntegrity(index, `${provenance} continuation exit does not exactly match the roadmap.`);
+          recordIntegrity(index, `${provenance}'s continuation exit does not exactly match the roadmap.`);
         }
       } else if (!physicalExit || !["in-progress", "incomplete", "stage9-snapshot-cutoff"].includes(physicalExit.kind) || expectedSuccessor) {
-        recordIntegrity(index, `${provenance} terminal exit does not exactly match the roadmap successor.`);
+        recordIntegrity(index, `${provenance}'s terminal exit does not exactly match the roadmap successor.`);
       }
       if (declared.physical) {
-        recordIntegrity(index, `${provenance} roadmap segment ${declared.id} has duplicate physical data.`);
+        recordIntegrity(index, `${provenance}'s roadmap segment ${declared.id} has duplicate physical data.`);
       } else {
         declared.physical = segment;
         declared.physicalProvenance = provenance;
@@ -862,14 +866,14 @@
         for (const logicalAttempt of cycle.stages[6].attempts) {
           const bases = logicalAttempt.primary && logicalAttempt.primary.code_changes && logicalAttempt.primary.code_changes.correction_bases;
           values(bases).forEach((basis) => {
-            if (!resolveCorrectionBasis(cycle, basis)) recordIntegrity(index, `Stage 7 attempt ${logicalAttempt.sequence} correction basis does not exactly match the source.`, logicalAttempt);
+            if (basis.kind !== "transition-finding" && !resolveCorrectionBasis(cycle, basis)) recordIntegrity(index, `Stage 7 attempt ${logicalAttempt.sequence} correction basis does not exactly match the source.`, logicalAttempt);
           });
         }
       }
       index.searchEntries.push({
         label: cycleLabel(cycle),
         href: `#cycle/${cycle.sequence}`,
-        searchText: [`Job cycle ${cycle.sequence}`, cycle.title || ""].join(" ").toLocaleLowerCase(),
+        searchText: [`job cycle ${cycle.sequence}`, cycle.title || ""].join(" ").toLocaleLowerCase(),
       });
     }
     for (const session of index.sessions) {
@@ -885,7 +889,7 @@
   function selectTriggeringCycle(index, boundary) {
     const id = boundary && boundary.triggering_cycle_id;
     if (typeof id !== "string") {
-      return { cycle: null, error: "Stage 9 boundary has no triggering cycle ID." };
+      return { cycle: null, error: "The Stage 9 boundary has no triggering job cycle ID." };
     }
     const cycle = index.cyclesById.get(id);
     return cycle
@@ -893,7 +897,7 @@
       : {
           cycle: null,
           error:
-            "Stage 9 boundary does not exactly match the roadmap cycle. No substitution by final item or timestamp was made.",
+            "The Stage 9 boundary and roadmap job cycle do not match exactly. Neither the last item nor a timestamp was used as a substitute.",
         };
   }
 
@@ -905,6 +909,19 @@
 
   function resolveCorrectionBasis(cycle, basis) {
     if (!isRecord(basis)) return null;
+    if (basis.kind === "transition-finding") {
+      for (const stage of values(cycle.stages)) {
+        for (const logical of values(stage.attempts)) {
+          const decisions = values(logical.primary?.orchestra_decisions);
+          if (decisions.some(decision => decision.source_reference?.record_id === basis.transition_record_id
+            && decision.source_reference?.record_order === basis.transition_order
+            && decision.source_reference?.payload_sha256 === basis.transition_payload_sha256)) {
+            return { stage: stage.stage, sequence: logical.sequence };
+          }
+        }
+      }
+      return null; // A Stage 9/10 discovery can be outside the bounded Stage 1–8 display.
+    }
     if (basis.kind === "stage6-finding" || basis.kind === "stage6-no-findings") {
       const attempt = exactAttempt(cycle, 6, basis.review_attempt_sequence);
       const review = attempt && attempt.review_findings;
@@ -950,10 +967,10 @@
       || !["published", "not-published"].includes(value.report_status)
       || !["final-close", "user-terminated", "nonterminal"].includes(value.terminal_status)
       || !Array.isArray(value.stages) || value.stages.length !== 8) {
-      throw new Error("Selected cycle and progress data differ in ownership or format.");
+      throw new Error("The progress information has a different context or format from the selected job cycle.");
     }
     value.stages.forEach((stage, index) => {
-      if (!isRecord(stage) || stage.stage !== index + 1 || !Array.isArray(stage.attempts)) throw new Error("Invalid stage information.");
+      if (!isRecord(stage) || stage.stage !== index + 1 || !Array.isArray(stage.attempts)) throw new Error("The stage information is invalid.");
       stage.attempts.forEach((attempt, position) => {
         const previous = stage.attempts[position - 1];
         if (!positiveInteger(attempt.attempt_sequence) || (previous && previous.attempt_sequence >= attempt.attempt_sequence)
@@ -962,13 +979,13 @@
           || (attempt.return_status === "observed" && !validReference(attempt.return_reference))
           || (attempt.changed_files !== null && (!Array.isArray(attempt.changed_files)
             || !attempt.changed_files.every(nonemptyString) || attempt.changed_file_count !== attempt.changed_files.length))) {
-          throw new Error("Invalid stage return, acceptance, or change evidence.");
+          throw new Error("The stage's return, acceptance or change evidence is invalid.");
         }
         const matrix = attempt.stage8_matrix_result;
-        if (matrix !== null && (stage.stage !== 8 || !isRecord(matrix) || !Object.hasOwn(checkLabels, matrix.outcome)
+        if (matrix !== null && (stage.stage !== 8 || !isRecord(matrix) || !Object.hasOwn(matrixOutcomeLabels, matrix.outcome)
           || !Array.isArray(matrix.rows) || !matrix.rows.length
           || !matrix.rows.every((row) => nonemptyString(row.check_id) && Object.hasOwn(checkLabels, row.state)))) {
-          throw new Error("Invalid verification result.");
+          throw new Error("The verification result is invalid.");
         }
       });
     });
@@ -984,7 +1001,7 @@
         cycle.progressRequest = fetch(`/api/operations/cycles/${encodeURIComponent(cycle.id)}/progress.json`, {
           headers: { Accept: "application/json" }, cache: "no-store",
         }).then((response) => {
-          if (!response.ok) throw new Error(`Failed to load progress (HTTP ${response.status}).`);
+          if (!response.ok) throw new Error(`Could not load progress information (HTTP ${response.status}).`);
           return response.json();
         }).then((value) => {
           cycle.progress = validateCycleProgress(index, cycle, value);
@@ -998,19 +1015,19 @@
 
   function renderCycleProgress(parent, cycle, stageNumber = null) {
     const section = add(parent, "section", "cycle-card");
-    add(section, "h3", null, "Retrieved development progress");
+    add(section, "h3", null, "Queried development progress");
     const progress = cycle.progress;
-    if (!progress) add(section, "p", null, cycle.progressError || (cycle.progressRequest ? "Loading progress." : "Use the button below to retrieve progress."));
+    if (!progress) add(section, "p", null, cycle.progressError || (cycle.progressRequest ? "Loading progress information." : "Use the button below to query progress information."));
     else {
-      add(section, "p", null, `Development ${stage1ThroughStage8Statuses[progress.development_status]} · report ${progress.report_status === "published" ? "published" : "unpublished"} · ${progress.terminal_status === "nonterminal" ? "in progress" : "cycle ended"}`);
-      add(section, "p", "detail-notice", "The following content is stored development and verification history.");
+      add(section, "p", null, `Development ${stage1ThroughStage8Statuses[progress.development_status]} · report ${progress.report_status === "published" ? "Published" : "Not published"} · ${progress.terminal_status === "nonterminal" ? "In progress" : "Job cycle ended"}`);
+      add(section, "p", "detail-notice", "The content below consists of stored development and verification records.");
       for (const stage of progress.stages.filter((stage) => stageNumber === null ? [5, 8].includes(stage.stage) : stage.stage === stageNumber)) {
         add(section, "h4", null, stageTitle(stage.stage));
-        if (!stage.attempts.length) add(section, "p", null, "No execution record for this stage yet.");
+        if (!stage.attempts.length) add(section, "p", null, "No execution is recorded for this stage yet.");
         for (const attempt of stage.attempts) {
-          add(section, "p", null, attempt.accepted ? "The orchestrator accepted the result." : attempt.return_status === "observed" ? "The actor returned a result; awaiting the orchestrator’s decision." : "Actor result return is unconfirmed.");
+          add(section, "p", null, attempt.accepted ? "Orchestra accepted the result." : attempt.return_status === "observed" ? "The assigned agent returned a result and is awaiting Orchestra's judgment." : "The assigned agent's result return has not been confirmed.");
           if (attempt.changed_files !== null) {
-            add(section, "p", null, `Changed files: ${attempt.changed_file_count}`);
+            add(section, "p", null, `${attempt.changed_file_count} files changed`);
             const files = add(section, "details");
             add(files, "summary", null, "View changed files");
             const list = add(files, "ul");
@@ -1020,7 +1037,7 @@
         }
       }
     }
-    const refresh = add(section, "button", null, "Reload progress");
+    const refresh = add(section, "button", null, "Reload progress information");
     refresh.type = "button";
     refresh.disabled = Boolean(cycle.progressRequest && !progress && !cycle.progressError);
     refresh.addEventListener("click", () => {
@@ -1031,39 +1048,39 @@
   }
 
   const tokenCounters = ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"];
-  const tokenRoles = { planning: "Planning", codegen: "Implementation/correction", review: "Review", test: "Verification", "cycle-report": "Reporting" };
+  const tokenRoles = { planning: "Planning", codegen: "Implementation and modification", review: "Review", test: "Verification", "cycle-report": "Reporting" };
   const tokenReasons = {
-    "query-failed": "Failed to retrieve usage. Try reloading.",
-    "query-pending": "Some usage data is loading.",
-    "source-unavailable": "Required source records are unreadable.",
-    "source-ambiguous": "Usage cannot be attributed to exactly one target.",
-    "source-unsafe-or-changed": "The source changed during retrieval or its identity cannot be confirmed.",
-    "unsupported-consumed-grammar": "Cannot interpret the record in a supported format.",
-    "malformed-or-ordinal": "Cannot verify source record format or order.",
-    "turn-boundary-unavailable": "Cannot verify the selected execution’s start and end boundaries.",
-    "exact-checkpoint-unavailable": "No exact cumulative usage baseline.",
-    "selected-spawn-unavailable": "Cannot correlate the actor creation record exactly.",
-    "selected-child-unavailable": "Records for the selected actor are incomplete.",
-    "completion-proof-unavailable": "Insufficient completion evidence for the selected execution.",
-    "canonical-runtime-join-unavailable": "Cannot verify that the work record belongs to the actual execution.",
-    "counter-decreased-or-overflow": "Cannot calculate the cumulative usage increment exactly.",
-    "conflicting-usage-evidence": "Per-response usage and cumulative records disagree.",
-    "aggregation-basis-mismatch": "No common aggregation basis for summing usage.",
+    "query-failed": "The usage query failed. Please try reloading.",
+    "query-pending": "Some usage is still loading.",
+    "source-unavailable": "The required original records cannot be loaded.",
+    "source-ambiguous": "Usage cannot be linked exactly to a single target.",
+    "source-unsafe-or-changed": "The source changed during the query, or its identity cannot be verified.",
+    "unsupported-consumed-grammar": "The records cannot be interpreted using the currently supported format.",
+    "malformed-or-ordinal": "The original records' format or order cannot be verified.",
+    "turn-boundary-unavailable": "The start and end boundaries of the selected execution cannot be verified.",
+    "exact-checkpoint-unavailable": "No exact cumulative usage checkpoint is available.",
+    "selected-spawn-unavailable": "The agent creation record cannot be linked exactly.",
+    "selected-child-unavailable": "The selected agent's records are incomplete.",
+    "completion-proof-unavailable": "There is insufficient completion evidence for the selected execution.",
+    "canonical-runtime-join-unavailable": "The association between work records and actual execution cannot be verified.",
+    "counter-decreased-or-overflow": "Cumulative usage increments cannot be calculated exactly.",
+    "conflicting-usage-evidence": "Per-response usage and cumulative records do not match.",
+    "aggregation-basis-mismatch": "There is no common aggregation basis for summing usage.",
   };
 
   function validateUsage(usage) {
     if (!isRecord(usage) || !tokenCounters.every((key) => nonnegativeInteger(usage[key]))
       || usage.input_tokens + usage.output_tokens !== usage.total_tokens
       || usage.cached_input_tokens > usage.input_tokens || usage.cache_write_input_tokens > usage.input_tokens
-      || usage.reasoning_output_tokens > usage.output_tokens) throw new Error("Cannot verify usage values.");
+      || usage.reasoning_output_tokens > usage.output_tokens) throw new Error("The usage counters cannot be verified.");
   }
 
   function validateTokenAvailability(value) {
-    if (!isRecord(value)) throw new Error("Invalid usage response format.");
+    if (!isRecord(value)) throw new Error("The usage response format is invalid.");
     if (value.kind === "Exact" && value.aggregation_basis === "provided-turn-total") validateUsage(value.usage);
     else if (value.kind === "Unavailable" && nonemptyString(value.reason_code) && !Object.hasOwn(value, "usage")) {
       if (value.known_usage !== undefined) validateUsage(value.known_usage);
-    } else throw new Error("Cannot verify usage scope or aggregation basis.");
+    } else throw new Error("The usage scope or aggregation basis cannot be verified.");
   }
 
   function validateOperationalTokens(index, target, kind, value) {
@@ -1071,19 +1088,19 @@
       || value.project_id !== index.data.project_id || value.scope?.kind !== kind
       || !nonnegativeInteger(value.observed_at_unix_ms)
       || (kind === "segment" ? value.scope.segment_id !== target.id : value.scope.logical_cycle_id !== target.id)
-      || !Array.isArray(value.roles) || !Array.isArray(value.parts)) throw new Error("The selected work and usage response have different ownership.");
+      || !Array.isArray(value.roles) || !Array.isArray(value.parts)) throw new Error("The selected work and usage response belong to different contexts.");
     if (kind === "segment" && (value.logical_cycle_id !== target.cycle.id
-      || value.project_session_sequence !== target.session.sequence)) throw new Error("Execution interval ownership differs.");
+      || value.project_session_sequence !== target.session.sequence)) throw new Error("The execution segment belongs to a different context.");
     validateTokenAvailability(value[kind]?.availability);
     validateTokenAvailability(value.orchestra?.availability);
     const roles = new Set();
     for (const role of value.roles) {
-      if (!Object.hasOwn(tokenRoles, role.role) || roles.has(role.role)) throw new Error("Cannot verify actor role.");
+      if (!Object.hasOwn(tokenRoles, role.role) || roles.has(role.role)) throw new Error("The assigned role cannot be verified.");
       roles.add(role.role);
       validateTokenAvailability(role.availability);
     }
     for (const part of value.parts) {
-      if (!positiveInteger(part.sequence) || !positiveInteger(part.project_session_sequence)) throw new Error("Cannot verify execution interval.");
+      if (!positiveInteger(part.sequence) || !positiveInteger(part.project_session_sequence)) throw new Error("The execution segment cannot be verified.");
       validateTokenAvailability(part.availability);
     }
     return value;
@@ -1104,12 +1121,12 @@
       const request = fetch(`/api/operations/segments/${encodeURIComponent(target.id)}/token-usage.json`, {
         headers: { Accept: "application/json" }, cache: "no-store",
       }).then((response) => {
-        if (!response.ok) throw new Error("Cannot read usage. Try reloading.");
+        if (!response.ok) throw new Error("Usage cannot be loaded. Please try reloading.");
         return response.json();
       }).then((value) => {
         if (state.index === index) target.tokenUsage = validateOperationalTokens(index, target, "segment", value);
       }).catch(() => {
-        if (state.index === index) target.tokenError = "Cannot verify the usage response. Try reloading.";
+        if (state.index === index) target.tokenError = "The usage response cannot be verified. Please try reloading.";
       }).finally(() => {
         if (state.index !== index || target.tokenRequest !== request) return;
         target.tokenRequest = null;
@@ -1171,16 +1188,16 @@
 
   function tokenSummary(availability) {
     const usage = availability.kind === "Exact" ? availability.usage : availability.known_usage;
-    if (!usage) return availability.reason_code === "query-failed" ? "Retrieval failed" : availability.reason_code === "query-pending" ? "Loading" : "Unavailable";
-    return `${usage.total_tokens.toLocaleString("en-US")} tokens total · including ${usage.cached_input_tokens.toLocaleString("en-US")} cached input tokens${availability.kind === "Exact" ? "" : " · verified partial total"}`;
+    if (!usage) return availability.reason_code === "query-failed" ? "Query failed" : availability.reason_code === "query-pending" ? "Loading" : "Unavailable";
+    return `Total ${usage.total_tokens.toLocaleString("ko-KR")} tokens · of which cached input ${usage.cached_input_tokens.toLocaleString("ko-KR")} tokens${availability.kind === "Exact" ? "" : " · verified partial total"}`;
   }
 
   function updateSidebarTokens() {
     for (const { target, kind, label, refresh } of state.sidebarTokens?.values() || []) {
       const status = operationalTokenState(target, kind);
       const availability = status.tokenUsage?.[kind].availability;
-      const prefix = kind === "session" ? "Session total for this report" : "Usage in this session";
-      label.textContent = `${prefix} · ${availability ? tokenSummary(availability) : "Unavailable"}${status.tokenRequest ? " · Loading" : ""}`;
+      const prefix = kind === "session" ? "Session total in this report" : "Usage in this session";
+      label.textContent = `${prefix} · ${availability ? tokenSummary(availability) : "Unavailable"}${status.tokenRequest ? " · loading" : ""}`;
       refresh.disabled = Boolean(status.tokenRequest);
     }
   }
@@ -1196,13 +1213,13 @@
   function renderTokenAvailability(parent, label, availability) {
     add(parent, "h4", null, label);
     add(parent, "p", "status-badge", tokenSummary(availability));
-    if (availability.kind === "Unavailable") add(parent, "p", "token-unavailable", tokenReasons[availability.reason_code] || "Some usage is unavailable.");
+    if (availability.kind === "Unavailable") add(parent, "p", "token-unavailable", tokenReasons[availability.reason_code] || "Some usage cannot be verified.");
     const usage = availability.kind === "Exact" ? availability.usage : availability.known_usage;
     if (!usage) return;
     renderFacts(parent, "facts token-facts", [
-      ["Input · includes cache", usage.input_tokens.toLocaleString("en-US")],
-      ["Output · includes reasoning", usage.output_tokens.toLocaleString("en-US")],
-      ["Cached input", usage.cached_input_tokens.toLocaleString("en-US")],
+      ["Input · includes cache", usage.input_tokens.toLocaleString("ko-KR")],
+      ["Output · includes reasoning", usage.output_tokens.toLocaleString("ko-KR")],
+      ["Cached input", usage.cached_input_tokens.toLocaleString("ko-KR")],
     ]);
   }
 
@@ -1210,11 +1227,11 @@
     const section = add(parent, "section", "cycle-card token-card");
     add(section, "h3", null, "Token usage");
     add(section, "p", "detail-notice", kind === "session"
-      ? "Total job cycle usage across the sessions shown in this report."
-      : "Sums the latest cumulative values supplied for the selected executions. Cached input and reasoning output are included in input and output respectively.");
+      ? "This is the sum of per-session job cycle usage shown in this report."
+      : "Sums the latest cumulative totals provided for the selected executions. Cached input and reasoning output are included in input and output, respectively.");
     const body = add(section, "div", "token-values");
     const details = kind === "cycle" || kind === "occurrence" ? add(section, "details") : null;
-    if (details) add(details, "summary", null, "Usage by orchestrator and role");
+    if (details) add(details, "summary", null, "Usage by Orchestra and role");
     const roles = details && add(details, "div");
     const refresh = add(section, "button", null, "Reload usage");
     refresh.type = "button";
@@ -1226,8 +1243,8 @@
       if (status.tokenRequest) add(body, "p", "token-loading", "Loading usage.");
       if (value) {
         renderTokenAvailability(body, kind === "session" ? `Session ${target.sequence} total`
-          : kind === "occurrence" ? "Cycle total in this session" : "Entire cycle total", value[kind].availability);
-        if (value.observed_at_unix_ms !== null) add(body, "p", "detail-notice", `Retrieved at: ${new Date(value.observed_at_unix_ms).toLocaleString("en-US")}`);
+          : kind === "occurrence" ? "Job cycle total in this session" : "Entire job cycle total", value[kind].availability);
+        if (value.observed_at_unix_ms !== null) add(body, "p", "detail-notice", `Observed at: ${new Date(value.observed_at_unix_ms).toLocaleString("ko-KR")}`);
         if (kind === "cycle") {
           for (const occurrence of target.occurrences) {
             const portion = operationalTokenState(occurrence, "occurrence").tokenUsage;
@@ -1240,7 +1257,7 @@
         }
         if (roles) {
           roles.replaceChildren();
-          renderTokenAvailability(roles, "Orchestrator", value.orchestra.availability);
+          renderTokenAvailability(roles, "Orchestra", value.orchestra.availability);
           value.roles.forEach((role) => renderTokenAvailability(roles, tokenRoles[role.role], role.availability));
         }
       } else add(body, "p", "token-unavailable", status.tokenError || "Usage unavailable");
@@ -1297,8 +1314,8 @@
 
   function renderTopMenu(currentState) {
     const menu = node("nav", "view-switcher");
-    menu.setAttribute("aria-label", "Main report path");
-    routeAnchor(menu, "Entire project", "#project", "view-link");
+    menu.setAttribute("aria-label", "Main report routes");
+    routeAnchor(menu, "Entire Project", "#project", "view-link");
     const latestSession = currentState.index.sessions[currentState.index.sessions.length - 1];
     if (latestSession) routeAnchor(menu, `Session ${latestSession.sequence}`, `#session/${latestSession.sequence}`, "view-link");
     routeAnchor(menu, cycleLabel(currentState.triggeringCycle), `#cycle/${currentState.triggeringCycle.sequence}`, "view-link", currentState.triggeringCycle.sequence);
@@ -1339,7 +1356,7 @@
       const refresh = add(row, "button", null, "↻");
       refresh.type = "button";
       refresh.setAttribute("aria-label", `${kind === "session" ? `Session ${target.sequence}`
-        : kind === "occurrence" ? `${cycleLabel(target.cycle)} in this session` : cycleLabel(target)} usage reload`);
+        : kind === "occurrence" ? `${cycleLabel(target.cycle)} in this session` : cycleLabel(target)} — reload usage`);
       refresh.addEventListener("click", () => refreshOperationalTokens(target, kind));
       currentState.sidebarTokens.set(row, { target, kind, label, refresh });
     }
@@ -1347,10 +1364,10 @@
     details.open = !window.matchMedia("(max-width: 1100px)").matches;
     add(details, "summary", null, "Report navigation");
     const nav = add(details, "nav");
-    nav.setAttribute("aria-label", "Browse sessions, job cycles, and stages");
-    routeAnchor(nav, "Entire project", "#project", "sidebar-page-link");
+    nav.setAttribute("aria-label", "Session, job cycle and Stage navigation");
+    routeAnchor(nav, "Entire Project", "#project", "sidebar-page-link");
     const search = add(nav, "section", "report-search");
-    const searchLabel = add(search, "label", null, "Search sessions and job cycles");
+    const searchLabel = add(search, "label", null, "Search Sessions · job cycles");
     const searchInput = add(search, "input");
     searchInput.type = "search";
     searchInput.id = "report-search-input";
@@ -1364,7 +1381,7 @@
       if (!query) return;
       const matches = index.searchEntries.filter((entry) => entry.searchText.includes(query));
       if (matches.length === 0) {
-        add(searchResults, "li", "summary-unavailable", "No matching session or job cycle");
+        add(searchResults, "li", "summary-unavailable", "No matching Session or job cycle");
         return;
       }
       matches.forEach((entry) => {
@@ -1387,7 +1404,7 @@
         routeAnchor(item, cycleLabel(occurrence.cycle), `#cycle/${occurrence.cycle.sequence}`, null, occurrence.cycle.sequence);
         addUsage(item, occurrence, "occurrence");
         const stages = add(item, "details", "sidebar-stages");
-        add(stages, "summary", null, "Stages");
+        add(stages, "summary", null, "Stage list");
         const list = add(stages, "ol");
         for (const stage of new Set(occurrenceStageAttempts(occurrence).map((attempt) => attempt.stage))) {
           routeAnchor(add(list, "li"), stageTitle(stage), `#cycle/${occurrence.cycle.sequence}/stage/${stage}`, null, occurrence.cycle.sequence);
@@ -1413,7 +1430,7 @@
 
   function renderPresentation(parent, presentation, stageNumber, showTitle = true) {
     if (!presentation || presentation.transformation_status !== "available" || !presentation.derived) {
-      add(parent, "p", "summary-unavailable", "No work description recorded for this stage.");
+      add(parent, "p", "summary-unavailable", "No work description is recorded for this stage.");
       return;
     }
     const description = presentation.derived;
@@ -1422,8 +1439,8 @@
     for (const [label, keys] of [
       ["Background", ["rationale_ko"]],
       ["Work summary", ["work_performed_ko"]],
-      ["Results and impact", ["result_and_impact_ko"]],
-      ["Verification and remaining work", ["verification_ko", "remaining_and_next_ko"]],
+      ["Results and impact summary", ["result_and_impact_ko"]],
+      ["Verification and remaining work summary", ["verification_ko", "remaining_and_next_ko"]],
     ]) {
       const field = add(fields, "div", "presentation-section");
       add(field, "dt", null, label);
@@ -1446,7 +1463,7 @@
   }
 
   function requestEvidence(cycle, reference) {
-    if (!validReference(reference)) return Promise.reject(new Error("No source reference for this material."));
+    if (!validReference(reference)) return Promise.reject(new Error("This material has no original source reference."));
     const publication = cycle.roadmap.stage9_publication;
     const named = publication?.availability === "available" && validPublicationReference(publication.reference)
       ? publication.reference.publication_id : null;
@@ -1457,18 +1474,18 @@
     if (!cache.has(key)) {
       cache.set(key, fetch(`/api/evidence/${key}`, { headers: { Accept: "application/json" }, cache: "no-store" })
         .then((response) => {
-          if (!response.ok) throw new Error("Cannot read the stored original linked to this publication.");
+          if (!response.ok) throw new Error("The stored original linked to this publication cannot be loaded.");
           return response.json();
         }).then(async (value) => {
           if (value.schema !== "xavi-report-evidence-v1" || value.cycle_id !== cycle.id || !sameReference(value.reference, reference)) {
-            throw new Error("The original does not match the selected work’s evidence.");
+            throw new Error("The original text does not match the evidence for the selected work.");
           }
           const bytes = typeof value.text === "string" ? new TextEncoder().encode(value.text)
             : typeof value.payload_hex === "string" && /^(?:[0-9a-f]{2})+$/.test(value.payload_hex)
               ? Uint8Array.from(value.payload_hex.match(/../g), byte => parseInt(byte, 16)) : null;
-          if (!bytes) throw new Error("Cannot verify the original storage format.");
+          if (!bytes) throw new Error("The original's storage format cannot be verified.");
           const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("");
-          if (hash !== value.content_sha256 || (!value.filtered && hash !== reference.payload_sha256)) throw new Error("Original content hash mismatch.");
+          if (hash !== value.content_sha256 || (!value.filtered && hash !== reference.payload_sha256)) throw new Error("The original content's hash does not match.");
           return value;
         }).catch((cause) => { cache.delete(key); throw cause; }));
     }
@@ -1482,15 +1499,15 @@
       if (!details.open || loaded) return;
       loaded = true;
       const body = add(details, "div", "evidence-body");
-      add(body, "p", "detail-notice", "Loading stored original.");
+      add(body, "p", "detail-notice", "Loading stored original text.");
       try {
         const value = await requestEvidence(cycle, evidence?.reference || evidence?.source_reference);
         body.replaceChildren();
-        if (value.filtered) add(body, "p", "detail-notice", "This view omits delivery bodies under the display policy. Stored originals are preserved.");
+        if (value.filtered) add(body, "p", "detail-notice", "This viewing copy applies the transmission-body exclusion policy. The stored original is preserved.");
         if (typeof value.prompt === "string") {
-          add(body, "p", "detail-notice", "Original registered delivery instruction. See delivery records below for actual call observations.");
+          add(body, "p", "detail-notice", "This is the original text of the registered delivery instructions. Actual call observations are available in the delivery records below.");
           rawText(body, value.prompt);
-          storedSource(disclosure(body, "Complete original stored in the DB"), value);
+          storedSource(disclosure(body, "Full original stored in the DB"), value);
         } else storedSource(body, value);
         for (const artifact of values(value.artifacts)) {
           const file = disclosure(body, `Verification file · ${artifact.path}`);
@@ -1510,7 +1527,7 @@
 
   function storedSource(parent, value) {
     if (typeof value.text === "string") return rawText(parent, value.text);
-    add(parent, "p", "detail-notice", "Binary original containing instruction context and contracts. Download the exact bytes whose hash was verified.");
+    add(parent, "p", "detail-notice", "This is the binary original, stored together with the instruction's context and contract. You can download the exact hash-verified bytes.");
     const button = add(parent, "button", null, "Download stored original");
     button.type = "button";
     button.addEventListener("click", () => {
@@ -1535,30 +1552,30 @@
 
   function renderAttemptEvidence(parent, cycle, attempt, stage) {
     const focused = state.evidenceFocus?.stage === stage && state.evidenceFocus.sequence === attempt.sequence;
-    const details = disclosure(parent, "Instruction, delivery, return, and decision evidence", focused && state.evidenceFocus.context);
+    const details = disclosure(parent, "Evidence for instructions, delivery, return and judgment", focused && state.evidenceFocus.context);
     if (focused && state.evidenceFocus.context) details.dataset.evidenceFocus = "true";
     const instruction = attempt.delegated_instruction?.instruction;
     if (instruction) {
-      renderFacts(details, "facts", [["Original objective", instruction.purpose], ["Approved scope", instruction.approved_scope], ["Completion criteria", instruction.success_criteria]]);
+      renderFacts(details, "facts", [["Initial purpose", instruction.purpose], ["Approved scope", instruction.approved_scope], ["Completion criteria", instruction.success_criteria]]);
       rawText(disclosure(details, "Instruction context and constraints"), instruction.stage_work_information);
-      rawText(disclosure(details, "Stop conditions"), instruction.stop_criteria);
+      rawText(disclosure(details, "Stop criteria"), instruction.stop_criteria);
     }
     const exchange = attempt.orchestration_exchange;
     if (exchange) {
-      sourceDisclosure(details, "Original registered delivery instruction", cycle, exchange.injection);
-      sourceDisclosure(details, "Actual original return", cycle, exchange.agent_return);
+      sourceDisclosure(details, "Original text of the registered delivery instructions", cycle, exchange.injection);
+      sourceDisclosure(details, "Original text of the actual return", cycle, exchange.agent_return);
       for (const decision of values(attempt.orchestra_decisions)) {
-        const judgment = disclosure(details, "Decision rationale recorded by the orchestrator");
+        const judgment = disclosure(details, "Judgment rationale recorded by Orchestra");
         rawText(judgment, decision.rationale);
-        sourceDisclosure(judgment, "Stored original linked to this decision", cycle, { source_reference: decision.source_reference });
+        sourceDisclosure(judgment, "Stored original linked to this judgment", cycle, { source_reference: decision.source_reference });
       }
-      const delivery = disclosure(details, "Delivery calls and receipt observations");
+      const delivery = disclosure(details, "Delivery call and receipt observation records");
       sourceDisclosure(delivery, "Pre-delivery record", cycle, exchange.pre_hook);
       sourceDisclosure(delivery, "Post-delivery record", cycle, exchange.post_hook);
-      add(delivery, "p", "detail-notice", "Call and receipt observations are distinct from the internal context actually read by the model. Unprovided internal content is not reconstructed.");
+      add(delivery, "p", "detail-notice", "Call and receipt observations are distinct from the internal context the model actually read. Internal content that was not provided is not reconstructed.");
     }
-    const history = disclosure(details, "Stored order of initial instructions, supplements, returns, and decisions");
-    const labels = { "injection-bundle": "Instruction registration", "orchestra-judgment": "Orchestrator review and decision", "runtime-boundary": "Execution observation", "runtime-identity-binding": "Actor binding", "agent-return": "Actor return", "user-boundary": "User input" };
+    const history = disclosure(details, "Storage order of initial instructions, supplements, returns and judgments");
+    const labels = { "injection-bundle": "Instruction registration", "orchestra-judgment": "Orchestra review and judgment", "runtime-boundary": "Execution observation", "runtime-identity-binding": "Assigned agent binding", "agent-return": "Assigned agent return", "user-boundary": "User input" };
     values(attempt.raw_evidence).forEach((evidence, i) => {
       const kind = /^kind=([\w-]+)/.exec(evidence.detail || "")?.[1];
       sourceDisclosure(history, `${i + 1}. ${labels[kind] || "Work record"}`, cycle, evidence);
@@ -1573,7 +1590,7 @@
       const lines = add(block, "ol", "code-lines");
       for (const line of hunk.lines) {
         const row = add(lines, "li", `code-line code-line-${line.kind}`);
-        add(row, "span", "code-line-kind", { addition: "+ Added", deletion: "− Removed", context: "Unchanged" }[line.kind]);
+        add(row, "span", "code-line-kind", { addition: "+ Added", deletion: "− Deleted", context: "Unchanged" }[line.kind]);
         add(row, "span", "code-line-number", `Before ${line.old_line ?? "—"} / after ${line.new_line ?? "—"}`);
         add(row, "code", "code-line-text", line.text);
       }
@@ -1581,12 +1598,12 @@
   }
 
   function renderCodeSupplement(parent, original, reference, supplement) {
-    if (supplement?.availability !== "available") throw new Error(supplement?.reason || "No verified supplement is available.");
-    if (supplement.source_payload_sha256 !== reference?.payload_sha256) throw new Error("The supplement refers to a different original return.");
+    if (supplement?.availability !== "available") throw new Error(supplement?.reason || "No verified supplemental material is available.");
+    if (supplement.source_payload_sha256 !== reference?.payload_sha256) throw new Error("The supplemental material refers to a different original return.");
     const file = values(supplement.files).find(file => file.path === original.path);
     if (!file || file.before_sha256 !== original.before_sha256 || file.after_sha256 !== original.after_sha256
       || file.change_kind !== original.change_kind || file.diff_unavailable_reason || !values(file.hunks).length) {
-      throw new Error("The supplemental comparison's file or before/after hashes differ from the original record.");
+      throw new Error("The supplemental comparison's file and before/after hashes differ from the record at the time.");
     }
     add(parent, "p", "detail-notice", supplement.notice);
     renderCodeHunks(parent, file.hunks);
@@ -1598,19 +1615,24 @@
     const changes = attempt.code_changes;
     for (const basis of values(changes?.correction_bases)) {
       const resolved = resolveCorrectionBasis(detailCycle, basis);
-      if (resolved) evidenceLink(section, basis.kind === "stage6-finding" ? `View review finding ${basis.finding_id}`
-        : resolved.stage === 8 ? "View verification supporting the correction" : "View review supporting the correction", cycle, resolved.stage, resolved.sequence, { finding: basis.finding_id });
+      if (basis.kind === "transition-finding") {
+        if (resolved) evidenceLink(section, `${basis.finding_id} — view stage transition evidence`, cycle, resolved.stage, resolved.sequence, {});
+        else add(section, "p", "detail-notice", `Correction basis: stage transition ${basis.transition_record_id}, finding ${basis.finding_id}. The original record is preserved and lies outside this stage-by-stage view.`);
+        continue;
+      }
+      if (resolved) evidenceLink(section, basis.kind === "stage6-finding" ? `${basis.finding_id} — view review finding`
+        : resolved.stage === 8 ? "View the verification underlying the correction" : "View the review underlying the correction", cycle, resolved.stage, resolved.sequence, { finding: basis.finding_id });
     }
     if (!changes || changes.outcome !== "changed") {
-      add(section, "p", "summary-unavailable", changes?.outcome === "no-change" ? "No files changed in this execution."
+      add(section, "p", "summary-unavailable", changes?.outcome === "no-change" ? "No files were changed in this execution."
         : changes?.unavailable_reason?.code === "binary-change"
-          ? "An earlier return could not represent binary files such as images, so the entire file list was recorded as unavailable. This does not mean no files changed."
-          : "The return from that time has no structured file list; per-file changes cannot be displayed.");
+          ? "The earlier return could not represent binary files such as images, so the entire file list was recorded as unavailable. This does not mean that no files were changed."
+          : "Per-file changes cannot be displayed because the return at the time contained no structured file list.");
       if (changes?.unavailable_reason?.detail) {
-        const original = disclosure(section, "Original reason recorded in the return");
+        const original = disclosure(section, "Original reason text from the return at the time");
         rawText(original, changes.unavailable_reason.detail);
       }
-      if (changes?.outcome === "unavailable") evidenceLink(section, "View instruction, actual return, and decision from that time", cycle, stage, attempt.sequence, { context: true });
+      if (changes?.outcome === "unavailable") evidenceLink(section, "View the instructions, actual return and judgment recorded at the time", cycle, stage, attempt.sequence, { context: true });
       return;
     }
     const selector = add(section, "div", "code-file-selector");
@@ -1622,28 +1644,28 @@
       buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
       panel.replaceChildren();
       add(panel, "h5", null, file.path);
-      renderFacts(panel, "facts", [["Change type", { added: "Added", modified: "Correction", deleted: "Deleted" }[file.change_kind]], ["Reason for change · explanation recorded by the actor", file.reason]]);
-      evidenceLink(panel, "View objective, instruction, actual return, and decision", cycle, stage, attempt.sequence, { path: file.path, context: true });
+      renderFacts(panel, "facts", [["Change type", { added: "Added", modified: "Modified", deleted: "Deleted" }[file.change_kind]], ["Reason for change · explanation recorded by the assigned agent", file.reason]]);
+      evidenceLink(panel, "View purpose, instructions, actual return and judgment", cycle, stage, attempt.sequence, { path: file.path, context: true });
       const verification = detailCycle.stages[7].attempts.find(a => a.sequence > attempt.sequence);
-      if (verification) evidenceLink(panel, "View subsequent verification records", cycle, 8, verification.sequence);
+      if (verification) evidenceLink(panel, "View subsequent verification record", cycle, 8, verification.sequence);
       if (stage === 5) {
         for (const review of detailCycle.stages[5].attempts) {
           for (const finding of values(review.primary?.review_findings?.findings)) {
             if (review.sequence > attempt.sequence && values(finding.locations).some(location => location.path === file.path)) {
-              evidenceLink(panel, `View follow-up review ${finding.finding_id}`, cycle, 6, review.sequence, { finding: finding.finding_id });
+              evidenceLink(panel, `${finding.finding_id} — view subsequent review`, cycle, 6, review.sequence, { finding: finding.finding_id });
             }
           }
         }
       }
       if (file.diff_unavailable_reason) {
         add(panel, "p", "detail-notice", file.diff_unavailable_reason.code === "binary-change"
-          ? "This is a binary file such as an image. The file change is recorded; a line-by-line comparison is unavailable."
-          : "This file change is recorded, but line-by-line comparison data was not provided.");
+          ? "This is a binary file, such as an image. The file change is recorded, but no line-by-line comparison is provided."
+          : "Changes to this file are recorded, but line-by-line comparison data was not provided.");
         renderFacts(panel, "facts", [["Reason for display limitation", file.diff_unavailable_reason.detail]]);
-      } else add(panel, "p", "detail-notice", "Change hunks recorded in the return from that time. Old and new line numbers appear with removals (−) and additions (+). This does not imply that complete file contents were stored.");
+      } else add(panel, "p", "detail-notice", "These are the changed sections recorded in the return at that time. Before-and-after line numbers and deletions (−) and additions (+) are shown together. This does not mean the entire file contents were stored.");
       renderCodeHunks(panel, file.hunks);
       if (file.diff_unavailable_reason && file.diff_unavailable_reason.code !== "binary-change") {
-        const button = add(panel, "button", "code-supplement-button", "Open supplemental comparison verified against before/after hashes");
+        const button = add(panel, "button", "code-supplement-button", "Open supplementary comparison verified against before-and-after hashes");
         button.type = "button";
         const recovered = add(panel, "div", "code-supplement");
         button.addEventListener("click", async () => {
@@ -1675,7 +1697,7 @@
     add(section, "h4", null, "Review findings");
     const review = attempt.review_findings;
     if (!review || review.outcome === "no-findings") {
-      add(section, "p", "summary-unavailable", review ? "No findings in this review." : "Review data is unavailable; the presence of findings cannot be determined.");
+      add(section, "p", "summary-unavailable", review ? "No findings were identified in this review." : "Review data is missing, so the presence of findings cannot be determined.");
       return;
     }
     for (const finding of review.findings) {
@@ -1683,12 +1705,12 @@
       const entry = disclosure(section, `${finding.finding_id} · ${severityLabels[finding.severity]} · ${finding.locations.map(l => l.path).join(", ")}`,
         focus?.stage === 6 && focus.sequence === attempt.sequence && focus.finding === finding.finding_id);
       if (entry.open && !focus.context) entry.dataset.evidenceFocus = "true";
-      renderFacts(entry, "facts", [["Problem and cause", finding.problem], ["Impact", finding.impact], ["Minimum requested correction", finding.minimum_fix]]);
+      renderFacts(entry, "facts", [["Problem and cause", finding.problem], ["Impact", finding.impact], ["Minimum requested fix", finding.minimum_fix]]);
       for (const location of finding.locations) {
-        add(entry, "p", null, `${location.path}${location.line_start ? `:${location.line_start}–${location.line_end}` : " · line location unavailable"}`);
+        add(entry, "p", null, `${location.path}${location.line_start ? `:${location.line_start}–${location.line_end}` : " · Line location not provided"}`);
         const code = detailCycle.stages[4].attempts.filter(a => a.sequence < attempt.sequence
           && values(a.primary?.code_changes?.files).some(file => file.path === location.path)).at(-1);
-        if (code) evidenceLink(entry, "View the reviewed change", cycle, 5, code.sequence, { path: location.path });
+        if (code) evidenceLink(entry, "View changes under review", cycle, 5, code.sequence, { path: location.path });
       }
       for (const correction of detailCycle.stages[6].attempts) {
         if (values(correction.primary?.code_changes?.correction_bases).some(basis => basis.kind === "stage6-finding"
@@ -1696,7 +1718,7 @@
           evidenceLink(entry, "View correction for this finding", cycle, 7, correction.sequence);
         }
       }
-      evidenceLink(entry, "View review instruction, return, and decision", cycle, 6, attempt.sequence, { finding: finding.finding_id, context: true });
+      evidenceLink(entry, "View review instructions, return and judgment", cycle, 6, attempt.sequence, { finding: finding.finding_id, context: true });
     }
   }
 
@@ -1704,7 +1726,7 @@
     try {
       const detail = JSON.parse(matrix.detailed_raw_evidence);
       const rows = values(matrix.rows);
-      if (detail.schema !== "xavi.stage8-report-evidence.v1"
+      if (!["xavi.stage8-report-evidence.v1", "xavi.stage8-check-matrix.v2"].includes(detail.schema)
         || !nonemptyString(detail.scope) || !nonemptyString(detail.limitations)
         || !Array.isArray(detail.checks) || detail.checks.length !== rows.length
         || !rows.every(row => detail.checks.filter(check => isRecord(check) && check.id === row.check_id).length === 1)
@@ -1718,21 +1740,32 @@
     if (state.evidenceFocus?.stage === 8 && state.evidenceFocus.sequence === attempt?.sequence) section.dataset.evidenceFocus = "true";
     add(section, "h4", null, "Verification results");
     if (!isRecord(matrix)) {
-      add(section, "p", "summary-unavailable", "No verification result recorded for this work.");
+      add(section, "p", "summary-unavailable", "No verification results are recorded for this work.");
       return;
     }
-    const outcome = checkLabels[matrix.outcome] || `UNKNOWN (${text(matrix.outcome)})`;
-    renderFacts(section, "facts", [["Result of this attempt", outcome], ["Number of verification groups", values(matrix.rows).length]]);
+    const outcome = matrixOutcomeLabels[matrix.outcome] || `UNKNOWN (${text(matrix.outcome)})`;
+    renderFacts(section, "facts", [["Result of this attempt", outcome], ["Number of check groups", values(matrix.rows).length]]);
     if (isRecord(matrix.execution_summary)) {
       const summary = matrix.execution_summary;
-      renderFacts(section, "facts", [["Newly executed", summary.executed], ["Adopted prior PASS", summary.adopted], ["Unrun / undetermined", summary.unrun]]);
+      renderFacts(section, "facts", [["New executions this attempt", summary.executed], ["Previous PASS adopted", summary.adopted], ["Not run · Judgment deferred", summary.unrun]]);
     }
     const detail = stage8ReportDetails(matrix);
-    if (detail) renderFacts(section, "facts", [["Actual verification scope", detail.scope], ["Excluded, unverified, and limited areas", detail.limitations]]);
-    else add(section, "p", "summary-unavailable", "This return has no data connecting individual verification names, methods, and actual results. Check the recorded decision and the explanations and originals below.");
+    if (detail) {
+      renderFacts(section, "facts", [["Actual verification scope", detail.scope], ["Exclusions, unverified items and limitations", detail.limitations]]);
+      if (detail.schema === "xavi.stage8-check-matrix.v2") {
+        renderFacts(section, "facts", [["Check definition revision", detail.definition_revision?.number],
+          ["All required checks", values(detail.coverage?.required).length], ["Checks applied this time", values(detail.coverage?.active).length]]);
+        for (const excluded of values(detail.coverage?.excluded)) {
+          const request = excluded.request || {};
+          const target = request.selector ? `${text(request.check_id)} / ${text(request.selector)}` : text(request.check_id);
+          add(section, "p", "verification-exclusion", `Excluded and unverified: ${target} · ${text(request.reason)} · ${text(request.limitation)} · User input ${text(excluded.user_input?.record_id)}`);
+        }
+      }
+    }
+    else add(section, "p", "summary-unavailable", "This return has no linked data containing each check's name, method and actual result. Refer to the recorded judgment and the explanations and original text below.");
     const table = add(section, "table", "check-results-table");
     const heading = add(add(table, "thead"), "tr");
-    ["Verification name", "Method and target", "Actual result", "Decision"].forEach(label => {
+    ["Check name", "Method and target", "Actual result", "Judgment"].forEach(label => {
       const cell = add(heading, "th", null, label); cell.scope = "col";
     });
     const body = add(table, "tbody");
@@ -1740,45 +1773,45 @@
       const check = detail?.checks.find(check => check.id === row.check_id);
       const entry = add(body, "tr");
       const name = add(entry, "td");
-      add(name, "strong", null, check?.name || "Verification name unavailable");
+      add(name, "strong", null, check?.name || "Check name not provided");
       add(name, "small", "check-id", row.check_id);
-      add(entry, "td", null, check?.method || "Cannot determine from records");
-      const resultCell = add(entry, "td", null, check?.actual_result || "Cannot determine from records");
-      if (check?.basis?.kind === "adopted") add(resultCell, "small", null, `Adopted prior PASS · ${text(check.basis.source?.record_id)}`);
+      add(entry, "td", null, check?.method || "Not verifiable from the record");
+      const resultCell = add(entry, "td", null, check?.actual_result || "Not verifiable from the record");
+      if (check?.basis?.kind === "adopted") add(resultCell, "small", null, `Previous PASS adopted · ${text(check.basis.source?.record_id)}`);
       else if (check?.basis?.kind === "executed") add(resultCell, "small", null, "Executed in this attempt");
-      add(add(entry, "td"), "span", `check-state ${whitelistedClass("check-state", row.state, checkLabels)}`, checkLabels[row.state] || "Unavailable");
+      add(add(entry, "td"), "span", `check-state ${whitelistedClass("check-state", row.state, checkLabels)}`, checkLabels[row.state] || "Unknown");
     });
-    if (cycle && attempt) sourceDisclosure(section, "View verification return and evidence files", cycle, attempt.orchestration_exchange?.agent_return);
-    if (matrix.detailed_raw_evidence) rawText(disclosure(section, "Detailed return records"), matrix.detailed_raw_evidence);
+    if (cycle && attempt) sourceDisclosure(section, "View check return and evidence files", cycle, attempt.orchestration_exchange?.agent_return);
+    if (matrix.detailed_raw_evidence) rawText(disclosure(section, "Detailed return record"), matrix.detailed_raw_evidence);
   }
 
   function renderStage(stage, cycle, detailCycle) {
     const item = node("li", "stage-card");
     item.id = `cycle-stage-${stage.stage}`;
     focusableHeading(item, "h3", stageTitle(stage.stage), `cycle-stage-heading-${stage.stage}`);
-    if (!stage.attempts.length) add(item, "p", "summary-unavailable", "No work record for this stage.");
+    if (!stage.attempts.length) add(item, "p", "summary-unavailable", "No work records exist for this stage.");
     const attempts = stage.stage === 8 ? [...stage.attempts].reverse() : stage.attempts;
     for (const [position, logicalAttempt] of attempts.entries()) {
       const priorCheck = stage.stage === 8 && position > 0;
-      const label = checkLabels[logicalAttempt.primary?.stage8_check_matrix?.outcome] || "Result unconfirmed";
+      const label = matrixOutcomeLabels[logicalAttempt.primary?.stage8_check_matrix?.outcome] || "Result unknown";
       const entry = priorCheck ? disclosure(item, `Previous verification attempt · ${label}`,
         state.evidenceFocus?.stage === 8 && state.evidenceFocus.sequence === logicalAttempt.sequence)
         : add(item, "article", "stage-work-entry");
       if (!logicalAttempt.primary) {
-        add(entry, "p", "integrity-state", "Cannot verify relationships in this work record.");
+        add(entry, "p", "integrity-state", "The links for this work record cannot be verified.");
         continue;
       }
       const attempt = logicalAttempt.primary;
       const legacyCheck = stage.stage === 8 && !stage8ReportDetails(attempt.stage8_check_matrix);
       if (stage.stage === 8 && !priorCheck) {
-        add(entry, "h4", null, advancesDecision(8, effectiveDecision(attempt)) ? "Final accepted verification" : "Latest verification · see decision records for acceptance");
+        add(entry, "h4", null, advancesDecision(8, effectiveDecision(attempt)) ? "Final accepted verification" : "Latest verification · Refer to the judgment record for acceptance");
       } else if (stage.stage !== 8 && stage.attempts.length > 1) add(entry, "h4", null, `Execution record ${position + 1}`);
       if (stage.stage === 5 || stage.stage === 7) renderChanges(entry, cycle, detailCycle, attempt, stage.stage);
       if (stage.stage === 6) renderFindings(entry, cycle, detailCycle, attempt);
       if (legacyCheck) renderPresentation(entry, attempt.derived_developer_presentation, stage.stage);
       if (stage.stage === 8) renderStage8Matrix(entry, attempt.stage8_check_matrix, cycle, attempt);
       renderAttemptEvidence(entry, cycle, attempt, stage.stage);
-      if (!legacyCheck) renderPresentation(disclosure(entry, "Reporter’s summary", stage.stage < 5 || stage.stage === 8), attempt.derived_developer_presentation, stage.stage);
+      if (!legacyCheck) renderPresentation(disclosure(entry, "Reporter's summary explanation", stage.stage < 5 || stage.stage === 8), attempt.derived_developer_presentation, stage.stage);
     }
     return item;
   }
@@ -1791,8 +1824,8 @@
       ? presentation.derived.one_line_summary_ko
       : null;
     if (!nonemptyString(oneLine) && stage.stage === 8 && isRecord(attempt.stage8_matrix_result)) {
-      const outcome = checkLabels[attempt.stage8_matrix_result.outcome] || text(attempt.stage8_matrix_result.outcome);
-      return `Verification result: ${outcome}`;
+      const outcome = matrixOutcomeLabels[attempt.stage8_matrix_result.outcome] || text(attempt.stage8_matrix_result.outcome);
+      return `Verification results: ${outcome}`;
     }
     return nonemptyString(oneLine) ? oneLine : "No work description";
   }
@@ -1828,18 +1861,18 @@
     const codeResults = [5, 7].flatMap(number => values(cycle.stages?.[number - 1]?.attempts).map(attempt => attempt.primary?.code_changes));
     if (codeResults.length && codeResults.every(result => ["changed", "no-change"].includes(result?.outcome))) {
       const paths = new Set(codeResults.flatMap(result => values(result.files).map(file => file.path)));
-      add(article, "p", "cycle-result-fact", `Files with recorded code changes: ${paths.size}`);
+      add(article, "p", "cycle-result-fact", `Recorded code changes: ${paths.size} files`);
     }
     const matrix = latest(8)?.stage8_check_matrix || cycle.compactStages[7]?.attempts.at(-1)?.stage8_matrix_result;
     if (matrix) {
-      add(article, "p", "cycle-result-fact", `Latest verification: ${checkLabels[matrix.outcome] || "Unavailable"} · ${values(matrix.rows).length} verification groups`);
+      add(article, "p", "cycle-result-fact", `Latest verification: ${matrixOutcomeLabels[matrix.outcome] || "Unknown"} · ${values(matrix.rows).length} check groups`);
       const detail = stage8ReportDetails(matrix);
-      if (detail) renderFacts(article, "facts", [["Actual verification scope", detail.scope], ["Excluded, unverified, and limited areas", detail.limitations]]);
+      if (detail) renderFacts(article, "facts", [["Actual verification scope", detail.scope], ["Exclusions, unverified items and limitations", detail.limitations]]);
     }
-    routeAnchor(article, `View ${stageTitle(mainStage)} details`, `#cycle/${cycle.sequence}/stage/${mainStage}`, "evidence-link", cycle.sequence);
+    routeAnchor(article, `${stageTitle(mainStage)} — view details`, `#cycle/${cycle.sequence}/stage/${mainStage}`, "evidence-link", cycle.sequence);
     add(article, "h3", null, "Work by stage");
     renderCycleStageIndex(article, cycle);
-    add(article, "p", "detail-notice", "Select a stage to view assessment and instructions, work performed, and decisions in order.");
+    add(article, "p", "detail-notice", "Select a stage to view the situation assessment and instructions, work performed, and judgment in that order.");
     return section;
   }
 
@@ -1851,7 +1884,7 @@
     if (!isRecord(entry)) return null;
     if (entry.origin === "unavailable") {
       return entry.stage_attempt === null && nonemptyString(entry.unavailable_reason)
-        ? "Unavailable"
+        ? "Unknown"
         : null;
     }
     const origin = segmentEntryOrigins[entry.origin];
@@ -1863,7 +1896,7 @@
     if (!isRecord(completed) || !Array.isArray(completed.attempts)) return null;
     if (completed.availability === "unavailable") {
       return completed.attempts.length === 0 && nonemptyString(completed.unavailable_reason)
-        ? "Unavailable"
+        ? "Unknown"
         : null;
     }
     if (completed.availability !== "available" || completed.unavailable_reason !== null) return null;
@@ -1888,7 +1921,7 @@
     if (!isRecord(boundary)) return null;
     if (boundary.kind === "unavailable") {
       return boundary.stage_attempt === null && boundary.reason === null && boundary.source_reference === null && nonemptyString(boundary.unavailable_reason)
-        ? { kind: "unavailable", text: "Unavailable" }
+        ? { kind: "unavailable", text: "Unknown" }
         : null;
     }
     if (!validSegmentStageAttempt(boundary.stage_attempt) || !nonemptyString(boundary.reason) || !validReference(boundary.source_reference) || boundary.unavailable_reason !== null) return null;
@@ -1907,16 +1940,16 @@
     if (!isRecord(successor)) return null;
     if (successor.kind === "unavailable") {
       if (successor.segment_id !== null || successor.stage_attempt !== null || !nonemptyString(successor.unavailable_reason)) return null;
-      return boundary.kind === "stage8-succeeded" ? "None" : "Unavailable";
+      return boundary.kind === "stage8-succeeded" ? "None" : "Unknown";
     }
     if (!segmentSuccessorKinds.has(successor.kind) || !nonemptyString(successor.segment_id) || !validSegmentStageAttempt(successor.stage_attempt) || successor.unavailable_reason !== null) return null;
     const next = state.index.segmentsById.get(successor.segment_id);
     if (!next || next.cycle !== segment.cycle) return null;
     const prefix = `Segment ${next.cycleSegmentSequence} · Stage ${successor.stage_attempt.stage}`;
-    if (successor.kind === "same-stage-restart") return `${prefix} restarted with a new attempt`;
-    if (successor.kind === "next-stage") return `${prefix} advanced to attempt ${successor.stage_attempt.attempt_sequence}`;
-    if (successor.kind === "correction-route") return `${prefix} correction at attempt ${successor.stage_attempt.attempt_sequence}`;
-    return `${prefix} continued at attempt ${successor.stage_attempt.attempt_sequence}`;
+    if (successor.kind === "same-stage-restart") return `${prefix} · Restart with a new attempt`;
+    if (successor.kind === "next-stage") return `${prefix} · Proceed to attempt ${successor.stage_attempt.attempt_sequence}`;
+    if (successor.kind === "correction-route") return `${prefix} · Correct via attempt ${successor.stage_attempt.attempt_sequence}`;
+    return `${prefix} · Continue with attempt ${successor.stage_attempt.attempt_sequence}`;
   }
 
   function verifiedSegmentResult(segment) {
@@ -1937,7 +1970,7 @@
     const attempts = new Map();
     function observed(identity) {
       const key = `${identity.stage}:${identity.attempt_sequence}`;
-      if (!attempts.has(key)) attempts.set(key, { stage: identity.stage, sequence: identity.attempt_sequence, origin: null, status: "Execution records", completed: false });
+      if (!attempts.has(key)) attempts.set(key, { stage: identity.stage, sequence: identity.attempt_sequence, origin: null, status: "Execution record", completed: false });
       return attempts.get(key);
     }
     for (const segment of occurrence.segments) {
@@ -1952,7 +1985,7 @@
       for (const completion of result.completed.attempts) {
         const attempt = observed(completion.stage_attempt);
         attempt.completed = true;
-        attempt.status = "Complete";
+        attempt.status = "Completed";
       }
       if (result.boundary.kind !== "unavailable") {
         const attempt = observed(result.boundary.stage_attempt);
@@ -1966,7 +1999,7 @@
   function renderOccurrenceStages(parent, occurrence) {
     const stages = [...new Set(occurrenceStageAttempts(occurrence).map((attempt) => attempt.stage))];
     if (!stages.length) {
-      add(parent, "p", "summary-unavailable", "No work records by stage in this session.");
+      add(parent, "p", "summary-unavailable", "No stage-by-stage work records exist for this session.");
       return;
     }
     const list = add(parent, "ol", "session-stage-list");
@@ -1980,7 +2013,7 @@
     section.routeHeading = focusableHeading(section, "h2", `Session ${session.sequence}`);
 
     renderOperationalTokens(section, session, "session");
-    if (session.occurrences.length === 0) add(section, "p", "empty-state", "No job cycle linked to this session.");
+    if (session.occurrences.length === 0) add(section, "p", "empty-state", "No job cycles are linked to this Session.");
     const list = add(section, "div", "session-cycle-list");
     for (const occurrence of session.occurrences) {
       const article = add(list, "article", "project-cycle-node");
@@ -1994,16 +2027,16 @@
 
   function renderProjectOverviewPage(index) {
     const section = node("section", "report-view");
-    section.routeHeading = focusableHeading(section, "h2", "Relationships across the project");
+    section.routeHeading = focusableHeading(section, "h2", "Project-wide relationships");
 
     const totals = add(section, "section", "project-totals");
     add(totals, "h3", null, "Totals by scope");
     renderFacts(totals, "facts", [
-      ["All project sessions", index.sessions.length],
-      ["All project job cycles", index.cycles.length],
+      ["Project-wide Sessions", index.sessions.length],
+      ["Project-wide job cycles", index.cycles.length],
     ]);
     const completed = index.cycles.some((cycle) => ["complete", "complete-with-disclosures"].includes(cycle.roadmap.report_status));
-    if (!completed) add(section, "p", "empty-state", "No completed report in project history.");
+    if (!completed) add(section, "p", "empty-state", "Project History has no completed reports.");
     const hierarchy = add(section, "ol", "project-hierarchy");
     for (const session of index.sessions) {
       const sessionItem = add(hierarchy, "li", "project-session-node");
@@ -2022,7 +2055,7 @@
     for (const cycle of index.cycles) {
       if (cycle.occurrences.length > 0) continue;
       const item = add(hierarchy, "li", "project-session-node");
-      add(item, "h3", null, "No session relationship records");
+      add(item, "h3", null, "No Session relationship records");
       routeAnchor(item, cycleLabel(cycle), `#cycle/${cycle.sequence}`, null, cycle.sequence);
     }
     return section;
@@ -2031,7 +2064,7 @@
   function renderStageDetailPage(cycle, detailCycle, stageNumber) {
     const section = node("section", "report-view");
     section.routeHeading = focusableHeading(section, "h2", `${cycleLabel(cycle)} · ${stageTitle(stageNumber)}`);
-    routeAnchor(section, "Return to job cycle", `#cycle/${cycle.sequence}`, "back-link", cycle.sequence);
+    routeAnchor(section, "Back to job cycle", `#cycle/${cycle.sequence}`, "back-link", cycle.sequence);
     const detailStage = detailCycle.stages[stageNumber - 1] || { stage: stageNumber, attempts: [] };
     if (stageNumber >= 5) {
       const links = add(section, "nav", "evidence-navigation");
@@ -2057,14 +2090,14 @@
     const fatal = detailIndex.integrityErrors.find((entry) => entry.fatal);
     if (fatal) throw new Error(`Named publication integrity error: ${fatal.message}`);
     if (detailIndex.data.project_id !== rootIndex.data.project_id) {
-      throw new Error("Named publication project_id differs from the current project.");
+      throw new Error("The named publication's project_id differs from the current Project.");
     }
     const selection = selectTriggeringCycle(detailIndex, detailIndex.data.stage9_boundary);
     if (!selection.cycle || detailIndex.data.stage9_boundary.triggering_cycle_id !== cycle.id) {
-      throw new Error("Named publication triggering_cycle_id differs from the selected cycle.");
+      throw new Error("The named publication's triggering_cycle_id differs from the selected job cycle.");
     }
     if (selection.cycle.id !== cycle.id || selection.cycle.sequence !== cycle.sequence) {
-      throw new Error("Named publication cycle ID or sequence identity differs.");
+      throw new Error("The named publication's cycle id or sequence identity does not match.");
     }
     return { index: detailIndex, cycle: selection.cycle };
   }
@@ -2074,7 +2107,7 @@
     const reference = publication && publication.availability === "available" && validPublicationReference(publication.reference)
       ? publication.reference
       : null;
-    if (!reference) return Promise.reject(new Error("No available named publication for this historical cycle."));
+    if (!reference) return Promise.reject(new Error("This historical job cycle has no available named publication."));
     const publicationIdValue = reference.publication_id;
     let cached = index.publicationDetailCache.get(publicationIdValue);
     if (!cached) {
@@ -2118,7 +2151,7 @@
     state.routeToken = routeToken;
     updateSidebarTokens();
     if (route.kind === "invalid") {
-      mountRoute(renderRouteMessage("Invalid report route", "Unsupported report route.", "integrity-state"), route, focus);
+      mountRoute(renderRouteMessage("Invalid report route", "This report route is not supported.", "integrity-state"), route, focus);
       return;
     }
     if (route.kind === "project") {
@@ -2129,13 +2162,13 @@
       const session = state.index.sessionsBySequence.get(route.sessionSequence);
       mountRoute(session
         ? renderSessionPage(session)
-        : renderRouteMessage("Session route not found", `Session ${route.sessionSequence} is absent from the validated navigation index.`, "integrity-state"), route, focus);
+        : renderRouteMessage("Session route not found", `Session ${route.sessionSequence} is not in the validated navigation index.`, "integrity-state"), route, focus);
       if (session) requestOperationalTokens([[session, "session"]]);
       return;
     }
     const cycle = state.index.cyclesBySequence.get(route.cycleSequence);
     if (!cycle) {
-      mountRoute(renderRouteMessage("Job cycle route not found", `Job cycle ${route.cycleSequence} is absent from the validated navigation index.`, "integrity-state"), route, focus);
+      mountRoute(renderRouteMessage("Job cycle route not found", `Job cycle ${route.cycleSequence} is not in the validated navigation index.`, "integrity-state"), route, focus);
       return;
     }
     if (route.kind === "cycle") {
@@ -2151,16 +2184,16 @@
     if (!publication || publication.availability !== "available") {
       const section = renderRouteMessage(
         `${cycleLabel(cycle)} · ${stageTitle(route.stageNumber)}`,
-        "No report was published at that time. Verified development and verification records appear below.",
+        "No report was published at that time. Verified development and check records are shown below.",
       );
-      routeAnchor(section, "Return to job cycle summary", `#cycle/${cycle.sequence}`, "back-link", cycle.sequence);
+      routeAnchor(section, "Back to job cycle summary", `#cycle/${cycle.sequence}`, "back-link", cycle.sequence);
       renderCycleProgress(section, cycle, route.stageNumber);
       mountRoute(section, route, focus);
       return;
     }
     mountRoute(renderRouteMessage(
       `${cycleLabel(cycle)} · ${stageTitle(route.stageNumber)}`,
-      "Loading and validating the exact named publication’s report.json.",
+      "Loading and validating the single report.json for the exact named publication.",
     ), route, focus);
     loadPublicationDetail(state.index, cycle)
       .then((detail) => {
@@ -2178,7 +2211,7 @@
         if (state.routeToken !== routeToken || window.location.hash !== expectedHash) return;
         mountRoute(renderRouteMessage(
           `${cycleLabel(cycle)} · ${stageTitle(route.stageNumber)}`,
-          "Detailed records of the report from that time are unavailable.",
+          "The detailed records of the report from that time cannot be verified.",
           "integrity-state",
         ), route, true);
       });
@@ -2187,8 +2220,8 @@
   function renderIntegrity(index, reason) {
     root.replaceChildren();
     const section = add(root, "section", "integrity-state");
-    add(section, "h1", null, "Report records unavailable");
-    add(section, "p", null, "Work record relationships need verification.");
+    add(section, "h1", null, "Report records cannot be verified");
+    add(section, "p", null, "The links between the work records need to be checked for correctness.");
     const causes = index.integrityErrors.filter((entry) => entry.fatal).map((entry) => entry.message);
     if (causes.length === 0 && reason) causes.push(reason);
     const list = add(section, "ul");
@@ -2198,7 +2231,7 @@
   function renderReport(input) {
     const index = buildReportIndex(input);
     if (index.integrityErrors.some((entry) => entry.fatal)) {
-      renderIntegrity(index, "Required hierarchy or authority facts are invalid; a partial view was not rendered.");
+      renderIntegrity(index, "A partial view was not created because required hierarchy or Authority facts are invalid.");
       return;
     }
     const selection = selectTriggeringCycle(index, index.data.stage9_boundary);
@@ -2224,7 +2257,7 @@
     const header = add(content, "header", "report-header");
     add(header, "p", "report-kicker", "Ody Stage 9 project report");
     add(header, "h1", null, "Project development report");
-    add(header, "p", "report-summary", "Job cycle results and overall project flow");
+    add(header, "p", "report-summary", "Job cycle results and Project-wide progress");
     state.routeView = add(content, "div", "route-view");
     window.addEventListener("hashchange", () => applyRoute(true));
     applyRoute(false);
@@ -2249,7 +2282,7 @@
     })
     .catch((cause) => {
       loading.hidden = true;
-      error.textContent = "Cannot load report data. Open the report again.";
+      error.textContent = "Report data could not be loaded. Please reopen the report.";
       error.hidden = false;
     });
 })();

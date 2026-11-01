@@ -17,6 +17,10 @@ import sys
 import tempfile
 import uuid
 import unicodedata
+import threading
+from time import monotonic
+from contextvars import ContextVar
+from functools import wraps
 from contextlib import contextmanager
 
 MANIFEST = "distribution/source-manifest.json"
@@ -36,6 +40,64 @@ PRIVATE_NAMES = frozenset(("auth.json", "credentials", "credentials.json", "secr
                            "id_ecdsa", "id_ed25519"))
 REPOSITORIES = {"ko": "odysse_ai_kor", "en": "odysse_ai_eng"}
 STATE = ".xavi/updates"
+_PROGRESS = ContextVar('ody_update_progress', default=None)
+
+
+@contextmanager
+def progress(label, *, log=None, interval=10.0):
+    """One reporter for nested command stages, with no execution deadline."""
+    owner = _PROGRESS.get() is None
+    if owner:
+        state = {'frames': [], 'lock': threading.RLock(), 'stop': threading.Event(), 'stream': sys.stderr}
+        token = _PROGRESS.set(state)
+    else:
+        state = _PROGRESS.get()
+    frame = [label, monotonic(), log]
+
+    def emit(status, item):
+        suffix = ' · Log: ' + str(item[2]) if item[2] else ''
+        print(f'[Update] {status} · {item[0]} · Elapsed {monotonic() - item[1]:.1f}s{suffix}',
+              file=state['stream'], flush=True)
+
+    def waiting():
+        while not state['stop'].wait(interval):
+            with state['lock']:
+                if state['frames']:
+                    emit('In progress · awaiting result', state['frames'][-1])
+
+    with state['lock']:
+        state['frames'].append(frame)
+        emit('Start', frame)
+    worker = threading.Thread(target=waiting, daemon=True) if owner else None
+    try:
+        if worker:
+            worker.start()
+        yield
+    except BaseException:
+        with state['lock']:
+            emit('Failed · interrupted', frame)
+        raise
+    else:
+        with state['lock']:
+            emit('Complete', frame)
+    finally:
+        with state['lock']:
+            state['frames'].remove(frame)
+        if owner:
+            state['stop'].set()
+            if worker.ident is not None:
+                worker.join()
+            _PROGRESS.reset(token)
+
+
+def reporting(label):
+    def decorate(function):
+        @wraps(function)
+        def call(*args, **kwargs):
+            with progress(label):
+                return function(*args, **kwargs)
+        return call
+    return decorate
 
 
 def sha(data):
@@ -106,26 +168,222 @@ def atomic(path, data, mode=0o600):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
-        directory_fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        sync_directory(path.parent)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def sync_directory(path):
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def save(path, value):
     atomic(path, (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode())
 
 
-def snapshot(root, name):
-    path = plain(root, name)
+def snapshot(root, name, *, directory=False):
+    path = plain(root, name, directory=directory)
     if not path.exists():
         return None
+    if directory:
+        return {'directory': True, 'mode': stat.S_IMODE(path.stat().st_mode)}
     data = path.read_bytes()
     return {"sha256": sha(data), "mode": stat.S_IMODE(path.stat().st_mode)}
+
+
+def layout_states(root, names):
+    """Inspect a finite file/ancestor graph without traversing a link or a file.
+
+    A descendant hidden by a regular file is absent, not an invalid path: the
+    planner must separately prove ownership before removing that ancestor.
+    """
+    nodes = set(names)
+    for name in names:
+        if name not in {'project', 'project/doc'} or not any(path in PROJECT_DOCS for path in names):
+            allowed(name)
+        nodes.update(str(parent) for parent in PurePosixPath(name).parents if str(parent) != '.')
+    aliases = {}
+    for name in nodes:
+        normalized = unicodedata.normalize('NFD', name).casefold()
+        if normalized in aliases and aliases[normalized] != name:
+            raise ValueError('Update path has a case or Unicode spelling collision: ' + name)
+        aliases[normalized] = name
+    if os.path.lexists(root) and not stat.S_ISDIR(root.lstat().st_mode):
+        raise ValueError('The update root is not a plain directory.')
+    states = {}
+    for name in sorted(nodes, key=lambda value: (value.count('/'), value)):
+        parent = str(PurePosixPath(name).parent)
+        if parent != '.' and not (states.get(parent) or {}).get('directory'):
+            states[name] = None
+            continue
+        path = root / name
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            states[name] = None
+            continue
+        if stat.S_ISDIR(info.st_mode):
+            states[name] = {'directory': True, 'mode': stat.S_IMODE(info.st_mode)}
+        elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+            states[name] = {'sha256': sha(path.read_bytes()), 'mode': stat.S_IMODE(info.st_mode)}
+        else:
+            raise ValueError('Path is a link or not an independent regular file: ' + name)
+    return states
+
+
+def file_plan(root, before, after, *, mutable=(), missing=False, adopt=False):
+    """Plan file/directory transitions; undeclared children never become owned."""
+    for files in (before, after):
+        if any(str(parent) in files for name in files for parent in PurePosixPath(name).parents):
+            raise ValueError('A file conflicts with a parent directory.')
+    current = layout_states(root, before.keys() | after.keys())
+    old_dirs = {str(p) for name in before for p in PurePosixPath(name).parents if str(p) != '.'}
+    new_dirs = {str(p) for name in after for p in PurePosixPath(name).parents if str(p) != '.'}
+    for name, expected in before.items():
+        actual = current[name]
+        if (actual or {}).get('directory') or (actual != expected and name not in mutable
+                                               and not (missing and actual is None)):
+            reason = 'manual permission change' if actual and expected and actual.get('sha256') == expected.get('sha256') else 'manual change'
+            raise ValueError('Local source/permission change or owned-path conflict (' + reason + '): ' + name)
+    for name, expected in after.items():
+        actual = current[name]
+        if name not in before and actual is not None:
+            if actual.get('directory'):
+                if name not in old_dirs:
+                    raise ValueError('An unowned directory exists: ' + name)
+            elif not (adopt and actual == expected):
+                raise ValueError('A user file or permissions exist at a new source path: ' + name)
+    plan = {}
+    for name, actual in current.items():
+        if name in after:
+            desired = after[name]
+        elif name in new_dirs:
+            desired = actual if (actual or {}).get('directory') else {'directory': True, 'mode': 0o755}
+        elif name in before:
+            desired = None
+        else:
+            # Retain old parent directories unless a new file replaces an ancestor.
+            collapsed = any(str(p) in after for p in PurePosixPath(name).parents)
+            desired = None if collapsed else actual
+        plan[name] = {'before': actual, 'after': desired}
+    # Only a planned, owned file may block the creation of its descendants.
+    for name in new_dirs:
+        actual = current[name]
+        if actual and not actual.get('directory') and name not in before:
+            raise ValueError('A user file is a parent of a new path: ' + name)
+    verify_file_plan(root, plan, phase='before', current=current)
+    return plan
+
+
+def same_state(actual, expected):
+    return actual == expected
+
+
+def verify_file_plan(root, plan, *, phase=None, current=None):
+    """Validate the whole transition before mutation, including foreign children."""
+    current = layout_states(root, plan) if current is None else current
+    for name, states in plan.items():
+        choices = [states[phase]] if phase else [states['before'], states['after']]
+        # A removed directory or a file->directory transition may be between
+        # deletion and creation. Regular file replacements are always atomic.
+        transition = any((state or {}).get('directory') for state in states.values())
+        if phase is None and transition and states['before'] != states['after']:
+            choices.append(None)
+            # mkdir can complete before chmod. A restrictive umask is an
+            # intermediate state of an owned directory transition, not a new
+            # file permission authorization. Unchanged directories stay exact.
+            if (current[name] or {}).get('directory') and any(
+                    (choice or {}).get('directory') and current[name]['mode'] | choice['mode'] == choice['mode']
+                    for choice in choices):
+                choices.append(current[name])
+        if not any(same_state(current[name], expected) for expected in choices):
+            raise ValueError('A file or permissions changed before application/recovery: ' + name)
+        if (current[name] or {}).get('directory') and states['before'] != states['after']:
+            for child in (root / name).iterdir():
+                if child.relative_to(root).as_posix() not in plan:
+                    raise ValueError('A transitioning directory contains user data: ' + name)
+    return current
+
+
+def apply_file_plan(root, plan, contents, *, phase='after', write=None, progress=None, last=()):
+    """Apply or reverse a validated plan; every write rechecks its own target."""
+    write = write or atomic
+    current = verify_file_plan(root, plan)
+    new_root = not root.exists()
+    root.mkdir(parents=True, exist_ok=True)
+    if new_root:
+        sync_directory(root.parent)
+    removals = [name for name in plan if current[name] is not None and
+                (plan[name][phase] is None or
+                 bool(current[name].get('directory')) != bool((plan[name][phase] or {}).get('directory')))]
+    for name in sorted(removals, key=lambda value: (-value.count('/'), value)):
+        path = root / name
+        state = snapshot(root, name, directory=bool(current[name].get('directory')))
+        if state != current[name]:
+            raise ValueError('A path changed before deletion: ' + name)
+        if state.get('directory'):
+            path.rmdir()  # Never recursively remove unknown children.
+        else:
+            path.unlink()
+        sync_directory(path.parent)
+        if progress:
+            progress('Delete', name)
+    for name, states in sorted(plan.items(), key=lambda item: (item[0].count('/'), item[0])):
+        desired = states[phase]
+        if (desired or {}).get('directory'):
+            path = root / name
+            if not os.path.lexists(path):
+                plain(root, name, directory=True)
+                path.mkdir(mode=desired['mode'])
+                path.chmod(desired['mode'])
+                sync_directory(path.parent)
+            else:
+                actual = snapshot(root, name, directory=True)
+                if not same_state(actual, desired):
+                    if (actual or {}).get('directory') and states['before'] != states['after'] and actual['mode'] | desired['mode'] == desired['mode']:
+                        plain(root, name, directory=True).chmod(desired['mode'])
+                    else:
+                        raise ValueError('A directory changed before creation: ' + name)
+    names = sorted(plan, key=lambda name: (name in last, name))
+    for name in names:
+        desired = plan[name][phase]
+        if desired is None or desired.get('directory'):
+            continue
+        if current[name] == desired:
+            continue  # Final verification still detects subsequent user changes.
+        actual = snapshot(root, name)
+        if actual == desired:
+            continue
+        previous = plan[name]['before' if phase == 'after' else 'after']
+        if actual != previous and not (actual is None and (previous or {}).get('directory')):
+            raise ValueError('A file changed before replacement: ' + name)
+        data = contents(name)
+        if sha(data) != desired['sha256']:
+            raise ValueError('Application/recovery input changed: ' + name)
+        write(plain(root, name), data, desired['mode'])
+        if progress:
+            progress('Replace', name)
+    verify_file_plan(root, plan, phase=phase)
+    # Resumption may find a completed unlink/mkdir whose parent sync was
+    # interrupted. Flush every affected surviving parent before clearing the
+    # journal, including when this invocation reused all resulting files.
+    parents = set()
+    for name, states in plan.items():
+        if states['before'] == states['after']:
+            continue
+        parent = (root / name).parent
+        while parent != root and not parent.is_dir():
+            parent = parent.parent
+        parents.add(parent)
+    for parent in parents:
+        if parent != root:
+            plain(root, parent.relative_to(root).as_posix(), directory=True)
+        sync_directory(parent)
 
 
 def public_tree(root, revision, language=None):
@@ -187,6 +445,7 @@ def public_tree(root, revision, language=None):
         if mode != (0o755 if name in executable else 0o644) or (
                 name != MANIFEST and sha(data) != hashes[name]):
             raise ValueError("The release manifest hash or permissions do not match: " + name)
+    compilation_paths(files)
     return manifest, files
 
 
@@ -252,12 +511,28 @@ def cargo_executable(log, target):
 
 def compilation_path(name):
     return (name.startswith(("apps/", "systems/")) or name.endswith((".rs", "/Cargo.toml"))
-            or name in {"Cargo.toml", "Cargo.lock", ".cargo/config.toml"})
+            or name in {"Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain", "rust-toolchain.toml"}
+            or name.startswith(".cargo/"))
 
 
+def compilation_paths(files):
+    manifest = json.loads(files[MANIFEST][1]) if MANIFEST in files else {}
+    paths = manifest.get('compilation_inputs')
+    if paths is None:
+        # Legacy manifests cannot prove that a Markdown/resource change is
+        # unrelated to an include or build script. Do not guess from its suffix.
+        return set(files) - {MANIFEST} - PROJECT_DOCS
+    if (not isinstance(paths, list) or any(not isinstance(name, str) for name in paths)
+            or len(paths) != len(set(paths)) or not set(paths) <= set(files) - {MANIFEST}):
+        raise ValueError('The compilation input list in the distribution manifest is invalid.')
+    return set(paths)
+
+
+@reporting('Check rebuild requirements · prepare installation candidate')
 def build_candidate(root, work, files, status, old, *, rebuild=False):
     if status is None or not (rebuild or any(
-            old.get(name) != files.get(name) for name in old.keys() | files.keys() if compilation_path(name))):
+            old.get(name) != files.get(name) for name in compilation_paths(old) | compilation_paths(files))):
+        print('[Update] Build skipped · ' + ('No existing installation' if status is None else 'No compilation input changes'), file=sys.stderr, flush=True)
         return None
     source = work / "source"
     source.mkdir()
@@ -266,15 +541,15 @@ def build_candidate(root, work, files, status, old, *, rebuild=False):
             atomic(source / name, data, mode)
     target = plain(root, "target/ody-update-build", directory=True)
     target.mkdir(parents=True, exist_ok=True)
-    print("Building the new Ody sources. No AI calls will be made.", flush=True)
+    print("Building the new Ody source. No AI calls are made.", flush=True)
     log = work / "build.log"
-    with log.open("wb") as output:
+    with progress('Cargo build', log=log), log.open("wb") as output:
         result = subprocess.run(["cargo", "build", "--release", "--locked", "-p", "ody-bootstrap",
                                  "--bin", "ody", "--message-format=json-render-diagnostics",
                                  "--manifest-path", str(source / "Cargo.toml"), "--target-dir", str(target)],
                                 cwd=source, stdout=output, stderr=subprocess.STDOUT)
     if result.returncode:
-        raise ValueError("The build failed; existing sources were preserved. Log: " + str(log.relative_to(root)))
+        raise ValueError("The build failed; existing source was preserved. Log: " + str(log.relative_to(root)))
     built = cargo_executable(log, target)
     candidate_directory = plain(root, "target/ody-updates/" + work.name, directory=True)
     candidate_directory.mkdir(parents=True, exist_ok=True)
@@ -327,36 +602,52 @@ def check_working(root, old, new, project_doc, ody_doc, *, force=False):
     changed = staged_names(root)
     if not force and any(not name.startswith("project/") and not is_document(name) for name in changed):
         raise ValueError("Preserve or resolve staged Ody source changes first.")
+    preserved = changed - (owned_sources(old) if force else set())
+    new_parents = {str(parent) for name in new for parent in PurePosixPath(name).parents}
+    for name in preserved:
+        if name in new_parents or any(str(parent) in new for parent in PurePosixPath(name).parents):
+            raise ValueError('A new source path conflicts with staged data to preserve: ' + name)
     for name, (mode, data) in old.items():
         if name.startswith("project/") or is_document(name):
             continue
         actual = snapshot(root, name)  # --force still rejects links and non-regular paths.
         if not force and actual != {"sha256": sha(data), "mode": mode}:
             raise ValueError("Stopped because local Ody sources were modified: " + name)
-    changes = {}
-    for name in sorted(old.keys() | new.keys()):
+    inspected = {name for name in old.keys() | new.keys() if wanted(name, project_doc, ody_doc)} | (new.keys() - old.keys())
+    actual = layout_states(root, inspected)
+    for name in new.keys() - old.keys():
         # Do not claim a user document in HEAD/index, even when its update is deferred.
-        if name not in old and (name in changed or snapshot(root, name) is not None):
+        if name in changed:
             raise ValueError("A user file exists at a new source path: " + name)
-        if not wanted(name, project_doc, ody_doc):
-            continue
-        expected = {"sha256": sha(new[name][1]), "mode": new[name][0]} if name in new else None
-        actual = snapshot(root, name)
-        if actual != expected:
-            changes[name] = {"before": actual, "after": expected}
+        if not wanted(name, project_doc, ody_doc) and actual[name] is not None:
+            raise ValueError("A user file exists at a new source path: " + name)
+    selected_old = {name: {'sha256': sha(data), 'mode': mode} for name, (mode, data) in old.items()
+                    if wanted(name, project_doc, ody_doc)}
+    selected_new = {name: {'sha256': sha(data), 'mode': mode} for name, (mode, data) in new.items()
+                    if wanted(name, project_doc, ody_doc)}
+    mutable = {name for name in selected_old if force or is_document(name) or name.startswith('project/')}
+    plan = file_plan(root, selected_old, selected_new, mutable=mutable)
+    changes = {}
+    for name in selected_old.keys() | selected_new.keys():
+        states = {key: (None if (value or {}).get('directory') else value)
+                  for key, value in plan[name].items()}
+        if states['before'] != states['after']:
+            changes[name] = states
     return changes
 
 
-def next_index(root, work, revision, *, replace=(), expected_index=None):
+def next_index(root, work, revision, *, replace=(), expected_index=None, reject_staged_sources=False):
     index = plain(root, ".git/index")
     shutil.copy2(index, work / "index.before")
     if expected_index is not None and snapshot(work, "index.before") != expected_index:
-        raise ValueError("Stopped because the Git index changed while preparing to apply the update.")
+        raise ValueError("Stopped because the Git index changed while preparing application.")
     environment = {"GIT_INDEX_FILE": str(work / "index.after")}
     git(root, "read-tree", revision, environment=environment)
     # Read one immutable index snapshot, including the staged bytes being replaced.
     before_environment = {"GIT_INDEX_FILE": str(work / "index.before")}
     changed = staged_names(root, environment=before_environment)
+    if reject_staged_sources and any(not name.startswith('project/') and not is_document(name) for name in changed):
+        raise ValueError('Stopped because staged Ody source changed while preparing application.')
     replaced = sorted(changed.intersection(replace))
     patch_hash = None
     if replaced:
@@ -386,12 +677,13 @@ def owned_index_lock(root, transaction):
     return path
 
 
+@reporting('Final update verification')
 def finish_install(root, transaction):
     candidate = transaction["candidate"]
     if candidate:
         executable = plain(root, candidate["path"])
         if sha(executable.read_bytes()) != candidate["sha256"]:
-            raise ValueError("The saved installation candidate has changed.")
+            raise ValueError("The saved installation candidate changed.")
         receipt = json.loads(plain(root, ".xavi/codex-hooks/receipt.json").read_bytes())
         if receipt["installation_id"] != candidate["installation_id"]:
             raise ValueError("The installation identity changed during the update.")
@@ -404,21 +696,25 @@ def finish_install(root, transaction):
                    "--candidate-sha256", plan["candidate_sha256"]]))
         status = installation(root)
         if status["executable_sha256"] != candidate["sha256"]:
-            raise ValueError("Could not confirm the installed payload update.")
+            raise ValueError("Could not verify the installation payload update.")
         atomic(plain(root, "target/release/ody"), executable.read_bytes(), 0o755)
         if installed.get("fresh_session_required"):
-            print("The hook entry point has been updated. Close the existing Codex instance and start it again in this folder.")
+            print("The hook entry point was updated. Close the Codex session that was open and restart it from this folder.")
     transaction["phase"] = "complete"
     save(root / transaction["backup"] / "transaction.json", transaction)
     plain(root, STATE + "/pending.json").unlink()
+    sync_directory(root / STATE)
 
 
+@reporting('Check interruption records · recover')
 def recover(root, transaction):
     work = plain(root, transaction["backup"], directory=True)
     if transaction["phase"] == "installing":
         if git(root, "rev-parse", "HEAD").decode().strip() != transaction["new_head"]:
             raise ValueError("Git HEAD changed before installation could resume.")
-        if any(snapshot(root, name) != states["after"] for name, states in transaction["changes"].items()):
+        if 'layout' in transaction:
+            verify_file_plan(root, transaction['layout'], phase='after')
+        elif any(snapshot(root, name) != states["after"] for name, states in transaction["changes"].items()):
             raise ValueError("Update targets changed before installation could resume.")
         finish_install(root, transaction)
         print("Completed the interrupted Ody installation update.")
@@ -429,49 +725,65 @@ def recover(root, transaction):
     try:
         index_before = backup.read_bytes()
     except FileNotFoundError:
-        raise ValueError("The Git index backup required for recovery is missing. Preserve the backups and pending record.") from None
+        raise ValueError("The Git index backup needed for recovery is missing. Preserve the backup and incomplete transaction records.") from None
     if sha(index_before) != transaction["index_before"]:
-        raise ValueError("The Git index backup required for recovery has a different hash. Check the backup.")
+        raise ValueError("The Git index backup needed for recovery has a different hash. Check the backup.")
     lock = owned_index_lock(root, transaction)
+    head = git(root, "rev-parse", "HEAD").decode().strip()
+    if head not in {transaction["old_head"], transaction["new_head"]}:
+        raise ValueError("Git HEAD changed before recovery. Check the backup.")
+    if sha(plain(root, ".git/index").read_bytes()) not in {transaction["index_before"], transaction["index_after"]}:
+        raise ValueError("The Git index changed before recovery. Check the backup.")
+    restored = {}
+    if 'layout' in transaction:
+        verify_file_plan(root, transaction['layout'])
+    for name, states in transaction["changes"].items():
+        allowed(name)
+        if 'layout' not in transaction and snapshot(root, name) not in (states["before"], states["after"]):
+            raise ValueError("A file changed before recovery. Check the backup: " + name)
+        if states["before"]:
+            backup_path = plain(work, 'before/' + name)
+            data = backup_path.read_bytes()
+            if {'sha256': sha(data), 'mode': stat.S_IMODE(backup_path.stat().st_mode)} != states['before']:
+                raise ValueError("The update backup changed: " + name)
+            restored[name] = data
     if not lock.exists():
         with lock.open("xb") as stream:
             stream.write(("Ody update " + work.name + "\n").encode())
-    head = git(root, "rev-parse", "HEAD").decode().strip()
-    if head not in {transaction["old_head"], transaction["new_head"]}:
-        raise ValueError("Git HEAD changed before recovery. Check the backups.")
-    if sha(plain(root, ".git/index").read_bytes()) not in {transaction["index_before"], transaction["index_after"]}:
-        raise ValueError("The Git index changed before recovery. Check the backups.")
-    for name, states in transaction["changes"].items():
-        allowed(name)
-        if snapshot(root, name) not in (states["before"], states["after"]):
-            raise ValueError("A file changed before recovery. Check the backups: " + name)
-        if states["before"] and snapshot(work, "before/" + name) != states["before"]:
-            raise ValueError("An update backup has changed: " + name)
-    for name, states in transaction["changes"].items():
-        path = plain(root, name)
-        if states["before"]:
-            atomic(path, (work / "before" / name).read_bytes(), states["before"]["mode"])
-        elif path.exists():
-            path.unlink()
+    if 'layout' in transaction:
+        apply_file_plan(root, transaction['layout'], restored.__getitem__, phase='before')
+    else:
+        for name, states in transaction["changes"].items():
+            path = plain(root, name)
+            if states["before"]:
+                atomic(path, restored[name], states["before"]["mode"])
+            elif path.exists():
+                path.unlink()
     if head != transaction["old_head"]:
         git(root, "update-ref", "refs/heads/main", transaction["old_head"], head)
     atomic(root / ".git/index", index_before)
     if lock.exists():
         lock.unlink()
-    for name in reversed(transaction["created_directories"]):
+    for name in reversed(transaction["created_directories"] if 'layout' not in transaction else []):
         path = plain(root, name, directory=True)
         if path.exists() and not any(path.iterdir()):
             path.rmdir()
     transaction["phase"] = "rolled_back"
     save(work / "transaction.json", transaction)
     plain(root, STATE + "/pending.json").unlink()
-    print("Restored the interrupted file update to its pre-update state.")
+    sync_directory(root / STATE)
+    print("Restored the interrupted file update to its previous state.")
 
 
+@reporting('Back up · apply source · update installation')
 def apply_update(root, work, old_head, new_head, files, changes, candidate, *, force=False, replace=(),
                  expected_index=None):
-    replaced, patch_hash = next_index(root, work, new_head, replace=replace, expected_index=expected_index)
+    layout = file_plan(root, {name: states['before'] for name, states in changes.items() if states['before']},
+                       {name: states['after'] for name, states in changes.items() if states['after']})
+    replaced, patch_hash = next_index(root, work, new_head, replace=replace, expected_index=expected_index,
+                                     reject_staged_sources=not force)
     directories = set()
+    backup_count = 0
     for name, states in changes.items():
         if states["before"]:
             path = plain(root, name)
@@ -479,12 +791,15 @@ def apply_update(root, work, old_head, new_head, files, changes, candidate, *, f
             if {"sha256": sha(data), "mode": stat.S_IMODE(path.stat().st_mode)} != states["before"]:
                 raise ValueError("An update target changed before backup: " + name)
             atomic(work / "before" / name, data, states["before"]["mode"])
+            backup_count += 1
         if states["after"]:
             for parent in PurePosixPath(name).parents:
                 if str(parent) != "." and not (root / parent).exists():
                     directories.add(str(parent))
+    print(f'[Update] Pre-change file backup {backup_count}/{sum(bool(s["before"]) for s in changes.values())} · Log: {work}', file=sys.stderr, flush=True)
     token = ("Ody update " + work.name + "\n").encode()
     transaction = {"phase": "applying", "backup": str(work.relative_to(root)),
+                   "layout": layout,
                    "old_head": old_head, "new_head": new_head, "changes": changes,
                    "index_before": sha((work / "index.before").read_bytes()),
                    "index_after": sha((work / "index.after").read_bytes()),
@@ -505,14 +820,9 @@ def apply_update(root, work, old_head, new_head, files, changes, candidate, *, f
         if git(root, "rev-parse", "HEAD").decode().strip() != old_head or (
                 sha(plain(root, ".git/index").read_bytes()) != transaction["index_before"]):
             raise ValueError("Git state changed during preparation.")
-        if any(snapshot(root, name) != states["before"] for name, states in changes.items()):
-            raise ValueError("Update targets changed during preparation.")
-        for name, states in changes.items():
-            path = plain(root, name)
-            if states["after"]:
-                atomic(path, files[name][1], files[name][0])
-            else:
-                path.unlink()
+        verify_file_plan(root, layout, phase='before')
+        apply_file_plan(root, layout, lambda name: files[name][1], last=(MANIFEST,))
+        print(f'[Update] Source application verified {len(changes)}/{len(changes)} paths', file=sys.stderr, flush=True)
         git(root, "update-ref", "refs/heads/main", new_head, old_head)
         atomic(lock, (work / "index.after").read_bytes())
         os.replace(lock, root / ".git/index")
@@ -524,6 +834,7 @@ def apply_update(root, work, old_head, new_head, files, changes, candidate, *, f
     finish_install(root, transaction)
 
 
+@reporting('Ody update')
 def update(root, *, project_doc=False, ody_doc=False, force=False):
     require_repository(root)
     with update_lock(root) as state:
@@ -536,24 +847,25 @@ def update(root, *, project_doc=False, ody_doc=False, force=False):
         manifest, old = public_tree(root, old_head)
         remote = official_remote(root, manifest["language"])
         status = installation(root)
-        print("Checking the official release. Unselected documents and projects will be preserved.", flush=True)
-        git(root, "fetch", "--no-tags", "--no-recurse-submodules", remote,
-            "+refs/heads/main:refs/remotes/origin/main")
+        print("Checking the official distribution. Unselected documents and the project will be preserved.", flush=True)
+        with progress('Check official remote · fetch source'):
+            git(root, "fetch", "--no-tags", "--no-recurse-submodules", remote,
+                "+refs/heads/main:refs/remotes/origin/main")
         new_head = git(root, "rev-parse", "refs/remotes/origin/main").decode().strip()
         git(root, "merge-base", "--is-ancestor", old_head, new_head)
         _, files = public_tree(root, new_head, manifest["language"])
         changes = check_working(root, old, files, project_doc, ody_doc, force=force)
         replace = owned_sources(old) if force else set()
         if not changes and new_head == old_head and not (force and staged_names(root).intersection(replace)):
-            print("Already up to date. Unselected documents and projects were preserved.")
+            print("Already up to date. Unselected documents and the project were preserved.")
             return
         work = state / uuid.uuid4().hex
         work.mkdir(mode=0o700)
         index_before_build = snapshot(root, ".git/index") if force else None
         if force:
-            print("Forced update: local changes to existing release sources will be backed up before those sources are replaced with official sources.", flush=True)
+            print("Forced update: back up local changes to existing distribution source, then replace it with official source.", flush=True)
         candidate = build_candidate(root, work, files, status, old,
-                                    rebuild=force and any(compilation_path(name) for name in changes))
+                                    rebuild=status is not None and force and bool(set(changes) & (compilation_paths(old) | compilation_paths(files))))
         # Recheck after a potentially long build; no live project is used as build input.
         if check_working(root, old, files, project_doc, ody_doc, force=force) != changes:
             raise ValueError("Stopped because local files changed during the build.")
@@ -564,7 +876,7 @@ def update(root, *, project_doc=False, ody_doc=False, force=False):
         apply_update(root, work, old_head, new_head, files, changes, candidate, force=force, replace=replace,
                      expected_index=index_before_build)
         print("Ody update complete: " + new_head[:12])
-        print("Pre-update file backup: " + str(work.relative_to(root)) + "/before")
+        print("Pre-change file backup: " + str(work.relative_to(root)) + "/before")
         if status is None:
             print("Initial installation was not performed. Run bash start.command if needed.")
 

@@ -2,6 +2,8 @@
 use super::*;
 use ody_application::ports::project_history_store::ProjectHistoryReader;
 
+const REQUEST_RECONCILIATION_GUIDANCE: &str = "Requirement reconciliation: this list contains only inputs in the current closeout lineage, not all requirements from the conversation. Also reconcile unresolved requirements received before closeout against actual Case entries, reasons for deferral, and handling after termination. Storing input, reflecting it in a Case, and completing the work are separate. Do not invent source_id values for inputs outside the list or add them to requests. Make only records permitted in the current mode; if recording is blocked, disclose what was not saved and the scope of follow-up handling. Follow Closeout requests in the ody-job-cycle skill for the detailed procedure.";
+
 fn prompt_chain(root: &RootContext<'_>, pending: &Value) -> EntryResult<Vec<CodexHookInput>> {
     let mut current = pending.clone();
     let mut seen = BTreeSet::new();
@@ -65,7 +67,7 @@ pub(super) fn review_context(
 ) -> EntryResult<String> {
     let mut sources = sources(root, pending)?;
     if sources.is_empty() {
-        return Ok(String::new());
+        return Ok(REQUEST_RECONCILIATION_GUIDANCE.to_owned());
     }
     if !include_body {
         for source in &mut sources {
@@ -73,7 +75,7 @@ pub(super) fn review_context(
         }
     }
     Ok(format!(
-        "Actual user inputs/references received during closeout: {}\nReview each input's meaning and include one entry in the finish JSON requests with source_id, disposition(closeout or after_closeout), and reason. Use closeout for closeout supplements and after_closeout for inputs requiring separate handling after termination, including mixed requests. If the original text is absent from context, reread it with status. Do not report follow-up requests as completed by document closeout. The original text does not expand product-execution authority during this closeout.",
+        "Actual user inputs/references received during closeout: {}\nReview each input's meaning and include one entry per input in the finish JSON's requests with source_id, disposition (closeout or after_closeout), and reason. Closeout supplements are closeout; inputs requiring separate handling after termination, including mixed requests, are after_closeout. In reason, distinguish the actual location of incorporation and handling scope from remaining work or reasons for deferral. If the original text is absent from context, reread it with status. Do not report follow-up requests as completed through document closeout. The original text does not expand product execution authority during the current closeout.\n{REQUEST_RECONCILIATION_GUIDANCE}",
         json!(sources)
     ))
 }
