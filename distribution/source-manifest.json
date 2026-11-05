@@ -463,7 +463,7 @@
     "Cargo.toml": "e108eb274ad53fd180ef59853dd966b18ba4dcd3c2eaba00c60e4501c56bfba7",
     "JOB_CYCLE_FLOW.md": "66067e7a19cf1c578dcbf17635c70dc58b10c79785f62a4e0b6760fc91cb75e3",
     "LICENSE": "77833b5fe149e73f38d3d76bf85fd7a9c618c7f86c7578088c9777a1b02d65b7",
-    "README.md": "53b1394554faf33b501311614cfa6ec6976d3a06261626850f91bb851b32deb2",
+    "README.md": "0b20ad596e95d8a15c320163cde1542a971920b62fd3dca0dd8ae225c0d1c731",
     "THIRD_PARTY_NOTICES": "eac3c638f35525b2bad015e23c0b3f86cbeae70ab35d9a5b4bb84b7e7f592e18",
     "apps/ody-bootstrap/Cargo.toml": "7902e98921b68956af8a7da0185e4c31d4834e9a0b6f01e22cd8358cda56f178",
     "apps/ody-bootstrap/src/canonical_cycle_entrypoint.rs": "a05d8aec0c7cca75ccd749932f29a5839db93516529a105acd3ecf69159777b0",
@@ -1225,9 +1225,9 @@
     "시작.command": "5be7c27938da8ee3be746e28ac81eb22c8552d5e39b1a41e357830ec95b6e149"
   },
   "source_kind": "reviewed-snapshot",
-  "source_review_sha256": "4fedd74827185d4dc423b2c2b848e7fe76e55ab21d3f8d0a8330cfb27dd667dc",
-  "source_snapshot_sha256": "b996b54cd695a4f064fe39e673dbfd1c13c4ceee702849af8b2175412deb4ac0",
-  "source_translation_units_sha256": "bfbc283deaa8e9ffb4b61aa66311c58f462b02ce78cea6b2201956f97bf50b25",
+  "source_review_sha256": "5d8442fb396d6af8b8f5ce05d658d1353fa3dc57a3201b52eae6d4a677aa2613",
+  "source_snapshot_sha256": "879c646b28d9801e7cda59c900b5852d61a16047396b96c3933682ef3451cb28",
+  "source_translation_units_sha256": "d7f909f374169d8cc0e24af8ad2208f261dff3ec1a2542d12f5cbc1352f7af7a",
   "translation_mode": "on",
   "version": "0.1.0"
 }
