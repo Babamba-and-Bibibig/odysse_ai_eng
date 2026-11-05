@@ -358,6 +358,76 @@ END_PRESENTATION
 XAVI_STAGE9_DEVELOPER_PRESENTATIONS_END_V3
 TEMPLATE_END";
 
+/// Truthful FAIL/UNRUN reporting with an exact Stage 8 reporting acceptance.
+pub const STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V6: &str =
+    "XAVI_STAGE9_DEVELOPER_PRESENTATION_CONTRACT_V6
+LINE_ENDING\tLF
+TRAILING_NEWLINE\tFORBIDDEN
+TRAILING_BYTES\tFORBIDDEN
+PRESENTATION_BLOCK_COUNT\t1..N
+NULL\t-
+INPUT_FORMAT_IDENTIFIER\txavi.stage9-reporter-evidence.v6
+INPUT_ATTEMPT_CARDINALITY\tEXACTLY_ONE_PRESENTATION_PER_LOGICAL_ATTEMPT_AUTHORITY_OWNER
+INPUT_ENTRY_NUMBERS\tEXACTLY_1_THROUGH_N_IN_ORDER
+INPUT_FACT_FIELDS\tPURPOSE_SCOPE_CHANGE_REASONS_FINDINGS_CHECK_RESULTS_RETURN_AND_DECISIONS
+INPUT_DETAIL_BOUNDARY\tEXECUTION_INSTRUCTIONS_AND_PATCH_TEXT_REMAIN_IN_CANONICAL_REPORT_EVIDENCE
+VALUE\tUTF8_ONE_LINE_NO_TAB_NO_CONTROL_NO_NUL
+NON_NULL_VALUE\tNONBLANK_AND_NOT_-
+AVAILABLE\tSECTIONS=NON_NULL_VALUE\tUNAVAILABLE_REASON=-
+UNAVAILABLE\tSECTIONS=-\tUNAVAILABLE_REASON=NON_NULL_VALUE
+TEMPLATE_BEGIN
+XAVI_STAGE9_DEVELOPER_PRESENTATIONS_V3
+FORMAT_IDENTIFIER\txavi.developer-presentation.v3
+LOCALE\tko-KR
+PRESENTATION
+ENTRY\t<1..N>
+TRANSFORMATION_STATUS\t<AVAILABLE|UNAVAILABLE>
+ONE_LINE_SUMMARY_KO\t<value|->
+WORK_PERFORMED_KO\t<value|->
+RATIONALE_KO\t<value|->
+RESULT_AND_IMPACT_KO\t<value|->
+VERIFICATION_KO\t<value|->
+REMAINING_AND_NEXT_KO\t<value|->
+UNAVAILABLE_REASON\t<value|->
+END_PRESENTATION
+XAVI_STAGE9_DEVELOPER_PRESENTATIONS_END_V3
+TEMPLATE_END";
+
+/// Partial work reporting with an exact dedicated reporting entry.
+pub const STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V7: &str =
+    "XAVI_STAGE9_DEVELOPER_PRESENTATION_CONTRACT_V7
+LINE_ENDING\tLF
+TRAILING_NEWLINE\tFORBIDDEN
+TRAILING_BYTES\tFORBIDDEN
+PRESENTATION_BLOCK_COUNT\t1..N
+NULL\t-
+INPUT_FORMAT_IDENTIFIER\txavi.stage9-reporter-evidence.v7
+INPUT_ATTEMPT_CARDINALITY\tEXACTLY_ONE_PRESENTATION_PER_LOGICAL_ATTEMPT_AUTHORITY_OWNER
+INPUT_ENTRY_NUMBERS\tEXACTLY_1_THROUGH_N_IN_ORDER
+INPUT_FACT_FIELDS\tPURPOSE_SCOPE_CHANGE_REASONS_FINDINGS_CHECK_RESULTS_RETURN_AND_DECISIONS
+INPUT_DETAIL_BOUNDARY\tEXECUTION_INSTRUCTIONS_AND_PATCH_TEXT_REMAIN_IN_CANONICAL_REPORT_EVIDENCE
+VALUE\tUTF8_ONE_LINE_NO_TAB_NO_CONTROL_NO_NUL
+NON_NULL_VALUE\tNONBLANK_AND_NOT_-
+AVAILABLE\tSECTIONS=NON_NULL_VALUE\tUNAVAILABLE_REASON=-
+UNAVAILABLE\tSECTIONS=-\tUNAVAILABLE_REASON=NON_NULL_VALUE
+TEMPLATE_BEGIN
+XAVI_STAGE9_DEVELOPER_PRESENTATIONS_V3
+FORMAT_IDENTIFIER\txavi.developer-presentation.v3
+LOCALE\tko-KR
+PRESENTATION
+ENTRY\t<1..N>
+TRANSFORMATION_STATUS\t<AVAILABLE|UNAVAILABLE>
+ONE_LINE_SUMMARY_KO\t<value|->
+WORK_PERFORMED_KO\t<value|->
+RATIONALE_KO\t<value|->
+RESULT_AND_IMPACT_KO\t<value|->
+VERIFICATION_KO\t<value|->
+REMAINING_AND_NEXT_KO\t<value|->
+UNAVAILABLE_REASON\t<value|->
+END_PRESENTATION
+XAVI_STAGE9_DEVELOPER_PRESENTATIONS_END_V3
+TEMPLATE_END";
+
 /// Exact Stage 9 reporter declaration selected by one future reservation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Stage9ReporterContractVersion {
@@ -371,19 +441,33 @@ pub enum Stage9ReporterContractVersion {
     V4,
     /// Report reentry with an exact transition and selected artifact/verification basis.
     V5,
+    /// Explicit failed or unrun Stage 8 reporting; the compact return body is unchanged.
+    V6,
+    /// Explicit evidence-bound partial-work report without a Stage8 matrix.
+    V7,
 }
 
 impl Stage9ReporterContractVersion {
+    /// Version-bound file cutoff key; historical handoffs keep their exact field name.
+    #[must_use]
+    pub const fn cutoff_field(self) -> &'static str {
+        match self {
+            Self::V6 => "REPORT_STAGE8_CUTOFF_PREFIX_SHA256",
+            Self::V7 => "PARTIAL_REPORT_CUTOFF_PREFIX_SHA256",
+            _ => "ACCEPTED_STAGE8_CUTOFF_PREFIX_SHA256",
+        }
+    }
+
     /// Whether this version preserves exact logical-attempt authority ownership.
     #[must_use]
     pub const fn uses_authority_owner(self) -> bool {
-        matches!(self, Self::V2 | Self::V3 | Self::V4 | Self::V5)
+        matches!(self, Self::V2 | Self::V3 | Self::V4 | Self::V5 | Self::V6 | Self::V7)
     }
 
     /// Whether the return binds numbered entries to identities in its immutable input.
     #[must_use]
     pub const fn uses_compact_entries(self) -> bool {
-        matches!(self, Self::V3 | Self::V4 | Self::V5)
+        matches!(self, Self::V3 | Self::V4 | Self::V5 | Self::V6 | Self::V7)
     }
 }
 
@@ -433,7 +517,17 @@ pub enum Stage8CheckMatrixOutcome {
 }
 
 impl Stage8CheckMatrixOutcome {
-    /// Whether the reviewed active requirements permit reporting; never turns exclusions into PASS.
+    /// Binds product results to their explicit reporting decision without weakening legacy PASS.
+    #[must_use]
+    pub const fn accepts_report_judgment(self, kind: JudgmentKind, next: NextDecision) -> bool {
+        matches!((self, kind, next),
+            (Self::Pass | Self::RequiredSetSatisfied, JudgmentKind::AcceptedForReport,
+                NextDecision::Enter(CanonicalStage::ReportClose))
+            | (Self::Fail | Self::Unrun, JudgmentKind::AcceptedIncompleteForReport,
+                NextDecision::Enter(CanonicalStage::ReportClose)))
+    }
+
+    /// Whether all active requirements are satisfied; reporting also permits explicit FAIL/UNRUN acceptance.
     pub const fn requirements_satisfied(self) -> bool {
         matches!(self, Self::Pass | Self::RequiredSetSatisfied)
     }
@@ -619,6 +713,129 @@ pub struct CompleteDelegatedInjectionInput {
     pub stop_criteria: String,
 }
 
+/// Exact approved product authority, retained byte for byte in historical XDI1 payloads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovedDelegationAuthority {
+    /// Original approved authority field.
+    pub approved_scope: String,
+    /// Original approved authority field.
+    pub approval_evidence_record_id: String,
+    /// Original approved authority field.
+    pub orchestra_plan: String,
+    /// Original approved authority field.
+    pub orchestra_plan_revision: String,
+    /// Original approved authority field.
+    pub orchestra_plan_record_id: String,
+}
+
+/// Reporting authority cannot authorize product work, even when earlier approval exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DelegatedInjectionAuthority {
+    /// Existing product authority.
+    Approved(ApprovedDelegationAuthority),
+    /// Exact partial-report entry and original intake; optional approval is historical evidence.
+    ReportOnly {
+        /// Dedicated evidence-bound reporting judgment.
+        report_entry_record_id: String,
+        /// Actual admitted user request.
+        intake_record_id: String,
+        /// Real prior approval, when one exists.
+        approved: Option<ApprovedDelegationAuthority>,
+    },
+}
+impl DelegatedInjectionAuthority {
+    /// Returns real approved data only when it exists; this does not confer product rights.
+    #[must_use]
+    pub fn approved(&self) -> Option<&ApprovedDelegationAuthority> {
+        match self { Self::Approved(value) => Some(value), Self::ReportOnly { approved, .. } => approved.as_ref() }
+    }
+}
+
+/// Common instruction fields with an explicit authority kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelegatedInjectionData {
+    /// Harness-internal cycle identity.
+    pub cycle_id: String,
+    /// Stable semantic dispatch identity for idempotent retries.
+    pub dispatch_id: String,
+    /// Target delegated responsibility.
+    pub target_role: CanonicalRole,
+    /// Harness logical identity assigned to the delegated agent.
+    pub logical_agent_id: String,
+    /// Expected logical parent identity.
+    pub expected_logical_parent_id: String,
+    /// Expected actual runtime session identity.
+    pub expected_runtime_session_id: String,
+    /// Expected actual runtime turn identity.
+    pub expected_runtime_turn_id: String,
+    /// Exact purpose of this delegated attempt.
+    pub purpose: String,
+    /// Relevant context selected for the attempt.
+    pub relevant_context: String,
+    /// Concrete work information supplied to the role.
+    pub work_information: String,
+    /// Required output contract.
+    pub expected_output: String,
+    /// Explicit product approval or report-only authority.
+    pub authority: DelegatedInjectionAuthority,
+    /// Stage-specific concrete plan, fix list, corrected input, test input, or report input.
+    pub stage_work_input: String,
+    /// Clean-architecture constraints.
+    pub architecture_constraints: String,
+    /// Existing-structure preservation constraints.
+    pub existing_structure_constraints: String,
+    /// Attempt-specific cautions.
+    pub cautions: String,
+    /// Attempt-specific key information.
+    pub key_information: String,
+    /// Canonical record ID of the judgment that authorizes this dispatch.
+    pub previous_judgment_record_id: String,
+    /// Exact next decision made by that previous judgment.
+    pub previous_next_decision: NextDecision,
+    /// Stage 9 report-specific source and close-operation contract.
+    pub report_contract: ReportInjectionContract,
+    /// Exact success criteria for the delegated role.
+    pub success_criteria: String,
+    /// Exact stop/failure criteria for the delegated role.
+    pub stop_criteria: String,
+}
+
+impl From<CompleteDelegatedInjectionInput> for DelegatedInjectionData {
+    fn from(input: CompleteDelegatedInjectionInput) -> Self {
+        Self {
+            cycle_id: input.cycle_id,
+            dispatch_id: input.dispatch_id,
+            target_role: input.target_role,
+            logical_agent_id: input.logical_agent_id,
+            expected_logical_parent_id: input.expected_logical_parent_id,
+            expected_runtime_session_id: input.expected_runtime_session_id,
+            expected_runtime_turn_id: input.expected_runtime_turn_id,
+            purpose: input.purpose,
+            relevant_context: input.relevant_context,
+            work_information: input.work_information,
+            expected_output: input.expected_output,
+            stage_work_input: input.stage_work_input,
+            architecture_constraints: input.architecture_constraints,
+            existing_structure_constraints: input.existing_structure_constraints,
+            cautions: input.cautions,
+            key_information: input.key_information,
+            previous_judgment_record_id: input.previous_judgment_record_id,
+            previous_next_decision: input.previous_next_decision,
+            report_contract: input.report_contract,
+            success_criteria: input.success_criteria,
+            stop_criteria: input.stop_criteria,
+            authority: DelegatedInjectionAuthority::Approved(ApprovedDelegationAuthority {
+                approved_scope: input.approved_scope,
+                approval_evidence_record_id: input.approval_evidence_record_id,
+                orchestra_plan: input.orchestra_plan,
+                orchestra_plan_revision: input.orchestra_plan_revision,
+                orchestra_plan_record_id: input.orchestra_plan_record_id,
+            }),
+        }
+    }
+}
+
+
 /// Stage 9-only report injection requirements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReportInjectionContract {
@@ -785,7 +1002,7 @@ impl DelegatedPlanAuthority {
 pub struct CompleteDelegatedInjection {
     attempt: DelegatedAttempt,
     state_fingerprint: CycleStateFingerprint,
-    input: CompleteDelegatedInjectionInput,
+    input: DelegatedInjectionData,
     exact_prompt: Vec<u8>,
 }
 
@@ -800,12 +1017,12 @@ impl CompleteDelegatedInjection {
         state: CycleState,
         input: CompleteDelegatedInjectionInput,
     ) -> Result<Self, DelegationError> {
-        Self::new_with_prompt_version(state, input, DelegatedPromptVersion::FullEvidenceV1)
+        Self::new_with_prompt_version(state, input.into(), DelegatedPromptVersion::FullEvidenceV1)
     }
 
     fn new_with_prompt_version(
         state: CycleState,
-        input: CompleteDelegatedInjectionInput,
+        input: DelegatedInjectionData,
         prompt_version: DelegatedPromptVersion,
     ) -> Result<Self, DelegationError> {
         let attempt = DelegatedAttempt::from_active(state)?;
@@ -831,14 +1048,21 @@ impl CompleteDelegatedInjection {
     ) -> Result<Self, DelegationError> {
         Self::new_with_return_correlation_version(
             state,
-            input,
+            input.into(),
             DelegatedPromptVersion::RoleScopedV4,
         )
     }
 
+    /// Constructs an explicitly typed instruction, including report-only XDI2 authority.
+    /// # Errors
+    /// Rejects invalid authority, stage, identity, contract or blank required fields.
+    pub fn new_with_authority(state: CycleState, input: DelegatedInjectionData) -> Result<Self, DelegationError> {
+        Self::new_with_return_correlation_version(state, input, DelegatedPromptVersion::RoleScopedV4)
+    }
+
     fn new_with_return_correlation_version(
         state: CycleState,
-        mut input: CompleteDelegatedInjectionInput,
+        mut input: DelegatedInjectionData,
         prompt_version: DelegatedPromptVersion,
     ) -> Result<Self, DelegationError> {
         let attempt = DelegatedAttempt::from_active(state)?;
@@ -870,7 +1094,7 @@ impl CompleteDelegatedInjection {
         }
         let prompt_version = delegated_prompt_version(durable.exact_prompt())?;
         let mut rebuilt =
-            Self::new_with_return_correlation_version(state, input, prompt_version)?;
+            Self::new_with_return_correlation_version(state, input.into(), prompt_version)?;
         if durable.attempt != rebuilt.attempt
             || durable.state_fingerprint != rebuilt.state_fingerprint
             || durable.input != rebuilt.input
@@ -895,16 +1119,18 @@ impl CompleteDelegatedInjection {
         Ok(rebuilt)
     }
 
-    /// Restores an exact `XDI1` injection payload.
+    /// Restores an exact approved `XDI1` or report-only `XDI2` injection payload.
     ///
     /// # Errors
     ///
     /// Returns an error for malformed, truncated, noncanonical, or semantically invalid bytes.
     pub fn decode(bytes: &[u8]) -> Result<Self, DelegationError> {
         let mut reader = Reader::new(bytes, CodecKind::Injection);
-        if reader.take(INJECTION_MAGIC.len())? != INJECTION_MAGIC {
+        let magic = reader.take(INJECTION_MAGIC.len())?;
+        if magic != INJECTION_MAGIC && magic != b"XDI2" {
             return Err(DelegationError::InvalidInjectionEncoding);
         }
+        let report_only = magic == b"XDI2";
         let cycle_id = reader.string()?;
         let dispatch_id = reader.string()?;
         let stage = decode_stage(reader.u8()?)?;
@@ -920,11 +1146,16 @@ impl CompleteDelegatedInjection {
         let relevant_context = reader.string()?;
         let work_information = reader.string()?;
         let expected_output = reader.string()?;
-        let approved_scope = reader.string()?;
-        let approval_evidence_record_id = reader.string()?;
-        let orchestra_plan = reader.string()?;
-        let orchestra_plan_revision = reader.string()?;
-        let orchestra_plan_record_id = reader.string()?;
+        let authority = if report_only {
+            let report_entry_record_id = reader.string()?;
+            let intake_record_id = reader.string()?;
+            let approved = match reader.u8()? {
+                0 => None,
+                1 => Some(read_approved_authority(&mut reader)?),
+                _ => return Err(DelegationError::InvalidInjectionEncoding),
+            };
+            DelegatedInjectionAuthority::ReportOnly { report_entry_record_id, intake_record_id, approved }
+        } else { DelegatedInjectionAuthority::Approved(read_approved_authority(&mut reader)?) };
         let stage_work_input = reader.string()?;
         let architecture_constraints = reader.string()?;
         let existing_structure_constraints = reader.string()?;
@@ -941,7 +1172,7 @@ impl CompleteDelegatedInjection {
         }
 
         let attempt = DelegatedAttempt { stage, sequence };
-        let input = CompleteDelegatedInjectionInput {
+        let input = DelegatedInjectionData {
             cycle_id,
             dispatch_id,
             target_role,
@@ -953,11 +1184,7 @@ impl CompleteDelegatedInjection {
             relevant_context,
             work_information,
             expected_output,
-            approved_scope,
-            approval_evidence_record_id,
-            orchestra_plan,
-            orchestra_plan_revision,
-            orchestra_plan_record_id,
+            authority,
             stage_work_input,
             architecture_constraints,
             existing_structure_constraints,
@@ -987,11 +1214,14 @@ impl CompleteDelegatedInjection {
         Ok(Self { attempt, state_fingerprint, input, exact_prompt })
     }
 
-    /// Encodes the complete injection with the explicit `XDI1` codec.
+    /// Encodes approved authority as `XDI1` and report-only authority as `XDI2`.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         let mut output = Vec::new();
-        output.extend_from_slice(INJECTION_MAGIC);
+        output.extend_from_slice(match &self.input.authority {
+            DelegatedInjectionAuthority::Approved(_) => INJECTION_MAGIC,
+            DelegatedInjectionAuthority::ReportOnly { .. } => b"XDI2",
+        });
         put_string(&mut output, &self.input.cycle_id);
         put_string(&mut output, &self.input.dispatch_id);
         output.push(self.attempt.stage.number());
@@ -1007,11 +1237,17 @@ impl CompleteDelegatedInjection {
             &self.input.relevant_context,
             &self.input.work_information,
             &self.input.expected_output,
-            &self.input.approved_scope,
-            &self.input.approval_evidence_record_id,
-            &self.input.orchestra_plan,
-            &self.input.orchestra_plan_revision,
-            &self.input.orchestra_plan_record_id,
+        ] { put_string(&mut output, value); }
+        match &self.input.authority {
+            DelegatedInjectionAuthority::Approved(value) => write_approved_authority(&mut output, value),
+            DelegatedInjectionAuthority::ReportOnly { report_entry_record_id, intake_record_id, approved } => {
+                put_string(&mut output, report_entry_record_id);
+                put_string(&mut output, intake_record_id);
+                output.push(u8::from(approved.is_some()));
+                if let Some(value) = approved { write_approved_authority(&mut output, value); }
+            }
+        }
+        for value in [
             &self.input.stage_work_input,
             &self.input.architecture_constraints,
             &self.input.existing_structure_constraints,
@@ -1083,34 +1319,38 @@ impl CompleteDelegatedInjection {
         &self.input.expected_runtime_turn_id
     }
 
+    /// Returns the explicit authority kind; report-only is never a product approval.
+    #[must_use]
+    pub fn authority(&self) -> &DelegatedInjectionAuthority { &self.input.authority }
+
     /// Returns the exact user-approved scope carried by this injection.
     #[must_use]
-    pub fn approved_scope(&self) -> &str {
-        &self.input.approved_scope
+    pub fn approved_scope(&self) -> Option<&str> {
+        self.input.authority.approved().map(|value| value.approved_scope.as_str())
     }
 
     /// Returns the exact orchestra plan carried by this injection.
     #[must_use]
-    pub fn orchestra_plan(&self) -> &str {
-        &self.input.orchestra_plan
+    pub fn orchestra_plan(&self) -> Option<&str> {
+        self.input.authority.approved().map(|value| value.orchestra_plan.as_str())
     }
 
     /// Returns the exact orchestra-plan revision carried by this injection.
     #[must_use]
-    pub fn orchestra_plan_revision(&self) -> &str {
-        &self.input.orchestra_plan_revision
+    pub fn orchestra_plan_revision(&self) -> Option<&str> {
+        self.input.authority.approved().map(|value| value.orchestra_plan_revision.as_str())
     }
 
     /// Returns the approval evidence record ID.
     #[must_use]
-    pub fn approval_evidence_record_id(&self) -> &str {
-        &self.input.approval_evidence_record_id
+    pub fn approval_evidence_record_id(&self) -> Option<&str> {
+        self.input.authority.approved().map(|value| value.approval_evidence_record_id.as_str())
     }
 
     /// Returns the orchestra-plan record ID.
     #[must_use]
-    pub fn orchestra_plan_record_id(&self) -> &str {
-        &self.input.orchestra_plan_record_id
+    pub fn orchestra_plan_record_id(&self) -> Option<&str> {
+        self.input.authority.approved().map(|value| value.orchestra_plan_record_id.as_str())
     }
 
     /// Returns the previous judgment record ID.
@@ -1306,6 +1546,12 @@ impl CompleteDelegatedInjection {
         if self.declares_exact_correlated_output(STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V3) {
             return Some(Stage9ReporterContractVersion::V3);
         }
+        if self.declares_exact_correlated_output(STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V7) {
+            return Some(Stage9ReporterContractVersion::V7);
+        }
+        if self.declares_exact_correlated_output(STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V6) {
+            return Some(Stage9ReporterContractVersion::V6);
+        }
         if self.declares_exact_correlated_output(STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V5) {
             return Some(Stage9ReporterContractVersion::V5);
         }
@@ -1395,12 +1641,22 @@ impl CompleteDelegatedInjection {
 
     /// Returns the required direct source lineage in canonical order.
     #[must_use]
-    pub fn required_source_record_ids(&self) -> [&str; 3] {
-        [
-            self.approval_evidence_record_id(),
-            self.orchestra_plan_record_id(),
-            self.previous_judgment_record_id(),
-        ]
+    pub fn required_source_record_ids(&self) -> Vec<&str> {
+        let mut ids = Vec::new();
+        match self.authority() {
+            DelegatedInjectionAuthority::Approved(value) => {
+                ids.push(value.approval_evidence_record_id.as_str());
+                ids.push(value.orchestra_plan_record_id.as_str());
+            }
+            DelegatedInjectionAuthority::ReportOnly { report_entry_record_id, intake_record_id, approved } => {
+                ids.extend([report_entry_record_id.as_str(), intake_record_id.as_str()]);
+                if let Some(value) = approved {
+                    ids.extend([value.approval_evidence_record_id.as_str(), value.orchestra_plan_record_id.as_str()]);
+                }
+            }
+        }
+        if !ids.contains(&self.previous_judgment_record_id()) { ids.push(self.previous_judgment_record_id()); }
+        ids
     }
 }
 
@@ -2901,7 +3157,7 @@ pub enum DelegationError {
     InvalidApprovalAuthorityEncoding,
     /// Plan-authority bytes do not conform to canonical `XPA1`.
     InvalidPlanAuthorityEncoding,
-    /// The complete-injection bytes do not conform to `XDI1`.
+    /// The complete-injection bytes do not conform to the declared codec.
     InvalidInjectionEncoding,
     /// A selected-tool projection does not conform to `XDP1`.
     InvalidDispatchBoundaryEncoding,
@@ -2989,7 +3245,7 @@ impl fmt::Display for DelegationError {
                 formatter.write_str("invalid XPA1 delegated plan-authority encoding")
             }
             Self::InvalidInjectionEncoding => {
-                formatter.write_str("invalid XDI1 delegated injection encoding")
+                formatter.write_str("invalid delegated injection encoding")
             }
             Self::InvalidDispatchBoundaryEncoding => {
                 formatter.write_str("invalid XDP1 delegated tool-boundary encoding")
@@ -3069,9 +3325,45 @@ fn expected_role(stage: CanonicalStage) -> Option<CanonicalRole> {
     }
 }
 
+fn read_approved_authority(reader: &mut Reader<'_>) -> Result<ApprovedDelegationAuthority, DelegationError> {
+    Ok(ApprovedDelegationAuthority {
+        approved_scope: reader.string()?,
+        approval_evidence_record_id: reader.string()?,
+        orchestra_plan: reader.string()?,
+        orchestra_plan_revision: reader.string()?,
+        orchestra_plan_record_id: reader.string()?,
+    })
+}
+fn write_approved_authority(output: &mut Vec<u8>, value: &ApprovedDelegationAuthority) {
+    for field in [
+        value.approved_scope.as_str(),
+        value.approval_evidence_record_id.as_str(),
+        value.orchestra_plan.as_str(),
+        value.orchestra_plan_revision.as_str(),
+        value.orchestra_plan_record_id.as_str(),
+    ] { put_string(output, field); }
+}
+fn authority_prompt(prompt: &mut String, authority: &DelegatedInjectionAuthority, full: bool) {
+    if let DelegatedInjectionAuthority::ReportOnly { report_entry_record_id, intake_record_id, .. } = authority {
+        prompt_field(prompt, "authority.kind", "report_only");
+        prompt_field(prompt, "authority.report_entry_record_id", report_entry_record_id);
+        prompt_field(prompt, "authority.intake_record_id", intake_record_id);
+        prompt_field(prompt, "authority.allowed_work", "Read the frozen evidence, explain actual partial work, and return the report. No product edit, test, build, execution or Stage4-8 delegation.");
+    }
+    if let Some(value) = authority.approved() {
+        prompt_field(prompt, "approved_scope", &value.approved_scope);
+        if full {
+            prompt_field(prompt, "approval_evidence_record_id", &value.approval_evidence_record_id);
+            prompt_field(prompt, "orchestra_plan", &value.orchestra_plan);
+            prompt_field(prompt, "orchestra_plan_revision", &value.orchestra_plan_revision);
+            prompt_field(prompt, "orchestra_plan_record_id", &value.orchestra_plan_record_id);
+        }
+    }
+}
+
 fn validate_injection(
     attempt: DelegatedAttempt,
-    input: &CompleteDelegatedInjectionInput,
+    input: &DelegatedInjectionData,
 ) -> Result<(), DelegationError> {
     if input.target_role != attempt.expected_role() {
         return Err(DelegationError::TargetRoleMismatch);
@@ -3087,11 +3379,6 @@ fn validate_injection(
         ("relevant_context", input.relevant_context.as_str()),
         ("work_information", input.work_information.as_str()),
         ("expected_output", input.expected_output.as_str()),
-        ("approved_scope", input.approved_scope.as_str()),
-        ("approval_evidence_record_id", input.approval_evidence_record_id.as_str()),
-        ("orchestra_plan", input.orchestra_plan.as_str()),
-        ("orchestra_plan_revision", input.orchestra_plan_revision.as_str()),
-        ("orchestra_plan_record_id", input.orchestra_plan_record_id.as_str()),
         ("stage_work_input", input.stage_work_input.as_str()),
         ("architecture_constraints", input.architecture_constraints.as_str()),
         ("existing_structure_constraints", input.existing_structure_constraints.as_str()),
@@ -3102,6 +3389,26 @@ fn validate_injection(
         ("stop_criteria", input.stop_criteria.as_str()),
     ] {
         validate_text(field, value)?;
+    }
+    if let Some(approved) = input.authority.approved() {
+        for (field, value) in [
+            ("approved_scope", approved.approved_scope.as_str()),
+            ("approval_evidence_record_id", approved.approval_evidence_record_id.as_str()),
+            ("orchestra_plan", approved.orchestra_plan.as_str()),
+            ("orchestra_plan_revision", approved.orchestra_plan_revision.as_str()),
+            ("orchestra_plan_record_id", approved.orchestra_plan_record_id.as_str()),
+        ] { validate_text(field, value)?; }
+    }
+    if let DelegatedInjectionAuthority::ReportOnly { report_entry_record_id, intake_record_id, .. } = &input.authority {
+        validate_text("report_entry_record_id", report_entry_record_id)?;
+        validate_text("intake_record_id", intake_record_id)?;
+        if attempt.stage != CanonicalStage::ReportClose {
+            return Err(DelegationError::ReportContractMismatch);
+        }
+    }
+    if matches!(input.authority, DelegatedInjectionAuthority::ReportOnly { .. })
+        != input.expected_output.ends_with(STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V7) {
+        return Err(DelegationError::ReportContractMismatch);
     }
     match input.previous_next_decision {
         NextDecision::Enter(stage) if stage == attempt.stage => {}
@@ -3150,7 +3457,7 @@ fn validate_injection(
 fn delegated_return_correlation_line(
     attempt: DelegatedAttempt,
     state_fingerprint: CycleStateFingerprint,
-    input: &CompleteDelegatedInjectionInput,
+    input: &DelegatedInjectionData,
 ) -> String {
     let mut identity = Vec::new();
     for field in [
@@ -3225,7 +3532,7 @@ fn build_exact_prompt(
     version: DelegatedPromptVersion,
     attempt: DelegatedAttempt,
     state_fingerprint: CycleStateFingerprint,
-    input: &CompleteDelegatedInjectionInput,
+    input: &DelegatedInjectionData,
 ) -> Vec<u8> {
     match version {
         DelegatedPromptVersion::FullEvidenceV1 => build_full_evidence_prompt_v1(
@@ -3251,7 +3558,7 @@ fn build_legacy_stage7_exact_prompt(
     version: DelegatedPromptVersion,
     attempt: DelegatedAttempt,
     state_fingerprint: CycleStateFingerprint,
-    input: &CompleteDelegatedInjectionInput,
+    input: &DelegatedInjectionData,
 ) -> Option<Vec<u8>> {
     if attempt.stage != CanonicalStage::Correction {
         return None;
@@ -3276,7 +3583,7 @@ fn build_legacy_stage7_exact_prompt(
 fn build_full_evidence_prompt_v1(
     attempt: DelegatedAttempt,
     state_fingerprint: CycleStateFingerprint,
-    input: &CompleteDelegatedInjectionInput,
+    input: &DelegatedInjectionData,
     execution_boundary: &str,
 ) -> Vec<u8> {
     let mut prompt = String::from(DELEGATED_PROMPT_V1_PREFIX);
@@ -3299,11 +3606,7 @@ fn build_full_evidence_prompt_v1(
     prompt_field(&mut prompt, "relevant_context", &input.relevant_context);
     prompt_field(&mut prompt, "work_information", &input.work_information);
     prompt_field(&mut prompt, "expected_output", &input.expected_output);
-    prompt_field(&mut prompt, "approved_scope", &input.approved_scope);
-    prompt_field(&mut prompt, "approval_evidence_record_id", &input.approval_evidence_record_id);
-    prompt_field(&mut prompt, "orchestra_plan", &input.orchestra_plan);
-    prompt_field(&mut prompt, "orchestra_plan_revision", &input.orchestra_plan_revision);
-    prompt_field(&mut prompt, "orchestra_plan_record_id", &input.orchestra_plan_record_id);
+    authority_prompt(&mut prompt, &input.authority, true);
     prompt_field(&mut prompt, "stage_work_input", &input.stage_work_input);
     prompt_field(&mut prompt, "architecture_constraints", &input.architecture_constraints);
     prompt_field(
@@ -3367,7 +3670,7 @@ fn build_full_evidence_prompt_v1(
 fn build_role_scoped_prompt(
     version: DelegatedPromptVersion,
     attempt: DelegatedAttempt,
-    input: &CompleteDelegatedInjectionInput,
+    input: &DelegatedInjectionData,
     execution_boundary: &str,
 ) -> Vec<u8> {
     let (prefix, starter_root) = match version {
@@ -3389,7 +3692,7 @@ fn build_role_scoped_prompt(
     prompt_field(&mut prompt, "purpose", &input.purpose);
     prompt_field(&mut prompt, "stage_work_input", &input.stage_work_input);
     prompt_field(&mut prompt, "expected_output", &input.expected_output);
-    prompt_field(&mut prompt, "approved_scope", &input.approved_scope);
+    authority_prompt(&mut prompt, &input.authority, false);
     prompt_field(&mut prompt, "architecture_constraints", &input.architecture_constraints);
     prompt_field(&mut prompt, "cautions", &input.cautions);
     if let ReportInjectionContract::Required {

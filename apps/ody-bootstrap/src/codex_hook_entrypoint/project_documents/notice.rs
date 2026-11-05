@@ -45,11 +45,11 @@ impl CloseoutNotice {
 
     pub(in crate::codex_hook_entrypoint) fn acceptance(&self) -> String {
         let next = if self.complete {
-            "Project document closeout is complete; awaiting termination confirmation at the actual Stop."
+            "프로젝트 문서 마감이 완료됐으며 실제 Stop의 종료 확정을 기다립니다."
         } else {
-            "Project documents are being updated; after document closeout, termination will occur at the actual Stop."
+            "현재 프로젝트 문서를 업데이트하고 있으며, 문서 마감이 끝나면 실제 Stop에서 종료됩니다."
         };
-        format!("Termination request accepted. Product work stopped. {next}\n{}", self.label)
+        format!("종료 요청을 수락했습니다. 제품 작업을 중단했습니다. {next}\n{}", self.label)
     }
 }
 
@@ -121,7 +121,7 @@ pub(in crate::codex_hook_entrypoint) fn closeout_notice(
         .collect::<Vec<_>>();
     if files["ender.md"]["bytes"].as_u64().is_some_and(|bytes| bytes > MAX_ENTRY_BYTES as u64) {
         unavailable
-            .push("project/doc/ender.md: current contents exceed the 64 KiB hook delivery limit".into());
+            .push("project/doc/ender.md: 현재 본문이 훅 전달 한도 64 KiB를 초과합니다".into());
     }
     let complete = !superseded
         && current_head
@@ -129,19 +129,19 @@ pub(in crate::codex_hook_entrypoint) fn closeout_notice(
         && read_event(root, &completion_id(id, &files))?
             .is_some_and(|value| value["pending_id"] == id && value["documents"] == files);
     let detail = if superseded {
-        "Confirm closeout document handoff".to_owned()
+        "종료 문서 마감 인계 확인 필요".to_owned()
     } else if !unavailable.is_empty() {
-        format!("closeout incomplete · {}", unavailable.join("; "))
+        format!("종료 문서 마감 미완료 · {}", unavailable.join("; "))
     } else if !current_head {
-        "closeout documents need review · subsequent work records or ownership changed".to_owned()
+        "종료 문서 재검토 필요 · 이후 작업 기록 또는 소유자가 변경됨".to_owned()
     } else if complete && kind == "normal" {
-        "Document closeout complete · awaiting formal FinalClose execution".to_owned()
+        "종료 문서 마감 완료 · 정식 FinalClose 실행 대기".to_owned()
     } else if complete {
-        "Document closeout complete · awaiting termination confirmation at the actual Stop".to_owned()
+        "종료 문서 마감 완료 · 실제 Stop의 종료 확정 대기".to_owned()
     } else {
-        "document closeout in progress · review and completion confirmation required for current files".to_owned()
+        "종료 문서 마감 중 · 현재 파일의 검토·완료 확인 필요".to_owned()
     };
-    let label = format!("Product work stopped / {detail}");
+    let label = format!("제품 작업 중단됨 / {detail}");
     Ok(Some(CloseoutNotice {
         label,
         kind: kind.to_owned(),

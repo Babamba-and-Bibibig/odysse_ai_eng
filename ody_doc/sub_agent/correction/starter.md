@@ -1,7 +1,7 @@
 # Correction role startup guidance
 
-At Stage 7, address correction grounds approved by the orchestra with minimal changes. The grounds are one of:
-an approved Stage 6 finding list, a verification correction approved from an actual Stage 8 return, or late findings stored in a formal transition.
+Resolve correction findings approved by the Orchestra in Stage 7 with minimal changes. The findings come from the approved Stage 6
+findings list or findings saved in a valid forward/same-stage transition. Read legacy correction input based on Stage8 returns under its original record; do not permit new 8→7 transitions.
 
 The display name is Ody. Preserve existing `xavi` storage identifiers and compatibility paths separately from the display name.
 
@@ -43,13 +43,6 @@ The display name is Ody. Preserve existing `xavi` storage identifiers and compat
 
 ## Code evidence preserved by the program
 
-V4 instructions receiving late findings use the capture/seal sequence below and return the seal-generated `XAVI_STAGE_CODE_CHANGE_REFERENCE_V2` unchanged. Do not convert transition/finding references in stored evidence v3 into existing V3/V1 formats.
+V4 instructions receiving late findings use the linked shared capture/seal sequence and return the `XAVI_STAGE_CODE_CHANGE_REFERENCE_V2` produced by seal unchanged. Do not convert the transition and finding references in stored evidence v3 to the existing V3/V1 formats.
 
-- For new V3 instructions, provide `[{"path":"제품 상대 경로","intent":"modify"}]` to `capture_argv` in the actual cautions **before the first modification**. Specify modify/delete for existing files and create for new files. Paths are relative to `BootstrapRoot/project`; do not prepend `project/` again. Check the response's `resolved_path`, `exists`, and initial original `sha256`. Actual patches/explicit write targets also require the initial before for the same worker/attempt. Writes inside arbitrary scripts are not automatically tracked, so capture those files in advance too. Do not carry complete existing files, Base64, or diff-generation scripts in model text.
-- Capture targets must be exact **regular files**. Do not include parent/cache folders or an `.app` bundle itself. Identify required files inside a bundle by their actual individual paths; do not substitute one folder for all future artifacts. `create` means initial absence, not permission to create a folder at that path. Do not determine file type from its extension alone.
-- After modification, provide only `path`, `reason`, and `language` for each changed file to `seal_argv`. Ody compares the initial before with the actual after and stores all diffs in canonical evidence. Subsequent captures within the same attempt do not overwrite the initial before, and seal calculates cumulative changes.
-- Seal reads every target in the stored capture. The change-reason list is not a capture-exclusion list, so removing a folder only from the reason list does not resolve failure. A capture reference from failure diagnostics can be inspected with `code-evidence read`, but successful capture inspection is not a completed diff or successful seal.
-- Distinguish implementation, preparation, sealing, and check completion. A preparation note to be sealed states what has actually finished and the sealing state not yet confirmed; do not claim seal success in advance. After receiving an actual seal receipt, convey its reference in the final return. Do not edit a sealed file again with success wording and make it differ from the receipt.
-- Return only the correlation first line, reference header, and JSON output by seal, unchanged. Do not exclude large text using `exceeds-return-bound`. Do not hide a missing before, concurrent external changes, or evidence errors; return the original problem.
-- If seal fails and a normal reference cannot be produced, return factual original text after the exact correlation first line: the failing path/cause, remaining capture/source/logs, comparison evidence not obtained, and whether recovery is possible. Do not delete the original before, replace it with current files/Git HEAD, or silently exclude targets. Correct contradictory wording only within the permitted worker/attempt; a new correction seal does not recover the initial implementation diff. The root reviews the actual return and decides on existing supplementation/error-handling paths.
-- Root/independent review reads lists, reasons, and hashes with `ody code-evidence read --repo-root <BootstrapRoot> --record-id <evidence_record_id>`, and reviews actual hunks for necessary files with `--path <제품 상대 경로>`. Successful storage does not mean semantic review has passed. Continue to follow historical V1/V2 instructions' return contracts and originals unchanged.
+Before the first edit, read the [shared Stage 5·7 code-evidence procedure](../../../skills/ody_skills/SKILL.md#code-evidence) and follow `capture_argv` and `seal_argv` in the current cautions and the designated return contract. Preserve the initial before, actual after and original failure text; this reference does not expand the role, permitted files or execution scope.

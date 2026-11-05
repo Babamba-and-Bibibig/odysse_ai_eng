@@ -254,7 +254,7 @@ fn validate_change(
         if let Some(old) = required.iter().find(|c| c.id == check.id) {
             require(
                 old.acceptance == check.acceptance,
-                "changed acceptance conditions require full planning and user approval",
+                "changed acceptance conditions remain unperformed work for reporting and a separately started, approved cycle",
             )?;
             require(
                 !old.environment_sensitive || check.environment_sensitive,

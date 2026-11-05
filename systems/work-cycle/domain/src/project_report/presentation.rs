@@ -8,16 +8,16 @@ use super::{
     validate_text, validate_typed_attempt_stage_membership,
 };
 
-/// Whether a faithful English developer presentation is available.
+/// Whether a faithful Korean developer presentation is available.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeveloperPresentationTransformationStatus {
-    /// All six English sections are available alongside the untouched source evidence.
+    /// All six Korean sections are available alongside the untouched source evidence.
     Available,
-    /// Transformation failed closed, so no English section is exposed.
+    /// Transformation failed closed, so no Korean section is exposed.
     Unavailable,
 }
 
-/// A fixed English developer presentation kept separate from its raw source evidence.
+/// A fixed Korean developer presentation kept separate from its raw source evidence.
 ///
 /// This type preserves the supplied [`ReportEvidence`] values without translating, summarizing,
 /// normalizing, or reformatting their detail or reference. In particular, code, commands, paths,
@@ -30,7 +30,7 @@ pub enum DeveloperPresentationTransformationStatus {
 /// negation, and exclusion without inventing facts or causal relationships. Hidden internal
 /// reasoning is not part of this input/output contract. When the writer cannot meet that
 /// obligation, it must fail closed with [`DeveloperPresentationV1::unavailable`], which exposes no
-/// English sections.
+/// Korean sections.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeveloperPresentationV1 {
     transformation_status: DeveloperPresentationTransformationStatus,
@@ -51,14 +51,14 @@ impl DeveloperPresentationV1 {
     /// The stable versioned identifier for this presentation contract.
     pub const FORMAT_IDENTIFIER: &str = "xavi.developer-presentation.v1";
 
-    /// Creates an available English projection backed by nonempty raw source evidence.
+    /// Creates an available Korean projection backed by nonempty raw source evidence.
     ///
-    /// The six English section values are stored exactly as supplied. Their semantic fidelity is the
+    /// The six Korean section values are stored exactly as supplied. Their semantic fidelity is the
     /// writer obligation documented on [`DeveloperPresentationV1`].
     ///
     /// # Errors
     ///
-    /// Returns an error when source evidence is empty or any English section is blank or contains a
+    /// Returns an error when source evidence is empty or any Korean section is blank or contains a
     /// NUL byte.
     #[allow(clippy::too_many_arguments)]
     pub fn available(
@@ -104,7 +104,7 @@ impl DeveloperPresentationV1 {
 
     /// Creates a fail-closed presentation with raw evidence and an explicit reason.
     ///
-    /// All six English sections remain absent so a failed transformation cannot be presented as a
+    /// All six Korean sections remain absent so a failed transformation cannot be presented as a
     /// faithful projection.
     ///
     /// # Errors
@@ -137,7 +137,7 @@ impl DeveloperPresentationV1 {
         })
     }
 
-    /// Returns the fixed English locale.
+    /// Returns the fixed Korean locale.
     #[must_use]
     pub const fn locale(&self) -> &'static str {
         Self::LOCALE
@@ -149,7 +149,7 @@ impl DeveloperPresentationV1 {
         Self::FORMAT_IDENTIFIER
     }
 
-    /// Returns whether the English transformation is available.
+    /// Returns whether the Korean transformation is available.
     #[must_use]
     pub const fn transformation_status(&self) -> DeveloperPresentationTransformationStatus {
         self.transformation_status
@@ -161,43 +161,43 @@ impl DeveloperPresentationV1 {
         &self.source_evidence
     }
 
-    /// Returns the one-line English summary only for an available transformation.
+    /// Returns the one-line Korean summary only for an available transformation.
     #[must_use]
     pub fn one_line_summary_ko(&self) -> Option<&str> {
         self.one_line_summary_ko.as_deref()
     }
 
-    /// Returns the English work-performed section only for an available transformation.
+    /// Returns the Korean work-performed section only for an available transformation.
     #[must_use]
     pub fn work_performed_ko(&self) -> Option<&str> {
         self.work_performed_ko.as_deref()
     }
 
-    /// Returns the English rationale section only for an available transformation.
+    /// Returns the Korean rationale section only for an available transformation.
     #[must_use]
     pub fn rationale_ko(&self) -> Option<&str> {
         self.rationale_ko.as_deref()
     }
 
-    /// Returns the English result-and-impact section only for an available transformation.
+    /// Returns the Korean result-and-impact section only for an available transformation.
     #[must_use]
     pub fn result_and_impact_ko(&self) -> Option<&str> {
         self.result_and_impact_ko.as_deref()
     }
 
-    /// Returns the English verification section only for an available transformation.
+    /// Returns the Korean verification section only for an available transformation.
     #[must_use]
     pub fn verification_ko(&self) -> Option<&str> {
         self.verification_ko.as_deref()
     }
 
-    /// Returns the English remaining-and-next section only for an available transformation.
+    /// Returns the Korean remaining-and-next section only for an available transformation.
     #[must_use]
     pub fn remaining_and_next_ko(&self) -> Option<&str> {
         self.remaining_and_next_ko.as_deref()
     }
 
-    /// Returns all English sections in their stable presentation order.
+    /// Returns all Korean sections in their stable presentation order.
     ///
     /// The order is one-line summary, work performed, rationale, result and impact, verification,
     /// then remaining work and next action.
@@ -465,7 +465,7 @@ impl Stage9DeveloperPresentationSequenceV1 {
 pub enum Stage9DeveloperPresentationReturn {
     /// Historical V1/V2 output with explicit source identities.
     Full(Stage9DeveloperPresentationSequenceV1),
-    /// V3 output containing only ordered entry numbers and English explanations.
+    /// V3 output containing only ordered entry numbers and Korean explanations.
     Compact(Stage9CompactPresentationSequenceV3),
 }
 

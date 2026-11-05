@@ -62,24 +62,24 @@ pub(super) fn verification_review_wait(
     use ody_application::services::selective_verification::managed::{self, input_review};
     let denied = |reason: &str| CodexHookResponse::DenyPreTool { reason: reason.into() };
     if !state.attempt().is_some_and(|a| a.stage() == CanonicalStage::Verification) {
-        return Ok(denied("Waiting for Ody input review is allowed only for the original verification worker of the current Stage 8"));
+        return Ok(denied("Ody 입력 검토 대기는 현재 Stage 8의 원래 검증 담당에게만 허용됩니다"));
     }
     let Some(view) = current_child(input, records, state)? else {
-        return Ok(denied("Ody input review wait: cannot identify the original session/turn/worker of the current injection"));
+        return Ok(denied("Ody 입력 검토 대기: 현재 주입의 원래 session/turn/담당을 확인할 수 없습니다"));
     };
     let Some(injection) = view.injection().filter(|i| managed::is_managed(i.stage_work_input())) else {
-        return Ok(denied("Waiting for Ody input review requires a current Stage 8 instruction using per-check execution records"));
+        return Ok(denied("Ody 입력 검토 대기는 검사별 실행 기록을 사용하는 현재 Stage 8 지시가 필요합니다"));
     };
     Ok(match input_review::worker_wait_state(injection, records)? {
         input_review::WorkerWaitState::AwaitingReview => CodexHookResponse::Continue,
         input_review::WorkerWaitState::Reviewed => denied(
-            "Ody input review has already finished. Read verification review-inputs for the original injection without waiting for another notice. Preserve existing reservations and completed results; only unreserved checks may continue under the existing execution authority"),
+            "Ody 입력 검토가 이미 끝났습니다. 통지를 다시 기다리지 말고 원래 주입의 verification review-inputs를 읽으세요. 기존 예약·완료 결과는 유지하며 미예약 검사만 기존 실행권 안에서 계속할 수 있습니다"),
         input_review::WorkerWaitState::ChangeRequired => denied(
-            "Ody input review finished as change-required. Read review-inputs for the original injection, preserve the actual results, and return through the plan revision path without waiting or executing further work"),
+            "Ody 입력 검토가 change-required로 끝났습니다. 대기나 추가 실행 대신 원래 주입의 review-inputs를 읽고 실제 결과를 보존해 현재 역할의 보완 또는 미수행 요구를 포함한 보고 검토로 반환하세요"),
         input_review::WorkerWaitState::Sealed => denied(
-            "Ody verification results are already sealed. Read and return the existing results; waiting for input review does not resume execution"),
+            "Ody 검사 결과가 이미 봉인됐습니다. 입력 검토 대기로 실행을 재개하지 말고 기존 결과를 조회해 반환하세요"),
         input_review::WorkerWaitState::Returned => denied(
-            "The original Ody verification instruction has already returned. An input review notice or wait does not authorize resuming execution"),
+            "Ody 원래 검증 지시는 이미 반환됐습니다. 입력 검토 통지나 대기는 실행 재개 권한이 아닙니다"),
     })
 }
 
@@ -92,7 +92,7 @@ pub(super) fn managed_execution_gate(input: &CodexHookInput, snapshot: &Canonica
             && !ody_project_system::codex_hook::workspace_scope::managed_read_only(input, bootstrap_root)
         {
             return Ok(Some(CodexHookResponse::DenyPreTool {
-                reason: "This Stage 8 uses per-check execution records. Run checks with the injected verification run command; for redelivery or uncertain completion, query the existing run with verification status.".into(),
+                reason: "이 Stage 8은 검사별 실행 기록을 사용합니다. 검사는 주입된 verification run 명령으로 실행하고, 재전달·불명확한 종료는 verification status로 기존 실행을 조회하세요.".into(),
             }));
         }
     }
@@ -202,7 +202,7 @@ pub(super) fn pre(
                 .cloned().collect::<Vec<_>>();
             if !missing.is_empty() {
                 return Ok(Some(code_capture_denial(&format!(
-                    "Actual edit targets without a first before for the current actor and attempt: {}. ProjectRoot={}",
+                    "현재 담당·시도에 최초 원본이 없는 실제 편집 대상: {}. ProjectRoot={}",
                     missing.join(", "), project_root.display(),
                 ))));
             }
@@ -211,22 +211,22 @@ pub(super) fn pre(
     };
     let stage = state.attempt().map_or(0, |attempt| attempt.stage().number());
     let explanation = match reason {
-        "WrongActor" => "Only the current formal execution actor may perform this program operation",
-        "StageDisallowsProductEffect" => "This program operation is not permitted in the current stage",
-        _ => "Current work authorization conditions are not satisfied",
+        "WrongActor" => "이 프로그램 작업은 현재 정식 실행 담당만 수행할 수 있습니다",
+        "StageDisallowsProductEffect" => "현재 단계에서는 이 프로그램 작업을 허용하지 않습니다",
+        _ => "현재 작업 권한 조건이 맞지 않습니다",
     };
     let actor_name = match actor {
-        ProductEffectActor::CurrentRoot => "Orchestrator",
-        ProductEffectActor::CurrentDelegate => "Current actor",
-        ProductEffectActor::NonCurrent => "Requester whose current authority is unconfirmed",
+        ProductEffectActor::CurrentRoot => "오케스트라",
+        ProductEffectActor::CurrentDelegate => "현재 담당",
+        ProductEffectActor::NonCurrent => "현재 권한이 확인되지 않은 요청 주체",
     };
     let work = effects.iter().map(|effect| match effect {
-        ProductEffect::BuildOrRun => "Build/run",
-        ProductEffect::Verification => "Project verification",
-        ProductEffect::DirectWrite => "File modification",
+        ProductEffect::BuildOrRun => "빌드·실행",
+        ProductEffect::Verification => "프로젝트 검사",
+        ProductEffect::DirectWrite => "파일 수정",
     }).collect::<Vec<_>>().join(", ");
     let mut notice = format!(
-        "[Ody · job cycle mode] Execution denied: {explanation}. Current stage: {stage}, requester: {actor_name}, operation: {work}. Diagnostic: {reason}. Read currently permitted operations to identify the formal actor and next action."
+        "[Ody · 작업싸이클 모드] 실행 거부: {explanation}. 현재 단계: {stage}, 요청 주체: {actor_name}, 작업: {work}. 진단: {reason}. 현재 허용 작업 조회에서 정식 담당과 다음 행동을 확인하세요."
     );
     if input.bash_pre_tool().is_some() {
         notice.push_str(&format!(" {}.", input.shell_working_directory_notice()));
@@ -235,7 +235,7 @@ pub(super) fn pre(
 }
 
 fn code_capture_denial(reason: &str) -> CodexHookResponse {
-    let notice = format!("[Ody · code-change evidence] Denied before editing: {reason}. Supply the actual ProjectRoot-relative path and intent(modify/create/delete) to the injected code-evidence capture, verify the successful first before, then perform the same edit. Do not reconstruct a lost original from the current file or HEAD.");
+    let notice = format!("[Ody · 코드 변경 근거] 편집 전 거부: {reason}. 주입된 code-evidence capture에 실제 ProjectRoot-relative path와 intent(modify/create/delete)를 제공하고 성공한 첫 before를 확인한 뒤 같은 편집을 수행하세요. 이미 잃은 원본은 현재 파일이나 HEAD로 복원하지 마세요.");
     CodexHookResponse::DenyPreTool { reason: notice.clone() }.with_notice(notice)
 }
 

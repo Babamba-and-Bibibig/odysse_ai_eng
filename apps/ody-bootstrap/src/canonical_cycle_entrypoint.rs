@@ -33,12 +33,12 @@ use ody_domain::canonical_close::{
     Stage9PublicationBinding, Stage9PublicationOutcomeEvidenceV1, Stage9PublicationOutcomeV1,
     Stage10ReportAccessObservationV1,
 };
-use ody_domain::canonical_control::{PlanAuthorityLink, RecoveryAuthority};
+use ody_domain::canonical_control::{PlanAuthorityLink, RecoveryAuthority, UserIngressKind};
 use ody_domain::canonical_cycle::{
     CanonicalStage, CycleState, CycleStateView, JudgmentKind, NextDecision, WaitReason,
 };
 use ody_domain::canonical_delegation::{
-    CompleteDelegatedInjection, CompleteDelegatedInjectionInput, DelegatedApprovalAuthority,
+    CompleteDelegatedInjection, DelegatedApprovalAuthority,
     DelegatedAttempt, DelegatedPlanAuthority, ReportInjectionContract,
     STORED_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT, STAGE_REVIEW_FINDING_SET_OUTPUT_CONTRACT,
     STAGE8_CHECK_MATRIX_OUTPUT_CONTRACT, STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT,
@@ -66,6 +66,7 @@ mod initial_review;
 pub(crate) mod omission_report;
 mod runtime_recovery;
 mod stage_transition;
+mod partial_report;
 use delegation_recovery::delegation_recovery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +90,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         return Err("missing cycle command".into());
     };
     match command.as_str() {
+        "partial-report" if !args.iter().any(|arg| arg == "--input-json") => partial_report::prepare(&args[1..]),
         "transition" if !args.iter().any(|arg| arg == "--input-json") => stage_transition::prepare(&args[1..]),
         "status" => status(&args[1..]),
         "context" => {
@@ -98,6 +100,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
                 inspect(&args[1..], print_context)
             }
         }
+        "failure-review" => crate::operational_failure_entrypoint::run(&args[1..]),
         "verify" => inspect(&args[1..], print_verification),
         "summary" => inspect(&args[1..], crate::cycle_summary::print),
         "prompt" => prompt(&args[1..]),
@@ -113,6 +116,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         | "omission-report"
         | "delegation-recovery"
         | "recovery"
+        | "partial-report"
         | "transition"
         | "report-close"
         | "stage9-close"
@@ -127,10 +131,19 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
 
 /// Reject known invalid submissions before consuming their protected execution authority.
 pub(crate) fn validate_protected_input(args: &[String], input: &[u8]) -> CliResult<()> {
+    if args.first().is_some_and(|command| command == "partial-report") {
+        partial_report::preflight(&args[1..], input)?;
+    }
     if args.first().is_some_and(|command| command == "transition") {
         stage_transition::preflight(&args[1..], input)?;
     } else if args.first().is_some_and(|command| command == "plan") {
         prepare_plan_append(&args[1..], input.to_vec())?;
+    } else if args.first().is_some_and(|command| command == "approve" || command == "correct") {
+        if !input.is_empty() {
+            return Err("job cycle approval/correction requires empty stdin".into());
+        }
+        let decision = if args[0] == "approve" { PlanDecision::Approval } else { PlanDecision::Correction };
+        prepare_plan_decision(&args[1..], decision)?;
     } else if args.first().is_some_and(|command| command == "dispatch-review") {
         // Share the execution decoder without consulting state or starting an effect.
         ody_application::services::delegated_lifecycle_service::initial_review::InitialReviewInput::decode(input)?;
@@ -172,6 +185,7 @@ pub(crate) fn run_protected(
     stage_transition::reconcile_before_operation(operation_args)?;
     match command.as_str() {
         "transition" => stage_transition::submit(operation_args, exact_input),
+        "partial-report" => partial_report::submit(operation_args, exact_input),
         "plan" => append_plan_with_input(operation_args, exact_input),
         "judge" => append_judgment_with_input(operation_args, exact_input),
         "clarify" => {
@@ -878,6 +892,22 @@ fn append_plan_decision(
     args: &[String],
     decision: PlanDecision,
 ) -> CliResult<ProtectedMutationOutcome> {
+    let (database, cycle_id, source, link) = prepare_plan_decision(args, decision)?;
+    let control = open_control(&database)?;
+    let appended = match decision {
+        PlanDecision::Approval => control.resume_approval(&cycle_id, source, &link)?,
+        PlanDecision::Correction => control.resume_correction(&cycle_id, source, &link)?,
+    };
+    let receipt = appended.receipt();
+    print_receipt(&cycle_id, receipt);
+    Ok(ProtectedMutationOutcome::from_receipt(receipt))
+}
+
+/// Same read-only preparation at preflight and immediately before the service append.
+fn prepare_plan_decision(
+    args: &[String],
+    decision: PlanDecision,
+) -> CliResult<(String, String, CanonicalSourceEnvelope, PlanAuthorityLink)> {
     let options = CliOptions::parse(args)?;
     options.ensure_only(&["db", "cycle-id", "record-id", "revision", "approved-scope"])?;
     let database = options.required_non_blank("db")?;
@@ -885,82 +915,43 @@ fn append_plan_decision(
     let record_id = options.required_non_blank("record-id")?;
     let revision = options.required_non_blank("revision")?;
     let approved_scope = options.required_non_blank("approved-scope")?;
-
-    let evidence = open_evidence(database)?;
-    let records = evidence.read_cycle(cycle_id)?;
+    let kind = match decision {
+        PlanDecision::Approval => CanonicalSourceKind::UserApproval,
+        PlanDecision::Correction => CanonicalSourceKind::UserBoundary,
+    };
+    let records = open_read_only_evidence(database)?.read_cycle(cycle_id)?;
     let (_, order, _) = mutation_state(&records, record_id)?;
     let prefix = &records[..order];
-    if let Some(existing) =
-        records.get(order).filter(|record| record.source().record_id() == record_id)
-    {
-        let source = nondelegated_replay_source(
-            existing,
-            record_id,
-            cycle_id,
-            CanonicalStage::UserApproval,
-            CanonicalRole::User,
-            match decision {
-                PlanDecision::Approval => CanonicalSourceKind::UserApproval,
-                PlanDecision::Correction => CanonicalSourceKind::UserBoundary,
-            },
-            existing.source().payload().to_vec(),
-        )?;
-        let link = PlanAuthorityLink::new(record_id, revision, approved_scope)?;
-        let control = open_control(database)?;
-        let appended = match decision {
-            PlanDecision::Approval => control.resume_approval(cycle_id, source, &link)?,
-            PlanDecision::Correction => control.resume_correction(cycle_id, source, &link)?,
+    let source = if let Some(existing) = records.get(order) {
+        nondelegated_replay_source(existing, record_id, cycle_id,
+            CanonicalStage::UserApproval, CanonicalRole::User, kind,
+            existing.source().payload().to_vec())?
+    } else {
+        let pending = resolve_settled_control_suffix(prefix)?.semantic_subject();
+        if pending.action().is_some()
+            || pending.source().stage() != CanonicalStage::UserApproval
+            || pending.source().role() != CanonicalRole::User
+            || pending.source().kind() != CanonicalSourceKind::UserBoundary
+        {
+            return Err("job cycle approval requires an actual pending user prompt".into());
+        }
+        let [wait_id, plan_id] = pending.source().related_source_record_ids() else {
+            return Err("pending user prompt must identify its wait judgment and plan".into());
         };
-        let receipt = appended.receipt();
-        print_receipt(cycle_id, receipt);
-        return Ok(ProtectedMutationOutcome::from_receipt(receipt));
-    }
-    let pending = resolve_settled_control_suffix(prefix)?.semantic_subject();
-    if pending.action().is_some()
-        || pending.source().stage() != CanonicalStage::UserApproval
-        || pending.source().role() != CanonicalRole::User
-        || pending.source().kind() != CanonicalSourceKind::UserBoundary
-    {
-        return Err("cycle approval requires an actual pending user prompt".into());
-    }
-    let [wait_id, plan_id] = pending.source().related_source_record_ids() else {
-        return Err("pending user prompt must identify its wait judgment and plan".into());
+        source(record_id, cycle_id, CanonicalStage::UserApproval, CanonicalRole::User, kind,
+            pending.source().captured_at().to_owned(), pending.source().runtime().clone(),
+            vec![wait_id.clone(), plan_id.clone(), pending.source().record_id().to_owned()],
+            pending.source().payload().to_vec())?
     };
-    let previous = prefix
-        .iter()
-        .find(|record| record.source().record_id() == wait_id)
-        .ok_or("cycle approval requires its durable Stage 2 wait judgment")?;
-    let plan = prefix
-        .iter()
-        .find(|record| record.source().record_id() == plan_id)
-        .ok_or("cycle approval requires its durable orchestra plan")?;
-    let source = source(
-        record_id,
-        cycle_id,
-        CanonicalStage::UserApproval,
-        CanonicalRole::User,
-        match decision {
-            PlanDecision::Approval => CanonicalSourceKind::UserApproval,
-            PlanDecision::Correction => CanonicalSourceKind::UserBoundary,
-        },
-        pending.source().captured_at().to_owned(),
-        pending.source().runtime().clone(),
-        vec![
-            previous.source().record_id().to_owned(),
-            plan.source().record_id().to_owned(),
-            pending.source().record_id().to_owned(),
-        ],
-        pending.source().payload().to_vec(),
-    )?;
-    let link = PlanAuthorityLink::new(plan.source().record_id(), revision, approved_scope)?;
-    let control = open_control(database)?;
-    let appended = match decision {
-        PlanDecision::Approval => control.resume_approval(cycle_id, source, &link)?,
-        PlanDecision::Correction => control.resume_correction(cycle_id, source, &link)?,
+    let plan_id = source.related_source_record_ids().get(1)
+        .ok_or("job cycle approval requires its durable orchestra plan")?;
+    let link = PlanAuthorityLink::new(plan_id, revision, approved_scope)?;
+    let ingress = match decision {
+        PlanDecision::Approval => UserIngressKind::Approval,
+        PlanDecision::Correction => UserIngressKind::Correction,
     };
-    let receipt = appended.receipt();
-    print_receipt(cycle_id, receipt);
-    Ok(ProtectedMutationOutcome::from_receipt(receipt))
+    ControlBoundaryService::validate_plan_decision_from_snapshot(cycle_id, &source, ingress, &link, &records)?;
+    Ok((database.to_owned(), cycle_id.to_owned(), source, link))
 }
 
 
@@ -1017,28 +1008,51 @@ fn reserve_dispatch_with(
     let purpose = options.required_non_blank("purpose")?;
     let authority = open_control(database)?.recovery_authority(cycle_id)?;
     let turn_id = durable_root_turn(prefix, &authority)?;
-    let plan_record = prefix
-        .iter()
-        .rev()
-        .find(|record| record.source().kind() == CanonicalSourceKind::OrchestraPlan)
-        .ok_or("cycle dispatch requires a durable orchestra plan")?;
-    let plan = DelegatedPlanAuthority::decode(plan_record.source().payload())?;
-    let approval_record = prefix
-        .iter()
-        .rev()
-        .find(|record| record.source().kind() == CanonicalSourceKind::UserApproval)
-        .ok_or("cycle dispatch requires durable user approval")?;
-    let approval = approval_authority(approval_record)?;
+    let partial_basis = if attempt.stage() == CanonicalStage::ReportClose {
+        let basis = ody_application::services::stage_transition::report_verification_basis(prefix)?;
+        if ody_application::services::partial_report::is_record(basis) {
+            Some((basis, ody_application::services::partial_report::decode(basis.source())?))
+        } else { None }
+    } else { None };
+    let injection_authority = if let Some((basis, data)) = &partial_basis {
+        ody_domain::canonical_delegation::DelegatedInjectionAuthority::ReportOnly {
+            report_entry_record_id: basis.source().record_id().into(), intake_record_id: data.intake.record_id.clone(),
+            approved: ody_application::services::partial_report::approved_authority(data, prefix)?,
+        }
+    } else {
+        let plan_record = prefix.iter().rev().find(|r| r.source().kind() == CanonicalSourceKind::OrchestraPlan)
+            .ok_or("job cycle dispatch requires a durable orchestra plan")?;
+        let plan = DelegatedPlanAuthority::decode(plan_record.source().payload())?;
+        let approval_record = prefix.iter().rev().find(|r| r.source().kind() == CanonicalSourceKind::UserApproval)
+            .ok_or("job cycle dispatch requires durable user approval")?;
+        let approval = approval_authority(approval_record)?;
+        ody_domain::canonical_delegation::DelegatedInjectionAuthority::Approved(
+            ody_domain::canonical_delegation::ApprovedDelegationAuthority {
+                approved_scope: approval.approved_scope().into(), approval_evidence_record_id: approval_record.source().record_id().into(),
+                orchestra_plan: plan.orchestra_plan().into(), orchestra_plan_revision: plan.orchestra_plan_revision().into(),
+                orchestra_plan_record_id: plan_record.source().record_id().into(),
+            })
+    };
     let previous = prefix
         .iter()
         .rev()
         .find(|record| matches!(record.action(), Some(PersistedCycleAction::Judgment(_))))
-        .ok_or("cycle dispatch requires a previous judgment")?;
+        .ok_or("job cycle dispatch requires a previous judgment")?;
     let Some(PersistedCycleAction::Judgment(previous_action)) = previous.action() else {
-        return Err("cycle dispatch requires a durable previous judgment".into());
+        return Err("job cycle dispatch requires a durable previous judgment".into());
     };
-    let reporter_contract_version = (attempt.stage() == CanonicalStage::ReportClose)
-        .then_some(if prefix.iter().any(ody_application::services::stage_transition::is_record) { Stage9ReporterContractVersion::V5 } else { Stage9ReporterContractVersion::V4 });
+    let reporter_basis = (attempt.stage() == CanonicalStage::ReportClose)
+        .then(|| ody_application::services::stage_transition::report_verification_basis(prefix))
+        .transpose()?;
+    let reporter_contract_version = reporter_basis.map(|basis| {
+        if partial_basis.is_some() { Stage9ReporterContractVersion::V7 }
+        else if matches!(basis.action(), Some(PersistedCycleAction::Judgment(action))
+            if action.kind() == JudgmentKind::AcceptedIncompleteForReport) {
+            Stage9ReporterContractVersion::V6
+        } else if prefix.iter().any(ody_application::services::stage_transition::is_record) {
+            Stage9ReporterContractVersion::V5
+        } else { Stage9ReporterContractVersion::V4 }
+    });
     let mut reporter_handoff = None;
     let caller_stage_work_input = if attempt.stage() == CanonicalStage::ReportClose {
         let project_roots = crate::project_context::resolve_project_roots(
@@ -1051,7 +1065,7 @@ fn reserve_dispatch_with(
         if authority.repository_root() != project_text {
             return Err("report repository root differs from durable cycle authority".into());
         }
-        let stage8_cutoff_record = ody_application::services::stage_transition::report_verification_basis(prefix)?;
+        let stage8_cutoff_record = reporter_basis.ok_or("Stage 9 reporter dispatch lacks its selected reporting basis")?;
         let stage8_cutoff = stored_anchor(database, cycle_id, stage8_cutoff_record)?;
         let selected_version = reporter_contract_version
             .ok_or("Stage 9 reporter dispatch lacks its selected contract version")?;
@@ -1076,9 +1090,9 @@ fn reserve_dispatch_with(
         stage_work_input
     } else {
         let stage_work_input = String::from_utf8(read_work_input()?)
-            .map_err(|_| "cycle dispatch stdin must be exact UTF-8 work input")?;
+            .map_err(|_| "job cycle dispatch stdin must be exact UTF-8 work input")?;
         if stage_work_input.trim().is_empty() {
-            return Err("cycle dispatch stdin must not be blank".into());
+            return Err("job cycle dispatch stdin must not be blank".into());
         }
         stage_work_input
     };
@@ -1237,7 +1251,7 @@ fn reserve_dispatch_with(
             "MANAGED V2 evidence declarations authorize reading exact files; only the official runner writes its execution outputs. They do not authorize delegate mkdir, redirect, Add File, or product preparation outside the runner."
         } else { VERIFICATION_EVIDENCE_PATH_CONTRACT };
         let preparation_contract = if managed {
-            "The runner creates its declared runtime directories and captures outputs. Read the work input's prerequisite artifacts, responsible role/stage, completion evidence and host requirements before running. Product preparation must already be completed by an authorized Implementation/Correction role, or be an explicitly reviewed part of the complete registered check. Never register preparation alone as a quality PASS. If prerequisites are missing, preserve UNRUN and the concrete missing condition for root review and Stage 7 correction; do not manufacture a failed check to obtain correction authority."
+            "The runner creates its declared runtime directories and captures outputs. Read the work input's prerequisite artifacts, responsible role/stage, completion evidence and host requirements before running. Product preparation must already be completed by an authorized Implementation/Correction role, or be an explicitly reviewed part of the complete registered check. Never register preparation alone as a quality PASS. If prerequisites are missing, preserve UNRUN and the concrete missing condition for root review and reporting; Stage 8 must not perform earlier-stage product work; do not manufacture a failed check to obtain correction authority."
         } else {
             "Create the declared TMPDIR before the first command and preserve the caller's explicit runtime_paths environment. The current verification worker may prepare the exact current attempt's declared tmp/runtime directories and parents of declared evidence files. Only create new files in verification_evidence_files; preserve raw bytes with direct capture and never overwrite existing evidence."
         };
@@ -1313,7 +1327,7 @@ fn reserve_dispatch_with(
         Stop only withdrawn new effects, preserve already-started calls and actual results, and continue permitted independent work. \
         Interrupt request, turn interruption, process cancellation and final return are separate facts; \
         do not restart a returned assignment or manufacture cancellation. Only root records the meaning of a user withdrawal.");
-    let injection_input = CompleteDelegatedInjectionInput {
+    let injection_input = ody_domain::canonical_delegation::DelegatedInjectionData {
         cycle_id: cycle_id.to_owned(),
         dispatch_id: dispatch_id.to_owned(),
         target_role: attempt.expected_role(),
@@ -1322,14 +1336,10 @@ fn reserve_dispatch_with(
         expected_runtime_session_id: authority.runtime_session_id().to_owned(),
         expected_runtime_turn_id: turn_id.to_owned(),
         purpose: purpose.to_owned(),
-        relevant_context: "approved plan and current durable evidence".to_owned(),
+        relevant_context: "current durable evidence and the explicitly selected instruction authority".to_owned(),
         work_information,
         expected_output: expected_output.to_owned(),
-        approved_scope: approval.approved_scope().to_owned(),
-        approval_evidence_record_id: approval_record.source().record_id().to_owned(),
-        orchestra_plan: plan.orchestra_plan().to_owned(),
-        orchestra_plan_revision: plan.orchestra_plan_revision().to_owned(),
-        orchestra_plan_record_id: plan_record.source().record_id().to_owned(),
+        authority: injection_authority,
         stage_work_input,
         architecture_constraints: "dependencies point inward".to_owned(),
         existing_structure_constraints: "reuse the canonical SQLite v1 store".to_owned(),
@@ -1351,7 +1361,7 @@ fn reserve_dispatch_with(
         ),
     };
     let injection =
-        CompleteDelegatedInjection::new_with_return_correlation(state, injection_input)?;
+        CompleteDelegatedInjection::new_with_authority(state, injection_input)?;
     if let Some(selected_version) = reporter_contract_version {
         let handoff = reporter_handoff
             .as_ref()
@@ -1397,7 +1407,7 @@ fn stored_dispatch_injection(
     stored: &CanonicalSourceEnvelope,
 ) -> CliResult<CompleteDelegatedInjection> {
     if stored.kind() != CanonicalSourceKind::InjectionBundle {
-        return Err("cycle dispatch replay selected a non-injection source".into());
+        return Err("job cycle dispatch replay selected a non-injection source".into());
     }
     Ok(CompleteDelegatedInjection::decode(stored.payload())?)
 }
@@ -1683,6 +1693,12 @@ const fn stage9_reporter_declaration(
         }
         Stage9ReporterContractVersion::V5 => {
             ("xavi.stage9-reporter-evidence.v5", ody_domain::canonical_delegation::STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V5)
+        }
+        Stage9ReporterContractVersion::V7 => {
+            ("xavi.stage9-reporter-evidence.v7", ody_domain::canonical_delegation::STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V7)
+        }
+        Stage9ReporterContractVersion::V6 => {
+            ("xavi.stage9-reporter-evidence.v6", ody_domain::canonical_delegation::STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V6)
         }
     }
 }
@@ -2689,7 +2705,7 @@ pub(crate) fn durable_root_turn<'a>(
                 .flatten()
             })
         })
-        .ok_or_else(|| "cycle mutation requires one durable actual root turn".into())
+        .ok_or_else(|| "job cycle mutation requires one durable actual root turn".into())
 }
 
 fn known(field: &'static str, value: &str) -> CliResult<ProvenanceRef> {
@@ -2729,6 +2745,8 @@ fn judgment(value: &str, active_stage: CanonicalStage) -> CliResult<(JudgmentKin
         "accepted-for-test" => {
             Ok((JudgmentKind::AcceptedForTest, NextDecision::Enter(CanonicalStage::Verification)))
         }
+        "accepted-incomplete-for-report" => Ok((JudgmentKind::AcceptedIncompleteForReport,
+            NextDecision::Enter(CanonicalStage::ReportClose))),
         "accepted-for-report" => {
             Ok((JudgmentKind::AcceptedForReport, NextDecision::Enter(CanonicalStage::ReportClose)))
         }
@@ -2760,7 +2778,7 @@ fn judgment(value: &str, active_stage: CanonicalStage) -> CliResult<(JudgmentKin
         "failed" => Ok((JudgmentKind::Failed, NextDecision::RemainBlocked)),
         "blocked" => Ok((JudgmentKind::Blocked, NextDecision::RemainBlocked)),
         "incomplete" => Ok((JudgmentKind::Incomplete, NextDecision::RemainBlocked)),
-        _ => Err(format!("unsupported cycle judgment kind: {value:?}").into()),
+        _ => Err(format!("unsupported job cycle judgment kind: {value:?}").into()),
     }
 }
 
@@ -2819,13 +2837,13 @@ fn validate_exact_plan_input(
     revision: &str,
 ) -> CliResult<DelegatedPlanAuthority> {
     if raw_plan.len() != expected_byte_length {
-        return Err("cycle plan stdin byte length does not match --plan-byte-length".into());
+        return Err("job cycle plan stdin byte length does not match --plan-byte-length".into());
     }
     if Sha256Digest::of_payload(&raw_plan).to_string() != expected_sha256 {
-        return Err("cycle plan stdin SHA-256 does not match --plan-sha256".into());
+        return Err("job cycle plan stdin SHA-256 does not match --plan-sha256".into());
     }
     let plan_text = String::from_utf8(raw_plan)
-        .map_err(|_| "cycle plan stdin must be exact UTF-8 plan text")?;
+        .map_err(|_| "job cycle plan stdin must be exact UTF-8 plan text")?;
     Ok(DelegatedPlanAuthority::new(plan_text, revision)?)
 }
 
@@ -2880,13 +2898,13 @@ fn require_exact_cycle_database(
     if !matches!(components.next(), Some(Component::Normal(value)) if value.to_str() == Some(cycle_id))
         || components.next().is_some()
     {
-        return Err("logical cycle identity is not one safe path component".into());
+        return Err("logical job cycle identity is not one safe path component".into());
     }
     let expected_bootstrap_database =
         bootstrap_root.join(".xavi/cycles").join(cycle_id).join("canonical.sqlite3");
     for (label, path) in [
         ("supplied canonical database", supplied_database),
-        ("repository cycle database", expected_bootstrap_database.as_path()),
+        ("repository job cycle database", expected_bootstrap_database.as_path()),
     ] {
         let metadata = std::fs::symlink_metadata(path)?;
         if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {

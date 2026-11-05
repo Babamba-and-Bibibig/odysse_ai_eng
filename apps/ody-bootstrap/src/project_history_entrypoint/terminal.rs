@@ -508,12 +508,12 @@ fn read_final_close(
             if action.kind() == JudgmentKind::UserTerminated
     );
     let failure_terminated = matches!(stored.action(), Some(PersistedCycleAction::Judgment(action))
-        if action.kind() == JudgmentKind::FailureTerminated);
+        if matches!(action.kind(), JudgmentKind::FailureTerminated | JudgmentKind::OperationalFailureTerminated));
     let (final_text, basis) = if failure_terminated {
         let failed = CloseLifecycleService::new(
             CanonicalEvidenceStoreFactory::new().open_read_only(canonical_database)?,
         )
-        .validate_exact_failure_termination_final_close(logical_cycle_id)?;
+        .validate_exact_any_failure_termination_final_close(logical_cycle_id)?;
         (
             failed.user_summary_input().to_owned(),
             FinalCloseBasis::FailureTerminated { reason: failed.reason().to_owned() },

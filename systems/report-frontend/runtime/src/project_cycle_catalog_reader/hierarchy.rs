@@ -5,6 +5,7 @@ use std::fs;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
+use ody_application::ports::canonical_evidence_store::StoredCanonicalSource;
 use ody_application::ports::cycle_catalog_reader::{CycleCatalogReadResult, Stage9ReportReader};
 use ody_application::ports::project_history_store::ProjectHistoryReader;
 use ody_application::services::canonical_evidence_service::CanonicalPrefixReadService;
@@ -53,6 +54,7 @@ pub struct FrozenStage9ReporterInput {
 }
 
 
+
 impl FrozenStage9ReporterInput {
     /// Binds one serialized reporter handoff to its selected version and exact format.
     ///
@@ -81,10 +83,22 @@ impl FrozenStage9ReporterInput {
         {
             return Err(integrity("Stage 9 reporter input version and format identifier differ"));
         }
+        if reporter_contract_version == Stage9ReporterContractVersion::V6 {
+            validate_incomplete_report_packet(&encoded)?;
+        }
+        if reporter_contract_version == Stage9ReporterContractVersion::V7 { validate_partial_report_packet(&encoded)?; }
         let stage1_through_stage8_token_intervals = encoded
             .get("stage1_through_stage8_token_intervals")
             .map(token_interval_codec::decode)
             .transpose()?;
+        if stage1_through_stage8_token_intervals.as_ref().is_some_and(|intervals|
+            intervals.intervals().last().is_some_and(|interval|
+                (interval.cutoff_judgment() == JudgmentKind::AcceptedIncompleteForReport)
+                    != (reporter_contract_version == Stage9ReporterContractVersion::V6)
+                || (interval.cutoff_judgment() == JudgmentKind::PartialWorkForReport)
+                    != (reporter_contract_version == Stage9ReporterContractVersion::V7))) {
+            return Err(integrity("token reporting judgment differs from the input version"));
+        }
         let requires_inner_binding = reporter_contract_version.uses_authority_owner()
             || stage1_through_stage8_token_intervals.is_some();
         let (triggering_logical_cycle_id, pre_reporter_anchor) = if requires_inner_binding {
@@ -151,7 +165,7 @@ impl FrozenStage9ReporterInput {
                 Stage9DeveloperPresentationReturn::Full(sequence),
             ) => return Ok(sequence),
             (
-                Stage9ReporterContractVersion::V3 | Stage9ReporterContractVersion::V4 | Stage9ReporterContractVersion::V5,
+                Stage9ReporterContractVersion::V3 | Stage9ReporterContractVersion::V4 | Stage9ReporterContractVersion::V5 | Stage9ReporterContractVersion::V6 | Stage9ReporterContractVersion::V7,
                 Stage9DeveloperPresentationReturn::Compact(sequence),
             ) => sequence,
             _ => return Err(integrity("reporter return differs from the frozen input version")),
@@ -231,6 +245,60 @@ impl FrozenStage9ReporterInput {
     }
 }
 
+pub(super) fn partial_report_binding(entry: &StoredCanonicalSource) -> CycleCatalogReadResult<serde_json::Value> {
+    let data = ody_application::services::partial_report::decode(entry.source()).map_err(integrity)?;
+    Ok(serde_json::json!({"entry":ody_application::services::stage_transition::SourceRef::of(entry), "data":data}))
+}
+fn validate_partial_report_packet(packet: &serde_json::Value) -> CycleCatalogReadResult<()> {
+    let data: ody_application::services::partial_report::PartialReport = serde_json::from_value(packet["partial_report"]["data"].clone())
+        .map_err(|e|integrity(format!("partial-report data absent or invalid: {e}")))?;
+    ody_application::services::partial_report::validate_shape(&data).map_err(integrity)?;
+    let entry: ody_application::services::stage_transition::SourceRef = serde_json::from_value(packet["partial_report"]["entry"].clone())
+        .map_err(|e|integrity(format!("partial-report entry absent or invalid: {e}")))?;
+    let boundary = &packet["pre_reporter_boundary"]["canonical"];
+    if packet["triggering_logical_cycle_id"] != data.cycle || boundary["record_id"] != entry.record_id
+        || boundary["cycle_order"] != entry.order || boundary["envelope_hash"] != entry.envelope_sha256
+        || data.head.order.checked_add(1) != Some(entry.order) {
+        return Err(integrity("partial-report entry differs from the frozen cutoff"));
+    }
+    let attempts = packet["attempts"].as_array().ok_or_else(||integrity("partial-report attempts absent"))?;
+    let matching = attempts.iter().flat_map(|a|a["orchestra_decisions"].as_array().into_iter().flatten().map(move |d|(a,d)))
+        .filter(|(_,d)|d["source_reference"]["record_id"] == entry.record_id).collect::<Vec<_>>();
+    let [(attempt, decision)] = matching.as_slice() else { return Err(integrity("partial-report entry has no unique actual decision")); };
+    if attempt["stage"] != data.from_stage || attempt["attempt_sequence"] != data.from_attempt
+        || decision["kind"] != "PartialWorkForReport"
+        || decision["source_reference"]["payload_hash"] != entry.payload_sha256
+        || decision["next"] != "Enter(ReportClose)" || decision["source_reference"]["record_order"] != entry.order {
+        return Err(integrity("partial-report attempt/decision identity changed"));
+    }
+    Ok(())
+}
+
+// V6 reuses the existing exact attempt/decision/matrix data instead of duplicating a result field.
+fn validate_incomplete_report_packet(packet: &serde_json::Value) -> CycleCatalogReadResult<()> {
+    let boundary = &packet["pre_reporter_boundary"]["canonical"];
+    let id = boundary["record_id"].as_str().ok_or_else(|| integrity("V6 report cutoff absent"))?;
+    let order = boundary["cycle_order"].as_u64().ok_or_else(|| integrity("V6 report cutoff order absent"))?;
+    let attempts = packet["attempts"].as_array().ok_or_else(|| integrity("V6 report attempts absent"))?;
+    let mut matches = 0;
+    for attempt in attempts {
+        if attempt["stage"].as_u64() != Some(8) { continue; }
+        let Some(decisions) = attempt["orchestra_decisions"].as_array() else { continue; };
+        for decision in decisions {
+            if decision["source_reference"]["record_id"].as_str() != Some(id) { continue; }
+            if decision["source_reference"]["record_order"].as_u64() != Some(order)
+                || decision["kind"] != "AcceptedIncompleteForReport"
+                || decision["next"] != "Enter(ReportClose)"
+                || !matches!(attempt["stage8_check_matrix"]["outcome"].as_str(), Some("fail" | "unrun")) {
+                return Err(integrity("V6 report cutoff does not bind a failed or unrun Stage 8 matrix"));
+            }
+            matches += 1;
+        }
+    }
+    if matches != 1 { return Err(integrity("V6 report requires one exact Stage 8 reporting decision")); }
+    Ok(())
+}
+
 fn validate_token_interval_binding(
     intervals: &OperationalTokenExecutionIntervals,
     triggering_cycle_id: &str,
@@ -241,7 +309,7 @@ fn validate_token_interval_binding(
         .last()
         .ok_or_else(|| integrity("Stage 9 token intervals are empty"))?;
     if intervals.logical_cycle_id() != triggering_cycle_id
-        || final_interval.cutoff_judgment() != JudgmentKind::AcceptedForReport
+        || !final_interval.cutoff_judgment().is_reporting_basis()
         || final_interval.cutoff_anchor() != pre_reporter_anchor
     {
         return Err(integrity(
@@ -260,6 +328,8 @@ pub(super) const fn reporter_input_format_identifier(
         Stage9ReporterContractVersion::V3 => STAGE9_REPORTER_INPUT_FORMAT_V3,
         Stage9ReporterContractVersion::V4 => STAGE9_REPORTER_INPUT_FORMAT_V4,
         Stage9ReporterContractVersion::V5 => "xavi.stage9-reporter-evidence.v5",
+        Stage9ReporterContractVersion::V6 => "xavi.stage9-reporter-evidence.v6",
+        Stage9ReporterContractVersion::V7 => "xavi.stage9-reporter-evidence.v7",
     }
 }
 
@@ -272,6 +342,8 @@ pub(super) const fn reporter_contract_version_wire_value(
         Stage9ReporterContractVersion::V3 => "v3",
         Stage9ReporterContractVersion::V4 => "v4",
         Stage9ReporterContractVersion::V5 => "v5",
+        Stage9ReporterContractVersion::V6 => "v6",
+        Stage9ReporterContractVersion::V7 => "v7",
     }
 }
 
@@ -341,7 +413,7 @@ impl ProjectDevelopmentReportReader {
     /// as separate fields. It does not render or publish a report.
     ///
     /// # Errors
-    /// Returns an integrity error unless the supplied cutoff is the exact accepted Stage 8 judgment
+    /// Returns an integrity error unless the cutoff is the exact selected reporting judgment
     /// that entered Stage 9 and every visible segment can be projected from immutable evidence.
     pub fn freeze_stage9_reporter_input(
         &self,
@@ -353,7 +425,12 @@ impl ProjectDevelopmentReportReader {
         let project_history_cutoff = history_cutoff(&lifecycle)?;
         require_triggering_cycle_membership(&lifecycle, triggering_cycle_id)?;
         let draft = self.cycles.read_exact_draft(triggering_cycle_id)?;
-        validate_stage9_reporter_boundary(&draft, canonical_cutoff)?;
+        validate_stage9_reporter_boundary(&draft, canonical_cutoff, reporter_contract_version)?;
+        let partial = if reporter_contract_version == Stage9ReporterContractVersion::V7 {
+            let entry = draft.snapshot.records().iter().find(|r|r.source().record_id() == canonical_cutoff.record_id())
+                .ok_or_else(|| integrity("partial-report cutoff absent"))?;
+            Some(partial_report_binding(entry)?)
+        } else { None };
         let drafts = BTreeMap::from([(draft.cycle_id.clone(), draft)]);
         let attempts = assembly::first_class_reporter_attempts(
             &drafts,
@@ -367,12 +444,13 @@ impl ProjectDevelopmentReportReader {
                 "Stage 9 reporter input contains no Stage 1 through Stage 8 attempts",
             ));
         }
-        encode_stage9_reporter_input(
+        encode_stage9_reporter_input_inner(
             triggering_cycle_id,
             canonical_cutoff,
             project_history_cutoff,
             reporter_contract_version,
             &attempts,
+            partial,
         )
     }
 
@@ -521,7 +599,7 @@ fn validate_stored_reporter_handoff(
         }
         let accepted_stage8_cutoff = required_handoff_field(
             stored_reporter_handoff,
-            "ACCEPTED_STAGE8_CUTOFF_PREFIX_SHA256",
+            reporter_contract_version.cutoff_field(),
         )?;
         if frozen
             .pre_reporter_anchor()
@@ -610,6 +688,7 @@ impl Stage9ReportReader for ProjectDevelopmentReportReader {
                 frozen_reporter_input.pre_reporter_anchor().ok_or_else(|| {
                     integrity("stored Stage 9 reporter input lacks its accepted Stage 8 boundary")
                 })?,
+                reporter_contract_version,
             )?;
         }
         let developer_presentations =
@@ -780,6 +859,7 @@ fn validate_canonical_boundary(
 fn validate_stage9_reporter_boundary(
     draft: &CycleProjectionDraft,
     cutoff: &CanonicalAnchorV1,
+    reporter_contract_version: Stage9ReporterContractVersion,
 ) -> CycleCatalogReadResult<()> {
     let order = positive(cutoff.cycle_order(), "Stage 8 reporter-input cutoff order")?;
     let record = draft
@@ -788,10 +868,17 @@ fn validate_stage9_reporter_boundary(
         .iter()
         .find(|record| record.order() == order)
         .ok_or_else(|| integrity("Stage 8 reporter-input cutoff record is absent"))?;
+    if reporter_contract_version == Stage9ReporterContractVersion::V7 {
+        if !ody_application::services::partial_report::is_record(record) || exact_anchor(draft, order)? != *cutoff {
+            return Err(integrity("partial-report cutoff differs from its exact entry"));
+        }
+        ody_application::services::partial_report::decode(record.source()).map_err(integrity)?;
+        return Ok(());
+    }
     let accepted_for_report = matches!(
         record.action(),
         Some(PersistedCycleAction::Judgment(action))
-            if action.kind() == JudgmentKind::AcceptedForReport
+            if action.kind().is_report_acceptance()
                 && action.next() == NextDecision::Enter(CanonicalStage::ReportClose)
     );
     if record.source().stage() != CanonicalStage::Verification
@@ -802,6 +889,11 @@ fn validate_stage9_reporter_boundary(
             "Stage 9 reporter input cutoff must be the exact accepted Stage 8 judgment",
         ));
     }
+    if matches!(record.action(), Some(PersistedCycleAction::Judgment(action))
+        if action.kind() == JudgmentKind::AcceptedIncompleteForReport)
+        != (reporter_contract_version == Stage9ReporterContractVersion::V6) {
+        return Err(integrity("Stage 8 report acceptance differs from the requested input version"));
+    }
     if exact_anchor(draft, order)? != *cutoff {
         return Err(integrity(
             "Stage 9 reporter input cutoff anchor differs from canonical evidence",
@@ -810,21 +902,6 @@ fn validate_stage9_reporter_boundary(
     Ok(())
 }
 
-fn encode_stage9_reporter_input(
-    triggering_cycle_id: &str,
-    canonical_cutoff: &CanonicalAnchorV1,
-    history_cutoff: ProjectHistoryReportCutoff,
-    reporter_contract_version: Stage9ReporterContractVersion,
-    attempts: &[projection::Stage9ReporterAttemptEvidence],
-) -> CycleCatalogReadResult<FrozenStage9ReporterInput> {
-    encode_stage9_reporter_input_inner(
-        triggering_cycle_id,
-        canonical_cutoff,
-        history_cutoff,
-        reporter_contract_version,
-        attempts,
-    )
-}
 
 fn encode_stage9_reporter_input_inner(
     triggering_cycle_id: &str,
@@ -832,6 +909,7 @@ fn encode_stage9_reporter_input_inner(
     history_cutoff: ProjectHistoryReportCutoff,
     reporter_contract_version: Stage9ReporterContractVersion,
     attempts: &[projection::Stage9ReporterAttemptEvidence],
+    partial_report: Option<serde_json::Value>,
 ) -> CycleCatalogReadResult<FrozenStage9ReporterInput> {
     let mut keys = BTreeSet::new();
     let mut source_record_ids = BTreeSet::new();
@@ -864,7 +942,7 @@ fn encode_stage9_reporter_input_inner(
             if reporter_contract_version.uses_compact_entries() {
                 compact_reporter_attempt(&mut value, index + 1);
             }
-            if matches!(reporter_contract_version, Stage9ReporterContractVersion::V4 | Stage9ReporterContractVersion::V5) {
+            if matches!(reporter_contract_version, Stage9ReporterContractVersion::V4 | Stage9ReporterContractVersion::V5 | Stage9ReporterContractVersion::V6 | Stage9ReporterContractVersion::V7) {
                 compact_reporter_narrative(&mut value);
             }
             value
@@ -891,6 +969,7 @@ fn encode_stage9_reporter_input_inner(
         },
         "attempts": attempts,
     });
+    if let Some(partial) = partial_report { packet["partial_report"] = partial; }
     if reporter_contract_version.uses_compact_entries() {
         // Reading aids use the already validated identities; the lists retain binding authority.
         packet["entry_count"] = serde_json::json!(keys.len());

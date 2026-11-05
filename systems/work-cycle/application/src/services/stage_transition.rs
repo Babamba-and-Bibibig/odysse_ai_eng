@@ -226,7 +226,7 @@ fn accepted(row: &StoredCanonicalSource) -> bool {
     matches!(row.action(), Some(PersistedCycleAction::Judgment(a)) if matches!(a.kind(),
         JudgmentKind::AcceptedForCodegen | JudgmentKind::AcceptedForReview |
         JudgmentKind::AcceptedFixList | JudgmentKind::AcceptedForTest |
-        JudgmentKind::AcceptedForReport))
+        JudgmentKind::AcceptedForReport | JudgmentKind::AcceptedIncompleteForReport))
 }
 
 fn prerequisites(target: u8) -> &'static [u8] {
@@ -311,15 +311,10 @@ fn build(
     state: CycleState,
     request: Request,
     view: Option<&DurableDelegatedLifecycleView>,
+    next_state: CycleState,
 ) -> Result<Transition> {
-    let target = stage(request.target)?;
-    let transition = state
-        .apply_judgment(
-            JudgmentKind::StageTransitionReviewed,
-            &request.reason,
-            NextDecision::Enter(target),
-        )
-        .map_err(|e| e.to_string())?;
+    require(!rows.iter().any(super::partial_report::is_record),
+        "partial-report authority permits report followup/RetryReport only; it cannot reopen product stages")?;
     assignment(&request, view)?;
     // Reviewing changed inputs stops the old attempt; only an explicit stored revision
     // may retain the approval for a new Stage 8 attempt.
@@ -465,8 +460,7 @@ fn build(
         cycle: approval.source().cycle_id().into(),
         from_stage: from.stage().number(),
         from_attempt: from.sequence().get(),
-        next_attempt: transition
-            .next_state()
+        next_attempt: next_state
             .attempt()
             .ok_or("target attempt absent")?
             .sequence()
@@ -549,7 +543,7 @@ fn validate(
     };
     validate_source(state, record.source(), action)?;
     require(
-        data == build(rows, state, data.request.clone(), view)?,
+        data == build(rows, state, data.request.clone(), view, action.replay_transition(state).map_err(|e| e.to_string())?.next_state())?,
         "transition references, selection or inherited restrictions changed",
     )?;
     require(record.source().runtime() == &author(rows)?, "transition actor is not the current root")
@@ -597,7 +591,9 @@ pub fn append(
         "transition head or current root changed; refresh the preparation",
     )?;
     let view = view(rows, state)?;
-    let data = build(rows, state, request, view.as_ref())?;
+    let next_state = state.apply_judgment(JudgmentKind::StageTransitionReviewed,
+        &request.reason, NextDecision::Enter(stage(request.target)?)).map_err(|e| e.to_string())?.next_state();
+    let data = build(rows, state, request, view.as_ref(), next_state)?;
     let payload = serde_json::to_vec(&data).map_err(|e| e.to_string())?;
     let id = record_id.to_owned();
     let source = CanonicalSourceEnvelope::new(
@@ -649,7 +645,7 @@ pub fn describe(rows: &[StoredCanonicalSource], state: CycleState) -> Result<Val
     let candidates = [2, 4, 5, 6, 7, 8, 9]
         .into_iter()
         .filter(|number| {
-            settled
+            settled && !rows.iter().any(super::partial_report::is_record)
                 && state
                     .apply_judgment(
                         JudgmentKind::StageTransitionReviewed,
@@ -682,7 +678,7 @@ pub fn describe(rows: &[StoredCanonicalSource], state: CycleState) -> Result<Val
             "requires_review_or_late_findings":*target == 7,
             "requires_new_plan_and_approval":*target == 2,
         })).collect::<Vec<_>>(),
-        "authority_note":"Structural destinations require an explicit scope, dependency and current-return review; this preparation grants no execution authority.",
+        "authority_note":"Structural destinations are forward or same-stage only. They still require actual approval, dependency and current-return review; preparation grants no execution authority. Earlier-stage work and changed goals must be reported as unperformed; a new cycle requires the user's real Start.",
         "current_assignment_settled": settled,
         "current_return": match &current_view {
             Some(DurableDelegatedLifecycleView::ResultReceivedUnjudged(result)) => Some(result.return_record_id()),
@@ -696,18 +692,27 @@ pub fn describe(rows: &[StoredCanonicalSource], state: CycleState) -> Result<Val
             "current": if approval.is_some() { revision::latest_revision(rows)?.map(|(reference, revision)|
                 json!({"reference":reference,"definition":revision.definition,"coverage":revision::coverage(&revision)})) } else {None},
             "request_fields":["definition","changes:[{check_id,reason}]","exclusions:[{check_id,selector,user_input_record_id,reason,limitation}]","scope_reason"],
-            "note":"Use a reviewed target 8 scoped-work/preparation transition, or target 7 when preparation must change first, to store a narrow definition revision. The next Stage 8 uses a fresh v3 request with definition_revision set to that transition record ID. Whole exclusions remain UNRUN; new goals, architecture or acceptance require target 2/full-replan and Stage 3 approval."},
-        "request_shape": {"target": 7, "change_kind": "scoped-work", "reason": "",
-            "basis": [], "current_assignment_review": null, "retained_artifacts": [],
+            "note":"A reviewed same-stage target 8 scoped-work/preparation transition may store a narrow definition revision without changing goals or acceptance. Product/fixture edits and earlier-stage preparation are unperformed work for reporting. The fresh Stage 8 uses v3 with definition_revision set to the stored transition. Whole exclusions remain UNRUN; no earlier-stage transition or automatic new cycle is authorized."},
+        "request_shape": {"target": candidates.first().copied(), "change_kind": "scoped-work", "reason": "explicit current-role reason",
+            "basis": ["actual input or return record_id"], "current_assignment_review": null, "retained_artifacts": [],
             "affected_dependencies": [], "remaining_work": [], "findings": []},
+        "nested_field_examples": {
+            "current_assignment_review": {"record_id":"actual current return record_id","reason":"what was reviewed"},
+            "retained_artifacts":[{"record_id":"actual accepted judgment record_id","reason":"why it remains valid"}],
+            "affected_dependencies":[{"record_id":"actual affected source record_id","reason":"what changed"}],
+            "remaining_work":[{"stage":state.attempt().map(|a| a.stage().number()),"work":"remaining work in this role"}],
+            "findings":[{"id":"stable finding id","detail":"actual issue within the destination role"}]
+        },
     }))
 }
 
 /// Performs the append's complete semantic check before consuming protected admission.
 pub fn preflight(rows: &[StoredCanonicalSource], state: CycleState, bytes: &[u8]) -> Result<()> {
-    let request = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let request: Request = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let next_state = state.apply_judgment(JudgmentKind::StageTransitionReviewed,
+        &request.reason, NextDecision::Enter(stage(request.target)?)).map_err(|e| e.to_string())?.next_state();
     let current = view(rows, state)?;
-    build(rows, state, request, current.as_ref()).map(|_| ())
+    build(rows, state, request, current.as_ref(), next_state).map(|_| ())
 }
 
 /// Returns the transition that activated the current attempt, through later control rows.
@@ -730,11 +735,11 @@ pub fn reviews_return(record: &StoredCanonicalSource, id: &str) -> bool {
         })
 }
 
-/// Resolves the accepted verification selected by the current report activation.
+/// Resolves the accepted verification or explicit partial-work basis of report activation.
 pub fn report_verification_basis(rows: &[StoredCanonicalSource]) -> Result<&StoredCanonicalSource> {
     let activation = rows.iter().rev().find(|r| matches!(r.action(),
         Some(PersistedCycleAction::Judgment(action)) if action.next() == NextDecision::Enter(CanonicalStage::ReportClose)
-            && matches!(action.kind(), JudgmentKind::AcceptedForReport | JudgmentKind::StageTransitionReviewed)))
+            && matches!(action.kind(), JudgmentKind::AcceptedForReport | JudgmentKind::AcceptedIncompleteForReport | JudgmentKind::StageTransitionReviewed | JudgmentKind::PartialWorkForReport)))
         .ok_or("report has no activation judgment")?;
     if is_record(activation) {
         let data = decode(activation.source())?;

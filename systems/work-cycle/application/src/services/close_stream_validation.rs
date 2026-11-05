@@ -28,14 +28,14 @@ use crate::services::canonical_evidence_service::{
 };
 use crate::services::control_boundary_service::current_formal_root_record_is_exact;
 
-pub(crate) const EXACT_USER_TERMINATION_MARKER_VALUE: &str = "job_cycle end)";
-const FORMAL_CYCLE_START_MARKER: &str = "job_cycle start)";
+pub(crate) const EXACT_USER_TERMINATION_MARKER_VALUE: &str = "1작업싸이클 종료)";
+const FORMAL_CYCLE_START_MARKER: &str = "1작업싸이클 시작)";
 
 /// The exact marker may have surrounding prose, but conflicting control markers
 /// must remain invalid at both ingress and durable replay.
 pub(crate) fn is_user_termination_prompt(prompt: &str) -> bool {
     prompt.contains(EXACT_USER_TERMINATION_MARKER_VALUE)
-        && ![FORMAL_CYCLE_START_MARKER, "job_cycle continue)", "job_cycle restart)"]
+        && ![FORMAL_CYCLE_START_MARKER, "1작업싸이클 계속)", "1작업싸이클 복구)"]
             .iter()
             .any(|marker| prompt.contains(marker))
 }
@@ -444,7 +444,7 @@ pub(crate) fn derive_user_termination_summary(
     if characters.next().is_some() {
         concise.push('…');
     }
-    Ok(format!("Job cycle ended: {concise} (ended unfinished at the user’s request)"))
+    Ok(format!("작업싸이클을 종료했습니다: {concise} (사용자 요청으로 미완료 종료)"))
 }
 
 /// Validates one not-yet-appended Stage 10 presentation against its trusted Stage 9 publication.
@@ -969,7 +969,7 @@ fn validate_intervening_control_rows(
             | PersistedControlKind::PreCompact
             | PersistedControlKind::PostCompact
             | PersistedControlKind::PostJudgmentRecovery => {}
-            PersistedControlKind::DelegatedRestriction | PersistedControlKind::VerificationInputReview | PersistedControlKind::VerificationExecution | PersistedControlKind::CodeChangeEvidence
+            PersistedControlKind::OperationalFailureReview | PersistedControlKind::DelegatedRestriction | PersistedControlKind::VerificationInputReview | PersistedControlKind::VerificationExecution | PersistedControlKind::CodeChangeEvidence
             | PersistedControlKind::CycleAuthority | PersistedControlKind::Interruption => {
                 return Err(CloseStreamValidationError::InvalidInterveningControl);
             }

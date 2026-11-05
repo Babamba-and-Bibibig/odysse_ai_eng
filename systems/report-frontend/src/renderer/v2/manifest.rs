@@ -301,6 +301,8 @@ fn token_judgment_wire(judgment: JudgmentKind) -> Result<&'static str, fmt::Erro
         JudgmentKind::AcceptedForTest => "accepted-for-test",
         JudgmentKind::RetryCorrection => "retry-correction",
         JudgmentKind::AcceptedForReport => "accepted-for-report",
+        JudgmentKind::AcceptedIncompleteForReport => "accepted-incomplete-for-report",
+        JudgmentKind::PartialWorkForReport => "partial-work-for-report",
         JudgmentKind::RetryTest => "retry-test",
         JudgmentKind::AcceptedForCloseOperations => "accepted-for-close-operations",
         JudgmentKind::RetryReport => "retry-report",
@@ -314,6 +316,7 @@ fn token_judgment_wire(judgment: JudgmentKind) -> Result<&'static str, fmt::Erro
         JudgmentKind::FinalCloseReady => "final-close-ready",
         JudgmentKind::UserTerminated => "user-terminated",
         JudgmentKind::FailureTerminated => "failure-terminated",
+        JudgmentKind::OperationalFailureTerminated => "operational-failure-terminated",
         JudgmentKind::VerificationCorrectionRequired => "verification-correction-required",
         JudgmentKind::VerificationPlanRevisionRequired => "verification-plan-revision-required",
         JudgmentKind::StageTransitionReviewed => "stage-transition-reviewed",
@@ -508,6 +511,10 @@ fn completed_stage1_through_stage8_status(
     let Some(summary) = summary.filter(|summary| summary.cycle_id() == cycle_id) else {
         return Stage1ThroughStage8StatusV1::Unavailable;
     };
+    if summary.stages().iter().flat_map(|stage|stage.attempts()).filter_map(|attempt|attempt.orchestra_decision())
+        .any(|decision|decision.kind() == JudgmentKind::PartialWorkForReport) {
+        return Stage1ThroughStage8StatusV1::Incomplete;
+    }
     let mut stage8_timelines = summary
         .stages()
         .iter()
@@ -526,6 +533,11 @@ fn completed_stage1_through_stage8_status(
     };
     if !stage8.accepted_for_report(selected.source_reference()) {
         return Stage1ThroughStage8StatusV1::Unavailable;
+    }
+    match attempt.stage8_check_matrix().map(|matrix| matrix.outcome()) {
+        Some(ody_domain::canonical_delegation::Stage8CheckMatrixOutcome::Fail) => return Stage1ThroughStage8StatusV1::Failed,
+        Some(ody_domain::canonical_delegation::Stage8CheckMatrixOutcome::Unrun) => return Stage1ThroughStage8StatusV1::Incomplete,
+        _ => {}
     }
     let completion_count = report
         .sessions()
@@ -842,19 +854,19 @@ fn write_accepted_stage_results(
     let mut detail = String::new();
     let mut sources = Vec::new();
     let mut missing = implementation.is_none();
-    if missing { detail.push_str("[Implementation] No accepted implementation summary evidence."); }
+    if missing { detail.push_str("[구현] 채택된 구현 요약 근거가 없습니다."); }
     for (stage, attempt, decision) in results {
         let key = (stage, attempt.sequence().get(), decision.source_reference().record_order().get());
         let selected = owners.get(&key).copied().flatten().unwrap_or(attempt);
         let text = selected.developer_presentation().and_then(DeveloperPresentationV1::result_and_impact_ko)
             .or_else(|| attempt.developer_presentation().and_then(DeveloperPresentationV1::result_and_impact_ko));
         if !detail.is_empty() { detail.push('\n'); }
-        detail.push_str(if stage == 5 { "[Implementation] " } else { "[Follow-up correction] " });
+        detail.push_str(if stage == 5 { "[구현] " } else { "[후속 수정] " });
         if let Some(text) = text {
             detail.push_str(text);
             sources.push((stage, attempt.sequence(), decision));
         } else {
-            detail.push_str("No summary evidence for the accepted result.");
+            detail.push_str("채택된 결과의 요약 근거가 없습니다.");
             missing = true;
         }
     }
@@ -2114,6 +2126,8 @@ fn judgment_kind_code(kind: JudgmentKind) -> Result<&'static str, fmt::Error> {
         JudgmentKind::AcceptedForTest => Ok("accepted-for-test"),
         JudgmentKind::RetryCorrection => Ok("retry-correction"),
         JudgmentKind::AcceptedForReport => Ok("accepted-for-report"),
+        JudgmentKind::AcceptedIncompleteForReport => Ok("accepted-incomplete-for-report"),
+        JudgmentKind::PartialWorkForReport => Ok("partial-work-for-report"),
         JudgmentKind::RetryTest => Ok("retry-test"),
         JudgmentKind::AcceptedForCloseOperations => Ok("accepted-for-close-operations"),
         JudgmentKind::RetryReport => Ok("retry-report"),
@@ -2127,6 +2141,7 @@ fn judgment_kind_code(kind: JudgmentKind) -> Result<&'static str, fmt::Error> {
         JudgmentKind::FinalCloseReady => Ok("final-close-ready"),
         JudgmentKind::UserTerminated => Ok("user-terminated"),
         JudgmentKind::FailureTerminated => Ok("failure-terminated"),
+        JudgmentKind::OperationalFailureTerminated => Ok("operational-failure-terminated"),
         JudgmentKind::VerificationCorrectionRequired => {
             Ok("verification-correction-required")
         }

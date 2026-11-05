@@ -1038,7 +1038,7 @@ fn validate_pending_control_gate(
                     compact_pending = false;
                     interruption_pending = Some(record.source().record_id());
                 }
-                PersistedControlKind::DelegatedRestriction | PersistedControlKind::VerificationExecution | PersistedControlKind::VerificationInputReview | PersistedControlKind::CodeChangeEvidence
+                PersistedControlKind::OperationalFailureReview | PersistedControlKind::DelegatedRestriction | PersistedControlKind::VerificationExecution | PersistedControlKind::VerificationInputReview | PersistedControlKind::CodeChangeEvidence
                 | PersistedControlKind::CycleAuthority
                 | PersistedControlKind::UserContinuation
                 | PersistedControlKind::RootTurnRecovery
@@ -1091,6 +1091,7 @@ fn validate_pending_control_gate(
         && !exact_interruption_judgment
         && !incoming_compact
         && incoming != Some(PersistedControlKind::PermissionDecision)
+        && incoming != Some(PersistedControlKind::OperationalFailureReview)
     {
         return Err(CanonicalStoreError::new(
             CanonicalStoreErrorKind::ControlGateClosed,
@@ -1198,7 +1199,8 @@ fn validate_historical_control_gate(
     if (permission_pending
         && !interruption_escape
         && !compact_boundary
-        && control_kind != Some(PersistedControlKind::PermissionDecision))
+        && control_kind != Some(PersistedControlKind::PermissionDecision)
+        && control_kind != Some(PersistedControlKind::OperationalFailureReview))
         || (compact_pending
             && !interruption_escape
             && control_kind != Some(PersistedControlKind::PostCompact))
@@ -1275,6 +1277,7 @@ fn prepare_commit(
         return replay_receipt(stored, command);
     }
     let append = (|| {
+        command.validate_new_progress().map_err(|error| integrity_error(error.to_string()))?;
         validate_pending_control_gate(&records, command)?;
         if matches!(command.action(), Some(PersistedCycleAction::DelegatedDispatch(action))
             if action.boundary().phase() == ody_domain::canonical_delegation::DelegatedDispatchPhase::PreToolUse)
@@ -1840,7 +1843,7 @@ fn source_kind_from_stored(
             Some(PersistedCycleAction::Control(control))
                 if matches!(
                     control.kind(),
-                    PersistedControlKind::DelegatedRestriction | PersistedControlKind::VerificationExecution | PersistedControlKind::VerificationInputReview | PersistedControlKind::CodeChangeEvidence
+                    PersistedControlKind::OperationalFailureReview | PersistedControlKind::DelegatedRestriction | PersistedControlKind::VerificationExecution | PersistedControlKind::VerificationInputReview | PersistedControlKind::CodeChangeEvidence
                         | PersistedControlKind::CycleAuthority
                         | PersistedControlKind::PreCompact
                         | PersistedControlKind::PostCompact

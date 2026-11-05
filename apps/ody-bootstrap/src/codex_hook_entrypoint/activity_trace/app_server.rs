@@ -86,7 +86,7 @@ impl ActivityTrace {
                 user_turn_id: Some(turn.to_owned()),
                 kind: kind.to_owned(),
                 role_name: if unconfirmed_child { "Unconfirmed".into() } else { self.observed_role_name() },
-                summary: format!("Codex {} observed", item["type"].as_str().unwrap_or_default()),
+                summary: format!("Codex {} 관측", item["type"].as_str().unwrap_or_default()),
                 body,
                 metadata_json: json!({
                     "producer":"codex_app_server", "source_kind":"runtime_observation",

@@ -186,7 +186,7 @@ pub fn product_effect_gate(
         ProductEffectActor::NonCurrent => Err("WrongActor"),
         ProductEffectActor::CurrentDelegate => {
             let allowed = match attempt.stage() {
-                CanonicalStage::Implementation | CanonicalStage::Correction => true,
+                CanonicalStage::Implementation | CanonicalStage::Correction => !effects.contains(&ProductEffect::Verification),
                 CanonicalStage::Verification => !effects.contains(&ProductEffect::DirectWrite),
                 _ => false,
             };
@@ -323,6 +323,14 @@ fn resolve_control_suffix(
             continue;
         }
         match prefix[position].action() {
+            Some(PersistedCycleAction::Control(action))
+                if action.kind() == PersistedControlKind::OperationalFailureReview =>
+            {
+                super::operational_failure_service::validate_record(
+                    &prefix[position], &prefix[..position],
+                ).map_err(|_| ControlBoundaryError::InvalidControlSource)?;
+                semantic_end = position;
+            }
             Some(PersistedCycleAction::Control(action))
                 if action.kind() == PersistedControlKind::RootTurnRecovery =>
             {
@@ -1108,25 +1116,54 @@ impl ControlBoundaryService {
         )?)
     }
 
-    fn resume_plan_decision(
-        &self,
+    /// Preserves real permission and delegated execution boundaries before an operational close.
+    pub fn operational_failure_pending_boundary(records: &[StoredCanonicalSource], state: CycleState)
+        -> Result<Option<&'static str>, String> {
+        if pending_permission(records).map_err(|e| e.to_string())?.is_some() { return Ok(Some("실제 호스트/범위 승인 대기를 보존합니다.")); }
+        if state.attempt().is_some_and(|a| (4..=9).contains(&a.stage().number())) {
+            let view = crate::services::delegated_lifecycle_service::DelegatedLifecycleService::project_snapshot(records, state).map_err(|e| e.to_string())?;
+            if view.awaiting_final_return()
+                && crate::services::runtime_recovery_service::non_execution_proof_for(records, &view)
+                    .map_err(|e| e.to_string())?
+                    .is_none()
+            {
+                let recovery = crate::services::runtime_recovery_service::context(records, state);
+                if recovery.is_none_or(|r| r.execution_end_proof_id.is_none() && r.return_proof_id.is_none()) {
+                    return Ok(Some("원래 담당의 실제 실행 종료/반환이 확인되지 않았습니다. 실행·권한 대기를 보존합니다."));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Checks approval/correction against its original prefix without writing evidence.
+    /// CLI callers additionally require an actual captured pending prompt for new submissions.
+    ///
+    /// # Errors
+    /// Rejects a different source, plan/revision/scope, user authority or replay action.
+    pub fn validate_plan_decision_from_snapshot(
         cycle_id: &str,
-        source: CanonicalSourceEnvelope,
+        source: &CanonicalSourceEnvelope,
         kind: UserIngressKind,
         link: &PlanAuthorityLink,
-    ) -> ControlBoundaryResult<WaitResumeAppend> {
-        let records = self.evidence.read_cycle(cycle_id)?;
-        if let Some(position) = existing_record_position(&records, source.record_id()) {
-            let state = replay_ordered_records(&records[..position])?;
-            let authority = DelegatedApprovalAuthority::new(link.approved_scope())?.encode();
-            return Ok(self.evidence.resume_approval_wait(
-                state,
-                position as u64,
-                source,
-                authority,
-            )?);
+        records: &[StoredCanonicalSource],
+    ) -> ControlBoundaryResult<()> {
+        Self::prepare_plan_decision_from_snapshot(cycle_id, source, kind, link, records)
+            .map(|_| ())
+    }
+
+    fn prepare_plan_decision_from_snapshot(
+        cycle_id: &str,
+        source: &CanonicalSourceEnvelope,
+        kind: UserIngressKind,
+        link: &PlanAuthorityLink,
+        records: &[StoredCanonicalSource],
+    ) -> ControlBoundaryResult<(CycleState, u64, Vec<u8>)> {
+        let position = existing_record_position(records, source.record_id()).unwrap_or(records.len());
+        if records.get(position).is_some_and(|stored| stored.source() != source) {
+            return Err(ControlBoundaryError::InvalidControlSource);
         }
-        let prefix = records.as_slice();
+        let prefix = &records[..position];
         let state = replay_ordered_records(prefix)?;
         let boundary = resolve_settled_control_suffix(prefix)?;
         let semantic_subject = boundary.semantic_subject();
@@ -1211,12 +1248,27 @@ impl ControlBoundaryService {
             return Err(ControlBoundaryError::InvalidControlSource);
         }
         let authority = DelegatedApprovalAuthority::new(link.approved_scope())?.encode();
-        Ok(self.evidence.resume_approval_wait(
-            state,
-            boundary.physical_head().order().get(),
-            source,
-            authority,
-        )?)
+        if let Some(stored) = records.get(position) {
+            let expected = PersistedCycleAction::approval_wait_resume(state, authority.clone())
+                .map_err(|_| ControlBoundaryError::InvalidControlSource)?;
+            if stored.action() != Some(&expected) {
+                return Err(ControlBoundaryError::InvalidControlSource);
+            }
+        }
+        Ok((state, boundary.physical_head().order().get(), authority))
+    }
+
+    fn resume_plan_decision(
+        &self,
+        cycle_id: &str,
+        source: CanonicalSourceEnvelope,
+        kind: UserIngressKind,
+        link: &PlanAuthorityLink,
+    ) -> ControlBoundaryResult<WaitResumeAppend> {
+        let records = self.evidence.read_cycle(cycle_id)?;
+        let (state, order, authority) =
+            Self::prepare_plan_decision_from_snapshot(cycle_id, &source, kind, link, &records)?;
+        Ok(self.evidence.resume_approval_wait(state, order, source, authority)?)
     }
 
     /// Records only a real scope/security/external-impact expansion as a pending permission.
@@ -1672,7 +1724,7 @@ fn latest_approved_authority(
     Ok(ApprovedAuthority { record: approval, plan, authority })
 }
 
-fn pending_permission(
+pub(crate) fn pending_permission(
     records: &[StoredCanonicalSource],
 ) -> ControlBoundaryResult<Option<PendingPermission>> {
     let mut pending = None::<PendingPermission>;
@@ -2459,10 +2511,10 @@ fn formal_owner_source_is_exact(
     {
         return false;
     }
-    const FORMAL_CYCLE_START_MARKER: &str = "job_cycle start)";
-    const FORMAL_CYCLE_PLAN_DECISION_MARKER: &str = "job_cycle continue)";
-    const FORMAL_CYCLE_RECOVERY_MARKER: &str = "job_cycle restart)";
-    const FORMAL_CYCLE_END_MARKER: &str = "job_cycle end)";
+    const FORMAL_CYCLE_START_MARKER: &str = "1작업싸이클 시작)";
+    const FORMAL_CYCLE_PLAN_DECISION_MARKER: &str = "1작업싸이클 계속)";
+    const FORMAL_CYCLE_RECOVERY_MARKER: &str = "1작업싸이클 복구)";
+    const FORMAL_CYCLE_END_MARKER: &str = "1작업싸이클 종료)";
 
     let Some(predecessor) = prefix.last() else { return false };
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(source.payload()) else {
@@ -2671,6 +2723,7 @@ fn identity_stream_matches(
                             || control.kind() == PersistedControlKind::RuntimeRecovery
                             || control.kind() == PersistedControlKind::VerificationInputReview
                             || control.kind() == PersistedControlKind::DelegatedRestriction
+                            || control.kind() == PersistedControlKind::OperationalFailureReview
                 ) =>
             {
                 is_exact_root_provenance(runtime, &record_authority)

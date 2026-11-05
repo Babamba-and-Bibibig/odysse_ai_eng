@@ -69,7 +69,7 @@ pub(super) fn route_cycle_end_request(
         }
         ProjectHookAssociation::Unbound => no_admitted_cycle_context(),
         ProjectHookAssociation::Pending(cycle_id) => format!(
-            "Ody found that first admission is only pending for {cycle_id:?}; no admitted bound job cycle was ended. Do not create, bind, or mutate a cycle."
+            "Ody found that first admission is only pending for {cycle_id:?}; no admitted bound work cycle was ended. Do not create, bind, or mutate a cycle."
         ),
         ProjectHookAssociation::TerminalPending { active_cycle_id, pending_cycle_id } => format!(
             "Ody did not choose between terminal predecessor {active_cycle_id:?} and reserved successor {pending_cycle_id:?}. Tell the user briefly that the cycle-end request is blocked by this exact intermediate association; do not mutate either cycle."
@@ -140,7 +140,7 @@ fn bound_cycle_end_context(
                 )?;
                 manager.release_terminal_cycle(installation_id, context.cycle_id())?;
                 return Ok(format!(
-                    "Ody’s previous job cycle {} already completed its report and bound its closure history; this actual termination input has now unbound it. The current mode is Ody bootstrap maintenance. This result only unbinds the previous cycle; it neither completes nor cancels follow-up work authorized in this conversation. Do not present the previous completion report as the current result. Briefly report the unbinding, then continue any follow-up work already requested within its authorized scope.",
+                    "Ody의 이전 작업싸이클 {}은 이미 완료 보고와 종료 이력 결속을 마쳤으며, 이번 실제 종료 입력으로 연결을 해제했습니다. 현재는 Ody(부트스트랩 시스템) 유지보수 모드입니다. 이 결과는 이전 싸이클의 연결 해제만 뜻하며 현재 대화에서 승인된 후속 작업의 완료나 취소를 뜻하지 않습니다. 이전 완료 보고문을 현재 작업 결과로 다시 출력하지 마세요. 사용자에게 연결 해제를 짧게 알리고, 이미 요청된 후속 작업이 있으면 그 범위에서 계속 진행하세요.",
                     context.cycle_id()
                 ));
             }
@@ -181,7 +181,7 @@ pub(super) fn retain_completed_cycle_end(
         user_turn_id: Some(prompt.turn_id().to_owned()),
         kind: "UserPromptSubmit".to_owned(),
         role_name: "User".to_owned(),
-        summary: "Explicit termination input received for the completed job cycle".to_owned(),
+        summary: "완료된 작업싸이클의 명시적 종료 입력 수신".to_owned(),
         body: String::from_utf8(input.raw().to_vec())?,
         metadata_json: json!({
             "producer":"codex_hook", "source_kind":"completed_cycle_end",
@@ -274,7 +274,7 @@ pub(super) fn commit_user_termination(
     input.user_prompt().ok_or("cycle termination requires UserPromptSubmit")?;
     snapshot.state().attempt().ok_or("user termination requires a nonterminal attempt")?;
     if let Some(context) = super::project_documents::prepare(
-        root, snapshot.records(), input, "user", "The user requested job cycle termination",
+        root, snapshot.records(), input, "user", "사용자가 작업싸이클 종료를 요청함",
     )? {
         return Ok(context);
     }
@@ -318,7 +318,7 @@ fn write_user_termination(
         input.raw().to_vec(),
         UserTerminationOutcomeV1::UserTerminated,
         frozen_summary,
-        "the exact user termination marker ended the nonterminal job cycle",
+        "the exact user termination marker ended the nonterminal work cycle",
     )?;
     let raw_hash = Sha256Digest::of_payload(input.raw());
     let source = CanonicalSourceEnvelope::new(
@@ -536,6 +536,6 @@ fn exact_stored_summary_context(database: &std::path::Path, cycle_id: &str) -> E
 
 fn no_admitted_cycle_context() -> String {
     format!(
-        "Ody found no currently bound job cycle for exact marker {FORMAL_CYCLE_END_MARKER:?}. Tell the user briefly that no connected job cycle was ended; do not create, bind, or search for another cycle."
+        "Ody found no currently bound work cycle for exact marker {FORMAL_CYCLE_END_MARKER:?}. Tell the user briefly that no connected work cycle was ended; do not create, bind, or search for another cycle."
     )
 }

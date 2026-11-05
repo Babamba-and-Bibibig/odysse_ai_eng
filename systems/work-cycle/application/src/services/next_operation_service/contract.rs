@@ -55,6 +55,8 @@ pub enum NextOperationExecutionConstraint {
 pub enum NextOperation {
     /// Review existing authority and artifacts before entering another stage attempt.
     ReviewStageTransition,
+    /// Review actual partial work for report-only continuation.
+    ReviewPartialReport,
     /// Submit an explicit current-root runtime recovery review at this exact head.
     RuntimeRecovery,
     /// Append the orchestra's plan evidence for the current attempt without advancing its state.
@@ -461,6 +463,7 @@ pub struct NextOperationContract {
     pub(super) delegation_recovery: Option<crate::services::delegation_recovery_service::DelegationRecoveryContract>,
     pub(super) observed_timing: Option<serde_json::Value>,
     pub(super) verification_view: Option<serde_json::Value>,
+    pub(super) report_only: bool,
 }
 
 impl NextOperationContract {
@@ -478,7 +481,12 @@ impl NextOperationContract {
     /// Applies an outer execution constraint without changing canonical state or its head.
     #[must_use]
     pub fn with_execution_constraint(mut self, constraint: NextOperationExecutionConstraint) -> Self {
-        if self.operation.is_some_and(|operation| operation != NextOperation::RefreshStatus)
+        // An unavailable command does not erase an already observed protected execution.
+        // Terminal/handoff views and passive RefreshStatus retain their existing behavior.
+        if (self.operation.is_some_and(|operation| operation != NextOperation::RefreshStatus)
+            || (self.operation.is_none() && matches!(self.current_state,
+                CycleStateView::Active(_) | CycleStateView::Waiting { .. }
+                    | CycleStateView::Blocked(_) | CycleStateView::ReportCloseOperations(_))))
             && (constraint != NextOperationExecutionConstraint::UnresolvedSubmitJudgment
                 || self.operation == Some(NextOperation::SubmitJudgment))
         {
@@ -494,13 +502,13 @@ impl NextOperationContract {
             self.effect = ExpectedEffect::NoMutation;
             self.unavailable_reason = Some(match constraint {
                 NextOperationExecutionConstraint::ProtectedOperationPending =>
-                    "The protected command is pending execution. Wait for the existing approval and execution results; do not duplicate the same effect with a new command.",
+                    "보호 명령이 실행 전 대기 중입니다. 기존 승인·실행 결과를 기다리며 같은 효과를 새 명령으로 중복 실행하지 마세요.",
                 NextOperationExecutionConstraint::ProtectedOperationExecuting =>
-                    "The protected command is running. Wait for the actual result of the existing execution; do not execute it again or terminate with an error.",
+                    "보호 명령이 실행 중입니다. 기존 실행의 실제 결과를 기다리며 중복 실행하거나 오류 종료하지 마세요.",
                 NextOperationExecutionConstraint::ProtectedOperationEffectUnknown =>
-                    "The protected command's execution result is unresolved. Preserve the original error and execution evidence; do not repeat the same effect with a new ID or a new head.",
+                    "보호 명령의 실행 결과가 확정되지 않았습니다. 원래 오류·실행 근거를 보존하고 같은 효과를 새 ID나 새 head로 다시 실행하지 마세요.",
                 NextOperationExecutionConstraint::UnresolvedSubmitJudgment =>
-                    "The execution effect of SubmitJudgment is unresolved. It cannot be rerun before reconciliation compares the original execution's termination with exact storage evidence.",
+                    "SubmitJudgment 실행 효과가 미확정입니다. 원래 실행 종료와 정확한 저장 증거를 대조하는 reconciliation 전에는 재실행할 수 없습니다.",
             }.to_owned());
         }
         self
@@ -566,6 +574,7 @@ impl NextOperationContract {
             delegation_recovery: None,
             observed_timing: None,
             verification_view: None,
+            report_only: false,
         }
     }
 
@@ -662,12 +671,32 @@ impl NextOperationContract {
         Some(review)
     }
 
+    /// A partial report is an explicit root choice, never an automatic wait/worker escape.
+    #[must_use]
+    pub fn partial_report_operation(&self) -> Option<Self> {
+        if self.execution_constraint.is_some()
+            || !matches!(self.current_state, CycleStateView::Active(_))
+            || !self.current_stage.is_some_and(|stage| stage.number() <= 7)
+            || !matches!(self.disposition, NextOperationDisposition::Ready | NextOperationDisposition::DecisionRequired)
+            || !matches!(self.operation, Some(NextOperation::AppendOrchestraPlan | NextOperation::SubmitJudgment
+                | NextOperation::ReserveDelegatedDispatch | NextOperation::SubmitPlanDecision)) { return None; }
+        let mut review = self.clone();
+        review.operation = Some(NextOperation::ReviewPartialReport);
+        review.disposition = NextOperationDisposition::DecisionRequired;
+        review.alternatives.clear(); review.boundary = None; review.launch = None; review.preparation = None;
+        review.followup_result_record_id = None; review.followup_launch = None; review.runtime_recovery_context = None;
+        review.delegation_recovery = None; review.omission_report_available = false;
+        review.effect = ExpectedEffect::JudgmentDependent;
+        review.inputs = super::resolver::inputs_for_operation(review.operation, review.current_stage, &[]);
+        Some(review)
+    }
+
     /// An optional transition preserves every pending/executing-effect constraint.
     #[must_use]
     pub fn stage_transition_operation(&self) -> Option<Self> {
-        if self.execution_constraint.is_some()
+        if self.report_only || self.execution_constraint.is_some()
             || !matches!(self.disposition, NextOperationDisposition::Ready | NextOperationDisposition::DecisionRequired)
-            || !self.current_stage.is_some_and(|stage| stage.number() >= 4)
+            || !self.current_stage.is_some_and(|stage| (4..=9).contains(&stage.number()))
             || !matches!(self.operation, Some(NextOperation::ReserveDelegatedDispatch
                 | NextOperation::LaunchReservedDelegation | NextOperation::SubmitJudgment
                 | NextOperation::RecordReportClose | NextOperation::JudgeStage9Close
@@ -802,6 +831,7 @@ impl NextOperationContract {
             }
             Some(NextOperation::AppendOrchestraPlan)
             | Some(NextOperation::ReviewStageTransition)
+            | Some(NextOperation::ReviewPartialReport)
             | Some(NextOperation::RuntimeRecovery)
             | Some(NextOperation::SubmitJudgment)
             | Some(NextOperation::SubmitPlanDecision)

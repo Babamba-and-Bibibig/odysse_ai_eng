@@ -530,6 +530,8 @@ pub enum PersistedCycleAction {
 /// Provider-neutral control projections persisted beside, but never instead of, exact raw bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PersistedControlKind {
+    /// Current root review of observed Ody failure; no stage transition (tag 18).
+    OperationalFailureReview,
     /// Explicit user withdrawal for the same delegated attempt; no state transition (tag 17).
     DelegatedRestriction,
     /// Explicit root interpretation of new Stage 8 inputs (codec tag 16).
@@ -940,6 +942,11 @@ impl PersistedCycleAction {
                     .map_err(ReplayActionError::Transition)
             }
             Self::Judgment(action)
+                if action.kind == JudgmentKind::OperationalFailureTerminated
+                    && action.next == NextDecision::FinalClose => {
+                state.close_operational_failure(action.rationale.clone()).map(|t| t.next_state()).map_err(ReplayActionError::Transition)
+            }
+            Self::Judgment(action)
                 if action.kind == JudgmentKind::FailureTerminated
                     && action.next == NextDecision::FinalClose =>
             {
@@ -959,7 +966,7 @@ impl PersistedCycleAction {
                     .map_err(ReplayActionError::Transition)
             }
             Self::Judgment(action) => state
-                .apply_judgment(action.kind, action.rationale.clone(), action.next)
+                .replay_judgment(action.kind, action.rationale.clone(), action.next)
                 .map(|transition| transition.next_state())
                 .map_err(ReplayActionError::Transition),
             Self::WaitResume(action) => {
@@ -1026,7 +1033,7 @@ fn validate_control_projection(
     let valid =
         match kind {
             PersistedControlKind::CodeChangeEvidence | PersistedControlKind::VerificationExecution
-            | PersistedControlKind::VerificationInputReview | PersistedControlKind::DelegatedRestriction => payload.len() == 33 && payload[0] == 1,
+            | PersistedControlKind::VerificationInputReview | PersistedControlKind::DelegatedRestriction | PersistedControlKind::OperationalFailureReview => payload.len() == 33 && payload[0] == 1,
             PersistedControlKind::CycleAuthority | PersistedControlKind::UserContinuation
             | PersistedControlKind::RootTurnRecovery => {
                 RecoveryAuthority::decode(payload).is_ok()
@@ -1073,6 +1080,7 @@ fn validate_control_state(
     kind: PersistedControlKind,
 ) -> Result<(), EvidenceValidationError> {
     let valid = match kind {
+        PersistedControlKind::OperationalFailureReview => matches!(state.view(), CycleStateView::Active(_) | CycleStateView::Waiting { .. } | CycleStateView::Blocked(_) | CycleStateView::ReportCloseOperations(_)),
         PersistedControlKind::DelegatedRestriction => matches!(state.view(), CycleStateView::Active(a) if (4..=9).contains(&a.stage().number())),
         PersistedControlKind::VerificationInputReview => matches!(state.view(), CycleStateView::Active(a) if a.stage() == CanonicalStage::Verification),
         PersistedControlKind::RootTurnRecovery => matches!(state.view(),
@@ -1145,6 +1153,17 @@ pub struct PersistedJudgmentAction {
 }
 
 impl PersistedJudgmentAction {
+    /// Reconstructs the original judgment for exact stored redelivery, not new authority.
+    /// New append gates must still enforce the prospective direction policy.
+    pub fn replay_transition(&self, state: CycleState) -> Result<StateTransition, ReplayActionError> {
+        let attempt = state.attempt().ok_or(ReplayActionError::AttemptMismatch)?;
+        if attempt.stage() != self.expected_stage || attempt.sequence() != self.expected_attempt_sequence {
+            return Err(ReplayActionError::AttemptMismatch);
+        }
+        state.replay_judgment(self.kind, self.rationale.clone(), self.next)
+            .map_err(ReplayActionError::Transition)
+    }
+
     /// Returns the stage expected before replay.
     #[must_use]
     pub const fn expected_stage(&self) -> CanonicalStage {
@@ -1714,6 +1733,7 @@ fn decode_wait_reason(code: u8) -> Result<WaitReason, EvidenceValidationError> {
 const fn control_kind_code(kind: PersistedControlKind) -> u8 {
     match kind {
         PersistedControlKind::DelegatedRestriction => 17,
+        PersistedControlKind::OperationalFailureReview => 18,
         PersistedControlKind::VerificationExecution => 14,
         PersistedControlKind::CodeChangeEvidence => 13,
         PersistedControlKind::UserContinuation => 12,
@@ -1736,6 +1756,7 @@ const fn control_kind_code(kind: PersistedControlKind) -> u8 {
 fn decode_control_kind(code: u8) -> Result<PersistedControlKind, EvidenceValidationError> {
     match code {
         17 => Ok(PersistedControlKind::DelegatedRestriction),
+        18 => Ok(PersistedControlKind::OperationalFailureReview),
         14 => Ok(PersistedControlKind::VerificationExecution),
         13 => Ok(PersistedControlKind::CodeChangeEvidence),
         12 => Ok(PersistedControlKind::UserContinuation),
@@ -1790,6 +1811,8 @@ const fn judgment_kind_code(kind: JudgmentKind) -> u8 {
         JudgmentKind::AcceptedForTest => 15,
         JudgmentKind::RetryCorrection => 16,
         JudgmentKind::AcceptedForReport => 17,
+        JudgmentKind::AcceptedIncompleteForReport => 35,
+        JudgmentKind::PartialWorkForReport => 36,
         JudgmentKind::RetryTest => 18,
         JudgmentKind::AcceptedForCloseOperations => 19,
         JudgmentKind::RetryReport => 20,
@@ -1803,6 +1826,7 @@ const fn judgment_kind_code(kind: JudgmentKind) -> u8 {
         JudgmentKind::FinalCloseReady => 28,
         JudgmentKind::UserTerminated => 29,
         JudgmentKind::FailureTerminated => 31,
+        JudgmentKind::OperationalFailureTerminated => 34,
         JudgmentKind::VerificationCorrectionRequired => 30,
         JudgmentKind::VerificationPlanRevisionRequired => 32,
         JudgmentKind::StageTransitionReviewed => 33,
@@ -1827,6 +1851,8 @@ fn decode_judgment_kind(code: u8) -> Result<JudgmentKind, EvidenceValidationErro
         15 => Ok(JudgmentKind::AcceptedForTest),
         16 => Ok(JudgmentKind::RetryCorrection),
         17 => Ok(JudgmentKind::AcceptedForReport),
+        35 => Ok(JudgmentKind::AcceptedIncompleteForReport),
+        36 => Ok(JudgmentKind::PartialWorkForReport),
         18 => Ok(JudgmentKind::RetryTest),
         19 => Ok(JudgmentKind::AcceptedForCloseOperations),
         20 => Ok(JudgmentKind::RetryReport),
@@ -1840,6 +1866,7 @@ fn decode_judgment_kind(code: u8) -> Result<JudgmentKind, EvidenceValidationErro
         28 => Ok(JudgmentKind::FinalCloseReady),
         29 => Ok(JudgmentKind::UserTerminated),
         31 => Ok(JudgmentKind::FailureTerminated),
+        34 => Ok(JudgmentKind::OperationalFailureTerminated),
         30 => Ok(JudgmentKind::VerificationCorrectionRequired),
         32 => Ok(JudgmentKind::VerificationPlanRevisionRequired),
         33 => Ok(JudgmentKind::StageTransitionReviewed),

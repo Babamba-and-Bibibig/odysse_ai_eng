@@ -148,7 +148,7 @@ fn retain(
             user_turn_id: Some(prompt.turn_id().to_owned()),
             kind: "UserContinuationReceipt".to_owned(),
             role_name: "User".to_owned(),
-            summary: "Original supplementary user input received in the same session".to_owned(),
+            summary: "같은 세션 사용자 보충 입력 원문 수신".to_owned(),
             body: std::str::from_utf8(input.raw())?.to_owned(),
             metadata_json,
             received_at: created_at,
@@ -346,7 +346,7 @@ pub(super) fn after_post(
     if let Ok(Some(input)) = attach_pending(database, root, installation_id, session_id) {
         match recover_returns::after_user_input(&input, database, root) {
             Ok(Some(context)) => return response.with_notice(context),
-            Err(error) => return response.with_notice(format!("Actor state verification failed after delayed input attachment: {error}; original Post results and execution effects are preserved")),
+            Err(error) => return response.with_notice(format!("지연 입력 연결 뒤 담당 상태 확인 실패: {error}; 원래 Post 결과와 실행 효과는 유지됩니다")),
             Ok(None) => {}
         }
     }
@@ -411,19 +411,19 @@ pub(super) fn observe_in_snapshot(
     if connected {
         let withdrawal_guidance = if snapshot.state().attempt().is_some_and(|attempt| (4..=9).contains(&attempt.stage().number())) {
             current_hook_executable().ok().map(|executable| format!(
-                "\nIf the user explicitly withdraws execution, GUI, permission-request, or editing authority, first use the following read argv to check the actual input and current assignee, then submit the withdrawal scope and basis through delegation restriction's official recording argv: {}. For notification/interruption of the same assignee, use only targets provided by the stored result and preserve the original execution and actual return. Do not infer withdrawal from an ordinary question.",
+                "\n사용자가 명시적으로 실행·GUI·권한 요청·편집 권한을 철회한 경우, 먼저 다음 읽기 argv로 실제 입력·현재 담당을 확인하고 delegation restriction의 공식 기록 argv에 철회 범위와 근거를 제출하세요: {}. 같은 담당의 통지/중단은 저장 결과가 제공한 대상만 사용하며 원래 실행·실제 반환을 보존합니다. 일반 질문을 철회로 추정하지 마세요.",
                 json!([executable, "delegation", "restriction", "--repo-root", root.bootstrap_root])
             )).unwrap_or_default()
         } else { String::new() };
         let recovery = recover_returns::after_user_input(input, context.database_path(), root)
-            .unwrap_or_else(|error| Some(format!("Failed to check assignee state after supplementary input: {error}; existing evidence and approval scope remain unchanged")))
+            .unwrap_or_else(|error| Some(format!("보충 입력 뒤 담당 상태 확인 실패: {error}; 기존 근거와 승인 범위는 유지됩니다")))
             .unwrap_or_default();
         Ok(CodexHookResponse::AddUserPromptContext {
-            context: format!("Ody supplementary input is now bound to the current formal turn. The stage, existing approval, and assignee remain unchanged; only the current assignee may execute product work. Input attachment does not mean the assignee has started, checks have run, or return review is complete. Check stored returns and execution effects first. Do not reuse commands from the snapshot before attachment; use the existing status query to check the latest head and argv before the next control execution.\n{recovery}{withdrawal_guidance}"),
+            context: format!("Ody 보충 입력이 현재 정식 turn에 연결됐습니다. 단계와 기존 승인·담당은 유지되며, 제품 실행은 현재 담당에게만 허용됩니다. 입력 연결은 담당 시작·검사 실행·반환 검토 완료를 뜻하지 않습니다. 저장된 반환과 실행 효과를 먼저 확인하고, 연결 전 snapshot의 명령을 재사용하지 말고 다음 제어 실행 전에 기존 상태 조회로 최신 head와 argv를 확인하세요.\n{recovery}{withdrawal_guidance}"),
         })
     } else {
         Ok(CodexHookResponse::AddUserPromptContext {
-            context: "Ody supplementary input's original text was retained and formal authority binding was deferred. If a control request is in flight, check its actual result first. If FinalClose succeeds, deliver the frozen final response without another status query. A new turn or plain ‘continue’ cannot resume a terminal job cycle. Only while nonterminal, use the existing status query before the next control execution to obtain the latest head and argv.".to_owned(),
+            context: "Ody 보충 입력 원문은 보관됐으며 정식 권한 연결은 보류됐습니다. 실행 중인 제어 요청이 있다면 먼저 그 실제 결과를 확인하세요. FinalClose 성공이면 상태 조회를 추가하지 말고 확정된 최종 응답을 전달하세요. 새 turn이나 ‘계속’으로 종료된 싸이클을 재개할 수 없습니다. 미종료 상태일 때만 다음 제어 실행 전에 기존 상태 조회로 최신 head와 argv를 확인하세요.".to_owned(),
         })
     }
 }

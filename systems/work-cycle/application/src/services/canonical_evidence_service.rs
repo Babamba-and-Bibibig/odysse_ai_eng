@@ -388,7 +388,7 @@ impl CanonicalEvidenceService {
         if is_close_lifecycle_state(state) {
             return Err(CanonicalEvidenceServiceError::CloseLifecycleRequired);
         }
-        let transition = state.apply_judgment(kind, rationale, next)?;
+        let transition = self.judgment_transition(state, &source, kind, rationale.into(), next)?;
         let action = PersistedCycleAction::from_transition(&transition);
         let command = CanonicalSourceCommit::with_action(
             expected_previous_order,
@@ -397,6 +397,17 @@ impl CanonicalEvidenceService {
             source,
             action,
         )?;
+        self.finish_judgment_append(&command, transition)
+    }
+
+    pub(crate) fn append_partial_report(
+        &self, state: CycleState, expected_previous_order: u64,
+        source: CanonicalSourceEnvelope, rationale: String,
+    ) -> CanonicalEvidenceServiceResult<JudgmentAppend> {
+        let transition = state.apply_judgment(JudgmentKind::PartialWorkForReport, rationale,
+            NextDecision::Enter(ody_domain::canonical_cycle::CanonicalStage::ReportClose))?;
+        let command = CanonicalSourceCommit::partial_report_with_action(expected_previous_order, state,
+            transition.next_state(), source, PersistedCycleAction::from_transition(&transition))?;
         self.finish_judgment_append(&command, transition)
     }
 
@@ -472,7 +483,7 @@ impl CanonicalEvidenceService {
         if !is_active_delegated_stage(state) {
             return Err(CanonicalEvidenceServiceError::DelegatedLifecycleRequired);
         }
-        let transition = state.apply_judgment(kind, rationale, next)?;
+        let transition = self.judgment_transition(state, &source, kind, rationale.into(), next)?;
         let action = PersistedCycleAction::from_transition(&transition);
         let command = CanonicalSourceCommit::delegated_with_action(
             expected_previous_order,
@@ -496,7 +507,7 @@ impl CanonicalEvidenceService {
         if !is_close_lifecycle_state(state) {
             return Err(CanonicalEvidenceServiceError::CloseLifecycleRequired);
         }
-        let transition = state.apply_judgment(kind, rationale, next)?;
+        let transition = self.judgment_transition(state, &source, kind, rationale.into(), next)?;
         let action = PersistedCycleAction::from_transition(&transition);
         let command = CanonicalSourceCommit::close_with_action(
             expected_previous_order,
@@ -559,8 +570,9 @@ impl CanonicalEvidenceService {
         expected_previous_order: u64,
         source: CanonicalSourceEnvelope,
         rationale: impl Into<String>,
+        operational: bool,
     ) -> CanonicalEvidenceServiceResult<JudgmentAppend> {
-        let transition = state.close_failed(rationale)?;
+        let transition = if operational { state.close_operational_failure(rationale)? } else { state.close_failed(rationale)? };
         let action = PersistedCycleAction::from_transition(&transition);
         let command = CanonicalSourceCommit::failure_termination_with_action(
             expected_previous_order,
@@ -570,6 +582,29 @@ impl CanonicalEvidenceService {
             action,
         )?;
         self.finish_judgment_append(&command, transition)
+    }
+
+    // A rejected new direction may only redeliver an exact existing source/action.
+    // Normal forward writes do not add a store read; the adapter independently gates append.
+    fn judgment_transition(
+        &self, state: CycleState, source: &CanonicalSourceEnvelope,
+        kind: JudgmentKind, rationale: String, next: NextDecision,
+    ) -> CanonicalEvidenceServiceResult<StateTransition> {
+        match state.apply_judgment(kind, rationale.clone(), next) {
+            Ok(transition) => Ok(transition),
+            Err(error) => {
+                if let Some(stored) = self.store.read_source(source.cycle_id(), source.record_id())? {
+                    if stored.source() == source {
+                        if let Some(PersistedCycleAction::Judgment(action)) = stored.action() {
+                            if action.kind() == kind && action.rationale() == rationale && action.next() == next {
+                                return Ok(action.replay_transition(state)?);
+                            }
+                        }
+                    }
+                }
+                Err(error.into())
+            }
+        }
     }
 
     fn finish_judgment_append(

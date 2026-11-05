@@ -248,7 +248,7 @@ pub fn ensure_automatic_cycle_html_report_root(
     let cycle_root = ensure_owned_directory(
         &cycles_root.join(triggering_cycle_id),
         &cycles_root,
-        "job cycle directory",
+        "work cycle directory",
     )?;
     ensure_owned_directory(
         &cycle_root.join(HTML_REPORT_DIRECTORY),
@@ -287,7 +287,7 @@ pub fn resolve_automatic_cycle_html_report_root(
     let cycle_root = require_direct_canonical_directory(
         &cycles_root.join(triggering_cycle_id),
         &cycles_root,
-        "job cycle directory",
+        "work cycle directory",
     )?;
     require_direct_canonical_directory(
         &cycle_root.join(HTML_REPORT_DIRECTORY),

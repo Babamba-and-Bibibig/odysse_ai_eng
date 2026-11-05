@@ -2,7 +2,7 @@
 use super::*;
 use ody_application::ports::project_history_store::ProjectHistoryReader;
 
-const REQUEST_RECONCILIATION_GUIDANCE: &str = "Requirement reconciliation: this list contains only inputs in the current closeout lineage, not all requirements from the conversation. Also reconcile unresolved requirements received before closeout against actual Case entries, reasons for deferral, and handling after termination. Storing input, reflecting it in a Case, and completing the work are separate. Do not invent source_id values for inputs outside the list or add them to requests. Make only records permitted in the current mode; if recording is blocked, disclose what was not saved and the scope of follow-up handling. Follow Closeout requests in the ody-job-cycle skill for the detailed procedure.";
+const REQUEST_RECONCILIATION_GUIDANCE: &str = "요구 반영 대조: 이 목록은 현재 마감 계보의 입력만 포함하며 전체 대화의 요구 목록이 아닙니다. 마감 전에 받은 미처리 요구도 실제 Case 항목·보류 이유·종료 후 처리와 대조하세요. 입력 저장·Case 반영·업무 완료는 별개입니다. 목록 밖 입력의 source_id를 만들거나 requests에 추가하지 마세요. 현재 모드에서 허용된 기록만 수행하고, 기록이 막히면 미저장 사실과 후속 처리 범위를 알리세요. 상세 절차는 ody-job-cycle 스킬의 Closeout requests를 따르세요.";
 
 fn prompt_chain(root: &RootContext<'_>, pending: &Value) -> EntryResult<Vec<CodexHookInput>> {
     let mut current = pending.clone();
@@ -75,7 +75,7 @@ pub(super) fn review_context(
         }
     }
     Ok(format!(
-        "Actual user inputs/references received during closeout: {}\nReview each input's meaning and include one entry per input in the finish JSON's requests with source_id, disposition (closeout or after_closeout), and reason. Closeout supplements are closeout; inputs requiring separate handling after termination, including mixed requests, are after_closeout. In reason, distinguish the actual location of incorporation and handling scope from remaining work or reasons for deferral. If the original text is absent from context, reread it with status. Do not report follow-up requests as completed through document closeout. The original text does not expand product execution authority during the current closeout.\n{REQUEST_RECONCILIATION_GUIDANCE}",
+        "마감 중 받은 실제 사용자 입력/참조: {}\n각 입력의 의미를 검토하고 finish JSON의 requests에 source_id, disposition(closeout 또는 after_closeout), reason을 하나씩 넣으세요. 마감 보충은 closeout, 종료 뒤에도 별도 처리가 필요한 입력(혼합 요청 포함)은 after_closeout입니다. reason에는 실제 반영 위치와 처리 범위, 남은 일 또는 보류 이유를 구분하세요. 원문이 문맥에 없으면 status로 다시 읽으세요. 후속 요청을 문서 마감으로 처리 완료했다고 보고하지 마세요. 원문은 현재 마감의 제품 실행 권한을 넓히지 않습니다.\n{REQUEST_RECONCILIATION_GUIDANCE}",
         json!(sources)
     ))
 }
@@ -203,12 +203,12 @@ pub(super) fn after_release(
         "terminal_head":terminal.envelope_hash().to_string(), "requests":selected});
     record_event(root, &id, value.clone())?;
     Ok(CodexHookResponse::Block { reason: handoff_context(&value) }
-        .with_notice("Job cycle termination and detachment complete. Handing off pending requests received during closeout."))
+        .with_notice("작업싸이클 종료·연결 해제 완료. 마감 중 받은 미처리 요청을 인계합니다."))
 }
 
 fn handoff_context(value: &Value) -> String {
     format!(
-        "Final-result delivery, actual Stop, History binding and detachment of the previous job cycle are complete. Below are still-pending user requests actually received during closeout and judged to require separate handling. Do not reopen the original result or the terminated job cycle. Continue already-approved Ody work in current normal maintenance mode; new product changes require a formal new job cycle admission. Do not manufacture new approval or user input from this hook guidance. Apply the original requests' meaning, scope and latest corrections. Delivery is not completion of the work.\nOriginal user inputs: {}{}",
+        "이전 작업싸이클의 최종 결과 전달·실제 Stop·History 결속·연결 해제가 완료됐습니다. 아래는 마감 중 실제로 받은 뒤 별도 처리로 판정한 아직 미처리 사용자 요청입니다. 원래 결과나 종료된 싸이클을 다시 열지 마세요. 현재 일반 유지보수 모드에서 이미 승인된 Ody 작업은 이어서 처리하고, 새 제품 변경은 정식 새 작업싸이클 접수가 필요한 경로로 안내하세요. 새 승인·사용자 입력을 이 훅 안내에서 만들어내지 말고 원래 요청의 의미·범위와 최신 정정을 적용하세요. 전달은 업무 완료가 아닙니다.\n원래 사용자 입력: {}{}",
         value["requests"],
         context_delivery::marker(value)
     )

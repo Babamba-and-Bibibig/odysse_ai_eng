@@ -141,8 +141,8 @@ pub enum WorkspaceMode {
 impl WorkspaceMode {
     fn name(self) -> &'static str {
         match self {
-            Self::Maintenance => "Normal mode (Ody maintenance)",
-            Self::WorkCycle => "Job cycle mode",
+            Self::Maintenance => "일반모드(Ody 유지보수)",
+            Self::WorkCycle => "작업싸이클 모드",
         }
     }
 }
@@ -182,8 +182,8 @@ pub fn pre(
                     | "list_agents"
             ))
     {
-        let notice = "[Ody · normal mode (Ody maintenance)] Sub-agents are prohibited. The root performs maintenance; delegated actors are available only through formal job cycle delegation.";
-        let summary = "Sub-agents cannot be used in maintenance mode.";
+        let notice = "[Ody · 일반모드(Ody 유지보수)] 하위 에이전트 사용은 금지됩니다. 유지보수는 루트가 수행하며, 하위 담당은 작업싸이클의 정식 위임에서만 사용할 수 있습니다.";
+        let summary = "유지보수 모드에서는 하위 담당을 사용할 수 없습니다.";
         return Some(
             CodexHookResponse::DenyPreTool { reason: notice.to_owned() }
                 .with_denial_summary(summary).with_notice(summary),
@@ -194,7 +194,7 @@ pub fn pre(
     let cwd = input.working_directory().unwrap_or(bootstrap_root);
     let result = if tool.tool_name == "apply_patch" {
         patch_targets(tool.input)
-            .ok_or_else(|| "Cannot determine all file targets of the patch".to_owned())
+            .ok_or_else(|| "patch의 전체 파일 대상을 확인할 수 없습니다".to_owned())
             .and_then(|targets| {
                 targets.iter().try_for_each(|(_, path)| scope.check(cwd, path, false).map(|_| ()))
             })
@@ -214,21 +214,21 @@ pub fn pre(
     result.err().map(|reason| {
         let allowed = match mode {
             WorkspaceMode::Maintenance => {
-                "The Ody maintenance area (including external investigation) and read access to project/. Project writes and execution are not permitted; external writes remain subject to existing execution permissions"
+                "Ody 유지보수 영역(외부 조사 포함)과 project/ 읽기. 프로젝트 쓰기·실행은 허용하지 않으며 외부 쓰기는 기존 실행 권한 적용"
             }
-            WorkspaceMode::WorkCycle => "Project work under project/; reading Ody DBs, common documents and formal verification evidence. Only the current root may patch ody_doc/03_defects_and_cases.md to add Ody harness/job cycle design problems while preserving existing content. Editing, deleting, rewriting or moving Cases and writing other Ody documents, including 03_case_history.md, are prohibited. DB writes are permitted only through Ody's formal storage paths",
+            WorkspaceMode::WorkCycle => "project/ 이하의 프로젝트 작업, Ody DB·공통 문서·정식 검사 근거 읽기. 현재 root가 ody_doc/03_defects_and_cases.md의 기존 내용을 보존하며 Ody 하네스·작업싸이클 설계 문제를 추가하는 patch만 허용. Case 수정·삭제·재작성·이동과 03_case_history.md를 포함한 다른 Ody 문서 쓰기는 금지. DB 쓰기는 Ody 정식 저장 경로만 허용",
         };
         let mut notice = format!(
-            "[Ody · {}] Path access denied: {reason}. Permitted scope: {allowed}. The mode is not switched automatically.",
+            "[Ody · {}] 경로 접근 거부: {reason}. 허용 범위: {allowed}. 모드를 자동 전환하지 않습니다.",
             mode.name(),
         );
         if input.bash_pre_tool().is_some() {
             notice.push_str(&format!(
-                " {}. Check the per-command effective cwd and targets above, and the current actor's formal read/write scope. If workdir was not received for a product command, use the supplied project_shell_prefix.",
+                " {}. 위 명령별 적용 cwd·대상과 현재 담당의 정식 읽기/쓰기 범위를 확인하세요. 제품 명령의 workdir이 수신되지 않았다면 제공된 project_shell_prefix를 사용하세요.",
                 input.shell_working_directory_notice(),
             ));
         }
-        let summary = format!("[Ody · {}] Blocked by the path check for the current work scope.", mode.name());
+        let summary = format!("[Ody · {}] 현재 작업 범위의 경로 검사에서 차단했습니다.", mode.name());
         CodexHookResponse::DenyPreTool { reason: notice }
             .with_denial_summary(summary.clone()).with_notice(summary)
     })
@@ -294,7 +294,7 @@ impl Scope<'_> {
         if !read && (ody_database(self.bootstrap_root, &path)
             || ody_database(self.bootstrap_root, &cwd.join(text)))
         {
-            return Err(format!("Ody DBs are read-only to agents in both modes; Ody performs writes: {}. SQL query format: sqlite3 -readonly -safe -init /dev/null <DB> '<SQL>'", path.display()));
+            return Err(format!("Ody DB는 두 모드 모두 조회만 허용하며 쓰기는 Ody가 수행합니다: {}. SQL 조회 형식: sqlite3 -readonly -safe -init /dev/null <DB> '<SQL>'", path.display()));
         }
         if self.mode == WorkspaceMode::WorkCycle && (read || self.is_verification_delegate)
             && super::product_effect::is_declared_runtime_path(
@@ -367,7 +367,7 @@ impl Scope<'_> {
                 Token::Word(word) => words.push(word),
                 Token::Separator(_) => {
                     self.command(&words, &mut cwd, fully_parsed, search_path.as_deref()).map_err(|reason| format!(
-                        "{reason}; denied command: {}; effective cwd: {}",
+                        "{reason}; 거부된 명령: {}; 적용 cwd: {}",
                         words.first().map_or("", |word| word.value.as_str()), cwd.display(),
                     ))?;
                     super::product_effect::update_shell_path(&words, &mut search_path);
@@ -378,7 +378,7 @@ impl Scope<'_> {
             }
         }
         self.command(&words, &mut cwd, fully_parsed, search_path.as_deref()).map_err(|reason| format!(
-            "{reason}; denied command: {}; effective cwd: {}",
+            "{reason}; 거부된 명령: {}; 적용 cwd: {}",
             words.first().map_or("", |word| word.value.as_str()), cwd.display(),
         ))
     }
@@ -396,7 +396,7 @@ impl Scope<'_> {
                 continue;
             }
             let target = tokens.next().filter(|target| !target.redirection)
-                .ok_or_else(|| "Redirect has no file argument".to_owned())?;
+                .ok_or_else(|| "redirect의 파일 인수가 없습니다".to_owned())?;
             redirects.push((word, target));
         }
         let words = arguments.as_slice();
@@ -452,12 +452,19 @@ impl Scope<'_> {
         let args = &words[index + 1..];
         let name =
             Path::new(&executable.value).file_name().and_then(|name| name.to_str()).unwrap_or("");
-        // Python's value-free -B may precede -c. Stop at every other argument so
-        // -c after a module, script, or -- cannot enable the inline data exception.
-        let inline_option = args.iter().skip_while(|word| word.literal
-            && matches!(name, "python" | "python3") && word.value == "-B").next();
-        let inline_interpreter = matches!(name, "python" | "python3" | "node" | "perl" | "ruby")
-            && inline_option.is_some_and(|word| word.literal && matches!(word.value.as_str(), "-c" | "-e"));
+        // Locate the actual program selector before interpreting data operands.
+        // A -c inside script/module arguments must not hide the next file operand.
+        let selector = args.iter().enumerate().find(|(_, word)| !(word.literal
+            && matches!(name, "python" | "python3") && word.value == "-B"));
+        let interpreter_code = selector.filter(|(_, word)| word.literal
+            && matches!((name, word.value.as_str()),
+                ("python" | "python3", "-c") | ("node" | "perl" | "ruby", "-e")))
+            .map(|(position, _)| position + 1);
+        let interpreter_data_start = interpreter_code.map(|position| position + 1).or_else(|| {
+            selector.filter(|(_, word)| word.literal && word.value == "-"
+                && matches!(name, "python" | "python3"))
+                .map(|(position, _)| position + 1)
+        });
         if super::shell_directory::builtin_cd(words, index) {
             let target = cwd.change(args)?;
             self.check(cwd, target.to_str().ok_or("cd directory is not UTF-8")?, self.mode == WorkspaceMode::Maintenance)?;
@@ -557,12 +564,10 @@ impl Scope<'_> {
                 continue;
             }
             let value = word.value.as_str();
-            if options && !require_path && matches!(value, "-c" | "-e")
-                && matches!(name, "python" | "python3" | "node" | "perl" | "ruby")
-            {
-                skip_value = true;
+            if interpreter_code == Some(position) {
                 continue;
             }
+            let interpreter_data = interpreter_data_start.is_some_and(|start| position >= start);
             // Search -o emits matches, and -C takes a context count. Neither
             // is the generic output path / Git directory option below.
             if options && !require_path && matches!(name, "rg" | "grep") {
@@ -638,7 +643,7 @@ impl Scope<'_> {
             let value = option_value.unwrap_or(value);
             // Quoted markup is an interpreter data argument, not a shell input/output operator.
             // Explicit file options and real redirection targets never use this data branch.
-            if inline_interpreter && !require_path && option_value.is_none() && word.quoted
+            if interpreter_data && !require_path && option_value.is_none() && word.quoted
                 && (value.starts_with('<') || value.starts_with('>')
                     || value.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with('>'))
             {
@@ -653,10 +658,12 @@ impl Scope<'_> {
                     continue;
                 }
             }
-            if inline_interpreter && !require_path && option_value.is_none()
-                && matches!(value.trim_start().as_bytes().first(), Some(b'{' | b'['))
+            // JSON strings explicitly distinguish verbatim text from a path-shaped argv.
+            // This is a data contract, not a claim about arbitrary interpreter file effects.
+            if interpreter_data && !require_path && option_value.is_none()
+                && matches!(value.trim_start().as_bytes().first(), Some(b'{' | b'[' | b'"'))
                 && serde_json::from_str::<serde_json::Value>(value)
-                    .is_ok_and(|value| value.is_object() || value.is_array())
+                    .is_ok_and(|value| value.is_object() || value.is_array() || value.is_string())
             {
                 continue;
             }
@@ -701,7 +708,7 @@ impl Scope<'_> {
             {
                 if value != "-" && value != "/dev/null" {
                     let target_cwd = &command_cwd;
-                    let declared_output = inline_interpreter && !require_path
+                    let declared_output = interpreter_data && !require_path
                         && self.is_verification_delegate
                         && super::product_effect::is_new_declared_evidence_path(
                             target_cwd,
@@ -721,7 +728,7 @@ impl Scope<'_> {
                             | "rsync" | "chmod" | "chown" | "ln")
                             && ody_database_in_directory(self.bootstrap_root, &path)?
                         {
-                            return Err(format!("Directories containing Ody DBs cannot be modified directly: {}", path.display()));
+                            return Err(format!("Ody DB가 포함된 디렉터리는 직접 변경할 수 없습니다: {}", path.display()));
                         }
                     }
                     targets += 1;
@@ -828,7 +835,7 @@ fn ody_database_in_directory(root: &Path, path: &Path) -> Result<bool, String> {
         let entries = match std::fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => continue,
-            Err(error) => return Err(format!("Failed to inspect Ody DB protection targets: {}: {error}", directory.display())),
+            Err(error) => return Err(format!("Ody DB 보호 대상 확인 실패: {}: {error}", directory.display())),
         };
         for entry in entries {
             let entry = entry.map_err(|error| error.to_string())?;
@@ -1049,13 +1056,13 @@ fn document(path: &Path) -> bool {
 
 pub(super) fn resolve(cwd: &Path, text: &str) -> Result<PathBuf, String> {
     if text.is_empty() || text.contains('\0') || text.starts_with('~') {
-        return Err(format!("Cannot determine absolute location for path: {text:?}"));
+        return Err(format!("절대 위치를 확인할 수 없는 경로: {text:?}"));
     }
     let supplied = Path::new(text);
     let candidate =
         if supplied.is_absolute() { supplied.to_path_buf() } else { cwd.join(supplied) };
     if !candidate.is_absolute() {
-        return Err(format!("An absolute work-directory path is required: {}", cwd.display()));
+        return Err(format!("작업 폴더의 절대 경로가 필요합니다: {}", cwd.display()));
     }
     let mut path = PathBuf::new();
     for component in candidate.components() {
@@ -1073,7 +1080,7 @@ pub(super) fn resolve(cwd: &Path, text: &str) -> Result<PathBuf, String> {
                             .is_ok_and(|metadata| metadata.file_type().is_symlink())
                         {
                             return Err(format!(
-                                "Cannot resolve symbolic link target: {}",
+                                "대상을 확인할 수 없는 symlink: {}",
                                 path.display()
                             ));
                         }

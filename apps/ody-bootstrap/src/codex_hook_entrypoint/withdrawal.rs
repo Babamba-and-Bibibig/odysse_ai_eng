@@ -76,7 +76,7 @@ pub(super) fn pre(
         return Ok(None);
     }
     let reason = format!(
-        "Ody user authority withdrawal: this new request falls within the stored restrictions, or its restriction scope cannot be determined. Read delegation restriction for the same assignee and continue only work not withdrawn and receipt of existing results. Do not assume interruption or cancellation succeeded. Evidence: {}",
+        "Ody 사용자 권한 철회: 이 새 요청은 저장된 제한에 해당하거나 제한 범위를 판별할 수 없습니다. 같은 담당의 delegation restriction을 읽고 철회되지 않은 작업과 기존 결과 수신만 계속하세요. 중단·취소 성공을 추정하지 마세요. 근거: {}",
         active.record_ids.join(", ")
     );
     Ok(Some(if input.event_name() == "PermissionRequest" {
@@ -113,7 +113,7 @@ pub(super) fn notice(
             return Ok(false);
         }
         if owner != RootFormalTurnStatus::Current {
-            return Err("Only the current formal root may send a user-withdrawal notice".into());
+            return Err("사용자 철회 통지는 현재 정식 root만 보낼 수 있습니다".into());
         }
         return Ok(true);
     }

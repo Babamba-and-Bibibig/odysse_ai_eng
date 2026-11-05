@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::canonical_cycle::JudgmentKind;
 use crate::operational_token_usage::OperationalTokenExecutionIntervals;
 
 use super::continuation::validate_first_class_continuations;
@@ -79,7 +78,7 @@ impl ProjectDevelopmentReport {
                 ),
             )?;
             if intervals.logical_cycle_id() != stage9_boundary.triggering_cycle_id()
-                || final_interval.cutoff_judgment() != JudgmentKind::AcceptedForReport
+                || !final_interval.cutoff_judgment().is_reporting_basis()
                 || final_interval.cutoff_anchor().cycle_order()
                     >= stage9_boundary.cutoff().cycle_order()
             {

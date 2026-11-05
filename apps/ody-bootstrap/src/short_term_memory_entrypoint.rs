@@ -1,6 +1,7 @@
 //! CLI and existing Codex hook composition for workspace-local working notes.
 
 use std::error::Error;
+use std::io::Write;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -11,6 +12,7 @@ use ody_project_system::short_term_memory::MemoryStore;
 use crate::CliOptions;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+
 
 fn current_scope(root: &Path, session: &str) -> Result<String> {
     let manager = ProjectCodexHookManager::new(root)?;
@@ -36,7 +38,11 @@ fn current_scope(root: &Path, session: &str) -> Result<String> {
 }
 
 pub(crate) fn run(args: &[String]) -> Result<()> {
-    let command = args.first().ok_or("missing memory command: save, list or read")?;
+    run_with_output(args, &mut std::io::stdout().lock())
+}
+
+fn run_with_output(args: &[String], output: &mut impl Write) -> Result<()> {
+    let command = args.first().ok_or("missing memory command: save, list, read or restore")?;
     let options = CliOptions::parse(&args[1..])?;
     options.ensure_only(&[
         "repo-root",
@@ -47,6 +53,8 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         "id",
         "sections",
         "scope",
+        "batch-id",
+        "cursor",
     ])?;
     let root = std::fs::canonicalize(options.required_non_blank("repo-root")?)?;
     let session = options.required_non_blank("session-id")?;
@@ -60,6 +68,18 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     let all_scopes = command == "list" && selected_scope == Some("all");
     let scope = if all_scopes { &current_scope } else { selected_scope.unwrap_or(&current_scope) };
     let store = MemoryStore::new(&root, scope)?;
+    if command == "restore" {
+        let batch = options.required_non_blank("batch-id")?;
+        let page = store.prepare_restore(session, batch, options.required_non_blank("cursor")?)?;
+        let mut value = page.output.clone();
+        if let Some(cursor) = value["next_cursor"].as_str() {
+            value["next_argv"] = restore_argv(&root, session, batch, cursor)?;
+        }
+        write_output(output, &value)?;
+        return store.acknowledge_restore(&page).map_err(|error| {
+            format!("memory page output succeeded; receipt/cleanup pending: {error}. Repeat this same restore command before following next_argv; Ody will recover cleanup and return the current cursor").into()
+        });
+    }
     let value = match command.as_str() {
         "save" => {
             let saved = store.save(
@@ -84,14 +104,27 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         )?,
         _ => return Err("unsupported memory command".into()),
     };
-    println!("{value}");
+    write_output(output, &value)
+}
+
+fn write_output(output: &mut impl Write, value: &Value) -> Result<()> {
+    let mut bytes = serde_json::to_vec(value)?;
+    bytes.push(b'\n');
+    output.write_all(&bytes)?;
+    output.flush()?;
     Ok(())
+}
+
+fn restore_argv(root: &Path, session: &str, batch: &str, cursor: &str) -> Result<Value> {
+    Ok(json!([std::env::current_exe()?.to_string_lossy(), "memory", "restore",
+        "--repo-root", root.to_string_lossy(), "--session-id", session,
+        "--batch-id", batch, "--cursor", cursor]))
 }
 
 /// Matches only the literal CLI selected by the enclosing exact-executable hook check.
 pub(crate) fn is_command(arguments: &[String]) -> bool {
     arguments.get(1).is_some_and(|arg| arg == "memory")
-        && matches!(arguments.get(2).map(String::as_str), Some("save" | "list" | "read"))
+        && matches!(arguments.get(2).map(String::as_str), Some("save" | "list" | "read" | "restore"))
 }
 
 pub(crate) fn actor_command_matches(arguments: &[String], root: &Path, session: &str) -> bool {
@@ -108,6 +141,9 @@ pub(crate) fn after_hook(
     input: &CodexHookInput,
     response: CodexHookResponse,
 ) -> CodexHookResponse {
+    if input.user_prompt().is_some() && input.observed_runtime_agent_id().is_none() {
+        return save_guidance(args, input, response);
+    }
     let phase = match input.classify() {
         HookRoute::Compact(phase) => Some(phase),
         _ => None,
@@ -129,25 +165,27 @@ pub(crate) fn after_hook(
             json!({"session": session, "turn": raw["turn_id"], "trigger": raw["trigger"]});
         match phase {
             Some(CompactPhase::Pre) => {
-                store.pre_compact(session, &boundary)?;
+                if !store.pre_compact(session, &boundary)? {
+                    return Err("No short-term memory is saved in the current session/scope. Saving the original text before compaction has not completed".into());
+                }
             }
             Some(CompactPhase::Post) => {
                 store.post_compact(session, &boundary)?;
             }
             None if resume => {
                 if let Some(memory) = store.compact_resume(session)? {
-                    let executable = std::env::current_exe()?;
                     return Ok(Some(json!({
-                        "name": "Ody short-term memory store", "memory": memory,
-                        "read_argv": [executable.to_string_lossy(), "memory", "read",
-                            "--repo-root", root.to_string_lossy(), "--session-id", session,
-                            "--id", memory["id"].as_str().ok_or("memory id is absent")?,
-                            "--sections", "decisions,verification,references"],
-                        "instruction": "Saved notes only: use them when relevant to the current user task. \
-                            remaining and next_action are already supplied; reuse them without another read. \
-                            read_argv is optional when decisions, verification or references are missing; \
-                            select only the sections you need. Recheck current files/canonical authority \
-                            before execution and preserve mandatory startup instructions."
+                        "name": "ody의 단기기억 저장소", "memory": memory,
+                        "restore_argv": restore_argv(&root, session,
+                            memory["batch_id"].as_str().ok_or("memory batch is absent")?,
+                            memory["cursor"].as_str().ok_or("memory cursor is absent")?)?,
+                        "instruction": "Before continuing work, run restore_argv and follow next_argv until done. \
+                            Allow at least 6000 output tokens per command; concatenate chunks of each entry as JSON text. \
+                            Ody deletes each delivered entry after its final page is written and flushed. \
+                            This notification alone deletes nothing. Reuse the restored notes; recheck current files \
+                            and canonical authority before execution, and preserve mandatory startup instructions. \
+                            During subsequent work, save newly important selected text verbatim when decisions, \
+                            corrections or verification results settle; do not wait for PreCompact or save every tool call."
                     }).to_string()));
                 }
             }
@@ -162,6 +200,36 @@ pub(crate) fn after_hook(
             response,
             &format!("Ody short-term memory failed: {error}. Do not assume saving or restoration completed."),
         ),
+    }
+}
+
+// No store/index/body reads here. Existing root user boundaries supply the actual command
+// identity; selecting important text remains the same root's responsibility in either mode.
+fn save_guidance(args: &[String], input: &CodexHookInput, response: CodexHookResponse) -> CodexHookResponse {
+    if !matches!(response.control_response(), CodexHookResponse::Continue | CodexHookResponse::AddUserPromptContext { .. }) {
+        return response;
+    }
+    let context = (|| -> Result<String> {
+        let options = CliOptions::parse(args)?;
+        Ok(json!({"name":"ody memory save guidance",
+            "save_argv_prefix":[std::env::current_exe()?.to_string_lossy(), "memory", "save",
+                "--repo-root", options.required_non_blank("repo-root")?, "--session-id", input.runtime_session_id()],
+            "instruction":"In both maintenance and job cycle modes, select and save newly important original text when instructions, decisions, corrections or verification results settle. Do this during work, not at an unavailable pre-compaction model turn. Do not save every tool call or repeat the full history. Append --task and --input-json; notes need title, summary and string sections objective, scope, decisions, changes, verification, remaining, next_action, references. Preserve selected source text verbatim and distinguish your own notes. Check the save receipt. PreCompact freezes pending selections; after compact follow Ody's restore_argv/next_argv until done. Ody handles delivery and deletion, including protection of newer saves."}).to_string())
+    })();
+    fn attach(response: CodexHookResponse, addition: String) -> CodexHookResponse {
+        match response {
+            CodexHookResponse::WithNotice { response, notice } => CodexHookResponse::WithNotice {
+                response: Box::new(attach(*response, addition)), notice },
+            CodexHookResponse::Continue => CodexHookResponse::AddUserPromptContext { context: addition },
+            CodexHookResponse::AddUserPromptContext { context } => CodexHookResponse::AddUserPromptContext {
+                // Existing document delivery receipts occupy the final line.
+                context: format!("{addition}\n{context}") },
+            other => other,
+        }
+    }
+    match context {
+        Ok(context) => attach(response, context),
+        Err(error) => append_notice(response, &format!("Ody short-term memory save guidance failed: {error}")),
     }
 }
 
@@ -185,7 +253,7 @@ pub(crate) fn acknowledge_output(
         return Ok(());
     };
     let value: Value = serde_json::from_str(context)?;
-    if value["name"] != "Ody short-term memory store" {
+    if value["name"] != "ody의 단기기억 저장소" {
         return Ok(());
     }
     let options = CliOptions::parse(args)?;
@@ -193,7 +261,7 @@ pub(crate) fn acknowledge_output(
     MemoryStore::new(root, value["memory"]["scope"].as_str().ok_or("memory scope is absent")?)?
         .acknowledge_resume(
             input.runtime_session_id(),
-            value["memory"]["id"].as_str().ok_or("memory id is absent")?,
+            value["memory"]["batch_id"].as_str().ok_or("memory batch is absent")?,
         )
 }
 

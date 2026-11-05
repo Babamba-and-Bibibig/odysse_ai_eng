@@ -1,12 +1,14 @@
 # Reusable Ody tools
 
-Keep repeated execution code in `systems/<name>/`, brief instructions in `skills/<name>/SKILL.md`, and tool state in `.xavi/tools/<name>/`, separate from the product `project/`.
+Keep repeated execution code in `systems/<이름>/` and usage instructions for provided skills in `skills/<이름>/SKILL.md`. For tools without a skill, use the direct commands below.
+Store each tool's execution state in `.xavi/tools/<이름>/`, separate from the product `project/`.
 
-| Tool | Invocation | Instructions |
+| Tool | Invocation | Usage guide |
 | --- | --- | --- |
-| Codex public-reset report | `python3 systems/codex-reset-report/report.py` | Usage below |
-| Ody input preparation and output paging | Current official executable's `assist` commands | [Assistance guide](../skills/ody_skills/references/assistance.md) |
+| Codex public-reset report | `python3 systems/codex-reset-report/report.py` | `report` queries public forecasts; `enable`, `disable`, and `status` manage local display settings/status |
+| Ody input preparation and output paging | The current official executable's `assist` commands | [ody-job-cycle usage](../skills/ody_skills/references/assistance.md) |
 
-The reset tool's `enable`/`disable` controls hourly display during activity in the current Ody installation. `status` reads local state only. It creates neither a monitoring process nor scheduled model calls; repeated activity in the same hour starts no network request/subprocess. Distinguish announcements, site forecasts, low-confidence average estimates and confirmed completion. Query failure is not completion. Public resets are not personal account limits.
-
-Source: [Codex Resets API](https://codex-resets.com/api/docs).
+This tool's `enable`/`disable` controls hourly display during activity in the current Ody installation.
+`status` reads local state only. It creates neither a separate monitoring process nor scheduled model calls.
+Repeated activity within the same hour starts no network request or subprocess.
+Site source: [Codex Resets API](https://codex-resets.com/api/docs).

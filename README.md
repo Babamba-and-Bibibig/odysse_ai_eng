@@ -1,112 +1,66 @@
-# Ody — English edition
+# Ody
 
-This document guides English-edition prerequisites, installation, starting a task, updates and terms of use. Read it for first use or environment updates; begin the AI’s work procedure with [starter.md](starter.md).
+This document introduces Ody's purpose, terms of use, and entry points for building from source and installing. For starting and operating actual work, [starter.md](starter.md) links to the applicable instructions.
 
-**Source available · Noncommercial only**
+**Source available · Noncommercial only / Source available · Noncommercial only**
 
-Ody connects a Codex development task to its plan, delegated work, review, tests, evidence, and HTML report. This repository is the English source edition. It contains no developer projects, databases, credentials, machine settings, or installation state.
+Ody is a tool that links and records development task instructions, worker returns, review and verification judgments, and reports.
 
-## Requirements
+## Terms of Use / License
 
-- macOS or Linux, Git, Rust/Cargo with Rust 1.88 or newer, a C compiler, Bash, Python 3, and `shasum`.
-- A trusted Codex workspace with the hook events and native multi-agent tools used by [JOB_CYCLE_FLOW.md](JOB_CYCLE_FLOW.md). Ody requires these capabilities; a successful Rust build does not establish that a different Codex host supports them.
-- Access to the role-specific models and reasoning settings specified in [Delegation](skills/ody_skills/SKILL.md#delegation). Actual creation arguments must follow that contract; report unavailable settings rather than substituting another combination.
+Original Ody materials are governed by the [OdysseAI Non-Commercial License 1.0](LICENSE).
+Noncommercial viewing, study, execution, copying, modification, and redistribution are permitted. Use for commercial products or services,
+paid hosting, subscriptions or access, paid client work, consulting or contract work, internal operations of a for-profit business,
+or selling or monetizing the code or derivative services is prohibited. Even if provided free of charge,
+commercial use is not permitted. The full English license governs the exact scope and conditions.
 
-The distribution contains source only. `start.command` builds it on your computer; compiled executables, Rust toolchains, databases, and developer settings are never shipped. Native Windows is currently unsupported because the runtime uses Unix filesystem and process APIs. WSL is a Linux environment, but its complete Codex workflow has not been validated.
+Original Ody materials are licensed under the linked license for noncommercial use only.
+Commercial products or services, paid client work, and internal operations of a for-profit
+business are prohibited. Permitted redistribution must include the license, retain existing
+notices, identify modifications, and preserve the noncommercial restriction.
 
-Release builds were checked with Rust 1.88 on macOS ARM64 and Debian 12 ARM64. Both language editions passed focused Linux report HTTP, browser argument/authority, and hook-command checks. Other CPU architectures, desktop browser rendering, and a complete job cycle on a new user's Codex host remain unverified.
+Third-party components are subject to their own terms. [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) provides
+the original licenses and sources of current dependencies. These terms do not change existing rights
+for copies previously distributed under another license. Ody is not offered under an unrestricted open-source license.
 
-### Linux: one-time preparation
+Third-party terms remain separate. Copies previously distributed under another license
+retain the rights granted with those copies. See the full license for all terms.
 
-On Debian/Ubuntu, install the basic tools once:
+## Building and Installing from Source
 
-```sh
-sudo apt update
-sudo apt install -y build-essential pkg-config git curl ca-certificates python3 ripgrep libdigest-sha-perl
-```
-
-If Rust is missing, use the [official Rust installer](https://rust-lang.org/tools/install/), then open a new terminal or load its environment:
-
-```sh
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-. "$HOME/.cargo/env"
-```
-
-Install and sign in to [Codex CLI](https://developers.openai.com/codex/cli) if needed. Ody does not require a separate web server, Node.js, or a browser installation to build and serve reports. On other Linux distributions, install the equivalent packages. On macOS, install Apple's command-line developer tools (`xcode-select --install`) and ensure the commands in Requirements are available.
-
-## Build and install
-
-Clone this repository into the directory that will remain your Ody workspace, then run:
+Build directly from the source at this repository's root in an environment with Rust/Cargo, Git, and the Codex app or CLI available.
 
 ```sh
-bash start.command
+cargo build --release -p ody-bootstrap
 ```
 
-This command checks the required tools, builds the locked source into this workspace's `target/release/ody`, prepares an independent `project/` repository if needed, and installs Ody hooks. It initializes the repository when the project directory is empty or contains only the nine default `doc/` files whose hashes exactly match the release manifest, preserving those documents. A failed build stops before installation settings change. It creates your local `.xavi/` and `.codex/` state; those directories are not supplied by the publisher. In Codex, trust this workspace and review the installed hooks with `/hooks` as described in the [official hook guide](https://learn.chatgpt.com/docs/hooks). Follow the fresh-session notice, then ask Codex to read `starter.md`. A successful install does not by itself prove that the host has loaded the hooks and native subagent tools.
+To install, run `start.command` from the repository you built. This command checks existing installation information
+and installs or updates local executables and hooks. Preserve existing `.xavi/` records and settings, and user data in `project/`.
+Build artifacts and the developer's DB or installation state are not included in the source distribution.
 
-For a build without installation, use `cargo build --release --locked -p ody-bootstrap`.
+For manual installation after hook code changes, installation-result checks, new-session conditions, and troubleshooting,
+follow [Hook Installation After Changes](ody_doc/hook-installation.md) in order.
 
-For manual installation after changing hook code, checking installation results, fresh-session conditions and troubleshooting,
-follow [Installing after hook changes](ody_doc/hook-installation.md) in order.
+Follow [starter.md](starter.md) for Ody maintenance and project work procedures, and the
+[basic structure document](ody_doc/00_base_code_structrue.md) for system architecture.
 
-A `project/` without its own Git repository is not adopted automatically if default documents were changed or removed, or if extra files or linked files are present. Preserve your files and prepare their repository deliberately. Rerunning the launcher retains an existing independent repository and user documents without resetting them to templates. Never copy another user's `.xavi/`, `.codex/`, installation receipt, or databases into this workspace.
+The [work-cycle guide](JOB_CYCLE_FLOW.md) owns formal ten-stage operation; the Korean and English distributions provide the same document as `JOB_CYCLE_FLOW.md`. 
 
-### Open an HTML report
+<a id="업데이트와-로컬-자료"></a>
 
-After a job cycle has published a report, its final response includes a local URL. Open that URL in your browser; no extra server configuration is needed. You can also start the report server and obtain its `project_report_url` without a GUI:
+## Updates and Local Data
 
-```sh
-./target/release/ody report start --repo-root .
-```
+For distribution updates and selective document resets and backups, follow the [recipient update instructions in distribution management](#%EC%88%98%EC%8B%A0%EC%9E%90-%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A%B8-%EB%8F%84%EA%B5%AC). Development workspace installation and recipient distribution updates are separate operations.
 
-On a desktop, `./target/release/ody report open --repo-root .` opens a private Chrome/Chromium window. Linux searches the standard `/usr/bin/google-chrome`, `/usr/bin/google-chrome-stable`, `/usr/bin/chromium`, and `/usr/bin/chromium-browser` paths. Use your existing browser with the URL if these are unavailable; installing another browser is optional. macOS uses the standard Google Chrome application path. Reports are produced by the job cycle; these commands do not invent a report for an empty workspace.
-
-For a remote Linux machine, choose the same free port on both ends. Run this on the Linux machine:
-
-```sh
-./target/release/ody report start --repo-root . --port 43123
-```
-
-Then run `ssh -N -L 127.0.0.1:43123:127.0.0.1:43123 user@server` on your own computer and open the returned `http://127.0.0.1:43123/index.html` URL there. Replace `user@server` with your SSH destination. If a server is already running on another port, use the port in its returned URL for both sides of the tunnel. The report server stays on loopback; keep the matching port so its Host/Origin checks remain valid. Stop it with `./target/release/ody report stop --repo-root .` when finished.
-
-## Start a task
-
-Ask Codex to read `starter.md` first. Reading that file does not start a job cycle. When ready, send a real task containing the exact start marker:
-
-```text
-job_cycle start) Describe the product task, constraints, and required checks here.
-```
-
-Review the overall plan. The exact continuation marker is `job_cycle continue)` and applies only to Stage 3 plan approval or correction. Ody keeps working through the report and final delivery once the task is approved. If a blocked cycle requires manual handoff, use `job_cycle restart)` as instructed. To request termination, include the exact contiguous marker `job_cycle end)`; surrounding explanation and follow-up requests remain part of the actual input.
-
-Full authority, role, recovery, and final-delivery rules are in [JOB_CYCLE_FLOW.md](JOB_CYCLE_FLOW.md), the public counterpart of the original ten-stage guide. Both languages preserve the same rules; developer history and personal work state are excluded. This replaces the former WORKFLOW.md filename. `starter.md` links directly to the new guide. The product you develop belongs in `project/`; Ody's code, reports, and execution records belong to the Ody workspace.
-
-## Updates and local data
-
-Keep raw evidence and existing installation state within the same language edition. Cross-edition data migration is not provided.
-
-Run these commands in a regular terminal from your edition folder. The updater uses the official repository for the same language without calling an AI model.
-
-```sh
-./ody update
-./ody update -project_doc
-./ody update -ody_doc
-./ody update -project_doc -ody_doc
-```
-
-The default updates **Ody source and package configuration only**, preserving the entire project and Ody documents. `-project_doc` resets only the nine initial project documents; `-ody_doc` resets only release-owned Ody documents, including the README, startup/closeout/workflow instructions, role guides, and skill documents. These options **replace the selected documents with barebone templates**. Additional user documents, product code, and the project's Git repository are preserved. Original files are backed up under `.xavi/updates/<id>/before/`, with the original root Git index in `index.before` beside that directory.
-
-You can update without ending the job cycle. Bound and pending cycles, databases, personal settings, and records are preserved. The default command stops on local Ody source edits without automatic overwrites. Conflicts, installation drift, another update's locks, or a different language remote also stop the update. When Ody is already installed, the updater completes any required build before refreshing that installation while retaining its identity. It does not perform a first installation or initialize a project. Rerun the same command after an interruption; keep backups and existing locks. Use `./ody`; `/ody` would name a file at the OS root.
-
-From the distribution root, run `./ody update --force` to back up local changes to source managed by the existing release and replace it with official source. To update the default Ody documents as well, run:
+Running `./ody update --force` from the distribution root backs up local changes to source managed by the existing distribution and replaces it with official source. To update the Ody base documents as well, run:
 
 ```sh
 ./ody update -ody_doc --force
 ```
 
-`--force` replaces only content changes, deletions, permission changes, and staged changes in existing release source. It preserves the entire project and additional user files; replacing the nine default project documents requires selecting `-project_doc` separately. Force does not bypass collisions between new public paths and user files, links, installation tampering, active locks, or diverged Git history. Original files are saved under `.xavi/updates/<id>/before/`, the original Git index in `index.before`, and replaced staged source differences in `staged.patch`. Even when restoring modified source for the same official version, any required official executable is built first if an installation already exists.
+`--force` replaces only the contents, deletions, permissions, and staged changes of existing distribution source. It preserves the entire project and additional user files; replacing the nine base project documents requires the separate `-project_doc` option. The force option does not bypass user-file conflicts at new public paths, links, installation tampering, active locks, or divergent Git history. Pre-change files are kept in `.xavi/updates/<id>/before/`, the original Git index in `index.before`, and replaced staged source differences in `staged.patch`. Even when restoring modified source from the same official version, if an installation exists, build the required official executable first.
 
-If the installed updater does not recognize `--force`, retrieve the official updater into a temporary file and run it once. From the **root of the Korean or English distribution you are using**, first run `git remote get-url origin` to verify that it is the official repository for that language. The Korean repository is `Babamba-and-Bibibig/odysse_ai_kor`, and the English repository is `Babamba-and-Bibibig/odysse_ai_eng`. The commands below retain the existing `origin` SSH or HTTPS URL and authentication method. This does not manually overwrite files or initialize the project. After success, `--force` is available with the normal `./ody update` command.
+If the installed updater does not recognize `--force`, obtain the official updater as a temporary file and run it once. First, from **the root of the Korean or English distribution you use**, run `git remote get-url origin` to confirm the official repository for that language. The Korean repository is `Babamba-and-Bibibig/odysse_ai_kor`, and the English repository is `Babamba-and-Bibibig/odysse_ai_eng`; the commands below retain the existing SSH or HTTPS address and authentication method of `origin`. Do not manually overwrite files or initialize the project. After success, `--force` becomes available with the normal `./ody update` command.
 
 ```sh
 (
@@ -119,25 +73,18 @@ If the installed updater does not recognize `--force`, retrieve the official upd
 )
 ```
 
-Safe new files and directories listed in the official `distribution/source-manifest.json` automatically enter the update inventory. Adding, renaming or deleting release files does not require changing the updater or running a separate command. Collisions with user-owned paths stop without overwriting them; document options and backup rules still apply.
+<a id="수신자-업데이트-도구"></a>
 
-If the update migrates the older stable-gate contract, close the existing Codex instance and start it again in this folder. The installer checks actual gate→payload entry without mutation, but it cannot replace hook commands cached by a running Codex instance. Installation identity, original user hooks, associations and databases are preserved.
+## Recipient Update Tool
 
-If the tool is missing or an older updater rejects a new release path such as `JOB_CYCLE_FLOW.md` or asks you to formally end the bound job cycle, verify that origin is the **official repository for the same language**, then run the latest official updater once with the commands below. The older updater stops before receiving new code, so this entry route is needed. You do not edit existing files or end the cycle. Run these commands from the edition folder:
+`./ody update` at the distribution root runs as a program and does not call a model. By default, it updates only Ody source and package configuration/metadata, preserving all of `project/` and distribution-owned Markdown documents. `-project_doc` updates exactly the nine base project documents to barebones versions; `-ody_doc` does the same for distribution-owned Ody base documents, including README, root instructions, roles, and skills. The two options may be combined. Additional user documents, product code, and project Git are outside its scope.
 
-```sh
-git fetch --no-tags origin main &&
-ody_bootstrap_file=$(mktemp ./.ody-update.XXXXXX) &&
-git show FETCH_HEAD:ody > "$ody_bootstrap_file" &&
-python3 "$ody_bootstrap_file" update
-```
+It checks the official same-language remote, manifest, paths, hashes, and permissions; the default command rejects local source changes. `./ody update --force` backs up and then replaces the contents, deletions, permissions, and same-path staged changes of non-document source managed by the previous official distribution. To update Ody documents too, use `./ody update -ody_doc --force`. Document selection and preservation of the project and additional files remain separate; this does not disable protections for user-file conflicts at new paths, Git divergence, installation tampering, another update's lock, or links.
 
-To update Ody documents too, use `python3 "$ody_bootstrap_file" update -ody_doc` as the last command. After success, use `./ody update`. You may remove the one-time `.ody-update.*` file after checking it. Git fetch receives the release commit, but the updater does not apply unselected documents to your working folder.
+Work-cycle termination is not a prerequisite for updating. Connections, reservations, DBs, and records are preserved; even `context_invalid` with only cycle-data errors can be updated once installation integrity is confirmed. Before and after building, compare the installation ID, executable, hooks, and stable gate; the formal installer preserves normal cycle progression and connection changes using the latest values under a lock. Apply only selected files after Git fetch; do not replace the worktree using pull/reset/clean/stash. Actual pre-change files and permissions are kept in `.xavi/updates/<id>/before/`, the root Git index in `index.before`, and forcibly replaced staged source differences in `staged.patch`. Even if working files already match the official contents, perform backup and index cleanup when only staged source differs. An interrupted file application is verified and recovered on rerun; an interrupted installation retains the new source and resumes the same candidate through the formal installer. If an installation exists, complete the required Rust build first; when forcibly restoring local compilation inputs for the same official version, also rebuild the official candidate to align the payload with the source. This tool does not perform initial installation or project initialization. Do not run this distribution tool on the developer's actual installation.
 
-`distribution/source-manifest.json` identifies the engine source and generated files. [Architecture](ody_doc/00_base_code_structrue.md), [protected behavior](ody_doc/05_read_before_path_that.md), and [current Cases](ody_doc/03_defects_and_cases.md) support independent maintenance.
+The new manifest's `compilation_inputs` lists build inputs analyzed from the final public source. The updater compares both the previous and new lists, so it performs required builds even when only documents embedded in the executable change. It reuses builds for ordinary non-dependency document changes and makes conservative decisions for old manifests without lists, unknown dependencies, and user build scripts. File-to-directory and directory-to-file transitions at selected distribution-owned paths are also backed up and recoverable; reject transitions that conflict with user files below them, empty directories, preserved documents, or staged paths. Actual lookup, build-decision, backup, application, and recovery steps and waits are shown on stderr.
 
-## License
+If an old version requires cycle termination before fetch or does not recognize `--force` or the new path-transition/compilation-input contracts, publishing a new version alone cannot change that running code. Run the [official temporary updater in README](#%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A%B8%EC%99%80-%EB%A1%9C%EC%BB%AC-%EC%9E%90%EB%A3%8C) once, adding the required document options and `--force` to that command. Verify the official `origin` for the language, then use `git fetch --no-tags --no-recurse-submodules origin main` to retain the existing SSH/HTTPS authentication method. Do not provide a command hard-coded to an HTTPS address for an installation using SSH. Do not manually edit the existing `ody` or remove connections; a normal update also replaces the tool itself. Afterwards, the same options are available with the normal `./ody update`.
 
-The original Ody materials are licensed under [OdysseAI Non-Commercial License 1.0](LICENSE). Noncommercial study, use, modification, and redistribution are permitted under its terms. Commercial products or services, paid customer work, and internal operations of a for-profit business are prohibited. The English license text is authoritative. Third-party components retain their own terms; see [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). Earlier copies distributed under different terms retain the rights previously granted.
-
-This is source-available software with a noncommercial restriction, not an unrestricted open-source license.
+The formal setup-plan/setup performs the installed hook receipt v1→v2 transition under a journal and lock. It preserves installation identity, original user hooks, connections, and DBs while transitioning once to the new gate path and wrapper; subsequent payload updates retain them. Before installation completes, read-only gate-to-payload checks and each candidate's `installed_hooks` checks verify the actual wrapper, isolated SessionStart/UserPromptSubmit, document/source renames, and tampering rejection. Wrappers cached by an existing Codex session must be reloaded in a new session. Entry checks on an actual user installation do not synthesize events.

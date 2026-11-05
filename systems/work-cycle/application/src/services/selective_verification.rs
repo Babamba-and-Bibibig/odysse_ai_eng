@@ -28,7 +28,7 @@ const PLAN_SCHEMA: &str = "ody.stage8-work-plan.v1";
 const RESULT_SCHEMA: &str = "ody.stage8-execution.v1";
 
 /// Current root input guidance, shared by dispatch and next-operation.
-pub const INPUT_GUIDANCE: &str = "Compose a fresh ody.stage8-work-request.v2 from the current task and complete required check list; do not submit caller hashes or a copied stored plan. In current_task identify prerequisite artifacts, responsible role/stage, completion evidence and check-specific host requirements, applicable permission evidence or unknowns, and explicit user exclusions with their sources. Distinguish OS consent, host sandbox permission and actual test dependencies. Earlier injection success is not current permission; reuse an authorization only if it covers the exact current invocation. Match explicit exclusions to actual command branches; a locked definition requires the stored revision, not prose-only omissions. Request permission only for included effects not already authorized. verification prepare captures inputs and reports dispatch_preflight/definition_locked_by; it grants no execution or host permission, and dispatch recaptures inputs. Missing preparation is UNRUN for root review and Stage 7 correction, never manufactured FAIL. Once v2 is selected, legacy/free-form cannot replace it; worker Pre can lock the definition before any check runs. Preserve that definition for preparation correction; a narrow command/preparation change or explicit user exclusion uses a reviewed cycle transition with verification_revision, then a fresh v3 request referencing that transition. New goals, architecture or acceptance conditions require Stage 2 and fresh Stage 3 approval. Inspect original unresolved runs instead of restarting reservations. Review new inputs with the original assignment's verification review-inputs before judging its actual return. See ody_doc/verification-reuse.md for the request schema; the worker's Test starter and injected argv own execution, input-review waiting and final sealing rules.";
+pub const INPUT_GUIDANCE: &str = "Compose a fresh ody.stage8-work-request.v2 from the current task and complete required check list; do not submit caller hashes or a copied stored plan. In current_task identify prerequisite artifacts, responsible role/stage, completion evidence and check-specific host requirements, applicable permission evidence or unknowns, and explicit user exclusions with their sources. Distinguish OS consent, host sandbox permission and actual test dependencies. Earlier injection success is not current permission; reuse an authorization only if it covers the exact current invocation. Match explicit exclusions to actual command branches; a locked definition requires the stored revision, not prose-only omissions. Request permission only for included effects not already authorized. verification prepare captures inputs and reports dispatch_preflight/definition_locked_by; it grants no execution or host permission, and dispatch recaptures inputs. Missing preparation is UNRUN for root review and reporting of unperformed preparation, never manufactured FAIL. Once v2 is selected, legacy/free-form cannot replace it; worker Pre can lock the definition before any check runs. Preserve that definition and the current role; a narrow command/preparation change or explicit user exclusion uses a reviewed cycle transition with verification_revision, then a fresh v3 request referencing that transition. New goals, architecture or acceptance conditions remain unperformed requirements in the report; a new cycle requires a real user Start and approval. Inspect original unresolved runs instead of restarting reservations. Review new inputs with the original assignment's verification review-inputs before judging its actual return. See ody_doc/verification-reuse.md for the request schema; the worker's Test starter and injected argv own execution, input-review waiting and final sealing rules.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -412,7 +412,7 @@ fn validate_selection(work: &Work, records: &[StoredCanonicalSource]) -> Result<
     {
         let injection = context.instruction(record)
             .map_err(|e| e.to_string())?;
-        if injection.approval_evidence_record_id() == approval.source().record_id()
+        if injection.approval_evidence_record_id() == Some(approval.source().record_id())
             && records.iter().any(|r| {
                 r.source().related_source_record_ids().first().map(String::as_str)
                     == Some(record.source().record_id())
@@ -451,7 +451,7 @@ fn validate_adoption_checks(checks: &[Check], records: &[StoredCanonicalSource])
         let origin = source(records, reference)?;
         let injection = return_injection(records, origin)?;
         require(
-            injection.approval_evidence_record_id() == approval.source().record_id()
+            injection.approval_evidence_record_id() == Some(approval.source().record_id())
                 && injection.cycle_id() == approval.source().cycle_id(),
             "PASS reuse crosses cycle or approval scope",
         )?;
@@ -599,9 +599,9 @@ pub fn validate_injection(
     )?;
     require(
         records.last().is_some_and(|r| SourceRef::of(r) == binding.cutoff)
-            && source(records, &binding.approval)?.source().record_id()
+            && Some(source(records, &binding.approval)?.source().record_id())
                 == injection.approval_evidence_record_id()
-            && source(records, &binding.plan)?.source().record_id()
+            && Some(source(records, &binding.plan)?.source().record_id())
                 == injection.orchestra_plan_record_id(),
         "verification plan cutoff/approval/plan differs from current authority",
     )?;

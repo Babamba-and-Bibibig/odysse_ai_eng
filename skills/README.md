@@ -38,6 +38,8 @@ The linker only registers folders containing
 If `.agents` or `.agents/skills` already links to another directory, the helper
 keeps that arrangement and adds missing links in the configured directory.
 
+<a id="mcp"></a>
+
 ## MCP
 
 MCP servers already registered in your Codex user configuration remain available

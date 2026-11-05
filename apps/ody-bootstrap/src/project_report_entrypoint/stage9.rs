@@ -250,8 +250,11 @@ fn materialize_reporter_handoff(
         Stage9ReporterContractVersion::V3 => "v3",
         Stage9ReporterContractVersion::V4 => "v4",
         Stage9ReporterContractVersion::V5 => "v5",
+        Stage9ReporterContractVersion::V6 => "v6",
+        Stage9ReporterContractVersion::V7 => "v7",
     };
     let format_identifier = reporter_input.format_identifier();
+    let cutoff_field = reporter_contract_version.cutoff_field();
     let stage_work_input = format!(
         "XAVI_STAGE9_REPORTER_FILE_HANDOFF_V1\n\
          ROLE_STARTER_PATH\tody_doc/sub_agent/report/starter.md\n\
@@ -262,7 +265,7 @@ fn materialize_reporter_handoff(
          REPORTER_INPUT_FILE_BYTE_LENGTH\t{}\n\
          LOGICAL_CYCLE_ID\t{triggering_cycle_id}\n\
          STAGE9_ATTEMPT_SEQUENCE\t{}\n\
-         ACCEPTED_STAGE8_CUTOFF_PREFIX_SHA256\t{}\n\
+         {cutoff_field}\t{}\n\
          REQUIRED_ACTION\tRead the role starter and reporter input file completely; stop without reporting if version, format, path, SHA-256, byte length, cycle, attempt, or cutoff differs.\n",
         readback_byte_length,
         attempt_sequence.get(),
@@ -291,6 +294,8 @@ fn validate_prepared_reporter_handoff(
         Stage9ReporterContractVersion::V3 => "v3",
         Stage9ReporterContractVersion::V4 => "v4",
         Stage9ReporterContractVersion::V5 => "v5",
+        Stage9ReporterContractVersion::V6 => "v6",
+        Stage9ReporterContractVersion::V7 => "v7",
     };
     let version_values = stage_work_input
         .lines()

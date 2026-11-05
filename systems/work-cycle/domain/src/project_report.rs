@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::num::NonZeroU64;
 
-use crate::canonical_cycle::{CanonicalStage, JudgmentKind, NextDecision};
+use crate::canonical_cycle::{CanonicalStage, NextDecision};
 use crate::canonical_delegation::Stage8CheckMatrix;
 use crate::canonical_evidence::Sha256Digest;
 
@@ -691,16 +691,16 @@ pub struct StageTimeline {
 }
 
 impl StageTimeline {
-    /// Checks the latest Stage 8 PASS matrix and its unique selected acceptance reference.
+    /// Checks the latest typed Stage 8 matrix and its unique, result-matched reporting acceptance.
     #[must_use]
     pub fn accepted_for_report(&self, reference: &ReportEvidenceReference) -> bool {
         let Some(attempt) = self.attempts.last() else { return false };
-        if self.stage != CanonicalStage::Verification
-            || !attempt.stage8_check_matrix().is_some_and(|matrix| matrix.outcome().requirements_satisfied())
-        { return false; }
+        if self.stage != CanonicalStage::Verification { return false; }
         let Some(selected) = attempt.orchestra_decision() else { return false };
+        if !attempt.stage8_check_matrix().is_some_and(|matrix|
+            matrix.outcome().accepts_report_judgment(selected.kind(), selected.next())) { return false; }
         let mut accepted = attempt.orchestra_decisions().iter().filter(|decision| {
-            decision.kind() == JudgmentKind::AcceptedForReport
+            decision.kind().is_report_acceptance()
                 && decision.next() == NextDecision::Enter(CanonicalStage::ReportClose)
         });
         accepted.next() == Some(selected) && accepted.next().is_none()

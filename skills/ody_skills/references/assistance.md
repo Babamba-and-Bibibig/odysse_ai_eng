@@ -23,6 +23,8 @@ Continue the same source with `--offset <next_offset> --sha256 <sha256>` while `
 
 If the host truncates a large hook context, its first line supplies `output read` argv. This reads the exact **Ody-produced response for that call** from its own hash-bound store, with original workspace/session/agent attribution. Continue with the returned hash/cursor. Keep the original response's control, source and version meanings; a newer `cycle status` is not the old call. Do not read arbitrary `hook_outputs` paths or widen temporary-directory access. A cache error means that exact fallback is unavailable, not that the original source was corrupt.
 
+<a id="usage-and-cost"></a>
+
 ## Usage and cost
 
 Use this section when explaining usage or cost from existing observations; it adds no collection or accounting process. Distinguish normal task work, Ody disruptions, operator/helper errors and unobserved portions. Report official totals with their provider/source, actor coverage, interval/cutoff and aggregation basis. Do not add cumulative snapshots or subtotals already included in a total. `cached_input` and `cache_write_input` are within `input`, `reasoning_output` is within `output`, and `total = input + output`; do not add these components again. These relationships do not prove billing, unique-call coverage or cause attribution.

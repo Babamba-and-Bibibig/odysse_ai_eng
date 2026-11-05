@@ -35,6 +35,8 @@ pub(super) fn preflight(args: &[String], bytes: &[u8]) -> CliResult<()> {
         if data.request != request {
             return Err("transition replay changed its original review".into());
         }
+        transition::validate_record(existing, &records[..position])?;
+        return Ok(());
     }
     transition::preflight(&records[..position], state, bytes)?;
     Ok(())

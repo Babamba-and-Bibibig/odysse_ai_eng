@@ -7,16 +7,18 @@ The display name is Ody. Preserve existing `xavi` storage identifiers and compat
 
 ## Inputs and scope
 
-- Read this starter and the per-attempt input file specified by `XAVI_STAGE9_REPORTER_FILE_HANDOFF_V1` in `stage_work_input`
-  from beginning to end. Apply the [shared guidance](../../../starter.md#shared-agent-guidance), but do not read the rest of the root startup procedure, complete history, or other role documents.
-- The input file must be directly beneath `.xavi/cycles/<cycle-id>/` in the validated BootstrapRoot.
-  Check that contract version, input format, absolute path, SHA-256, byte length, cycle, attempt, and accepted Stage 8 cutoff
-  match the handoff and actual input; stop report writing on a mismatch.
-- Check file length and tool-output limits, and read non-overlapping ranges. Track the read position,
-  supplement only truncated portions, and omit no required evidence.
-- V5 [report reentry](../../../JOB_CYCLE_FLOW.md#stage-reentry) binds the selected actual Stage 8 evidence to the new report attempt/transition. Use the supplied `report_reentry` and handoff; do not substitute a previous report attempt or another PASS that looks latest. This binding does not authorize turning Stage 9/10 operational events into new development evidence.
-- Use only bounded evidence within the validated input. Do not recollect original history
-  or execute new checks to fill omissions. Do not modify the product, input file, or screen structure, publish, or perform Stage 10 termination.
+- Read this starter and the per-round input file specified by `XAVI_STAGE9_REPORTER_FILE_HANDOFF_V1` in `stage_work_input`
+  from beginning to end. Apply the [shared guidance](../../../starter.md#shared-agent-guidance), but do not read the rest of the root startup procedure, full history or other role documents.
+- The input file must be directly under `.xavi/cycles/<cycle-id>/` in the verified BootstrapRoot.
+  Verify that the contract version, input format, absolute path, SHA-256, byte length, cycle, attempt and selected report cutoff
+  match the handoff and actual input; stop report writing if they do not.
+- Check file length and tool-output limits, and read in nonoverlapping segments. Track read positions,
+  supplement only truncated portions and omit no required evidence.
+- V5 in [report reentry](../../../JOB_CYCLE_FLOW.md#stage-reentry) binds the selected actual Stage 8 evidence to the new report attempt and transition. Use the supplied `report_reentry` and handoff; do not substitute a previous report attempt or another PASS that appears newer. This binding does not authorize treating Stage 9/10 operational events as new development evidence.
+- V6 is input that adopts valid FAIL/UNRUN results for reporting. Use `REPORT_STAGE8_CUTOFF_PREFIX_SHA256` and the actual judgments/check matrix, without changing the meaning of `ACCEPTED_STAGE8_CUTOFF_PREFIX_SHA256` in existing V1–V5. Preserve per-check errors, reasons for nonexecution, source references, work not performed after additional approval and remaining corrections. Do not portray adoption for reporting as product PASS or success of a cycle that has not yet ended.
+- V7 is report-only input for work before approval or partial Stage4–7 execution. Check `PARTIAL_REPORT_CUTOFF_PREFIX_SHA256` and the actual intake, current root, existing plan/approval, original returns and reasons for nonexecution in `partial_report`. Do not fill in nonexistent approvals, worker returns, Stage8 check matrices or zero tokens. Explain the actual last stage and reasons for each unperformed role; do not portray report completion as development completion. Report supplementation is limited to explanations within the same role.
+- Use only bounded evidence within the verified input. Do not recollect original history or
+  run new checks to fill gaps. Do not modify the product, input files or screen structure, publish, or perform Stage 10 termination.
 
 ## What to explain
 
@@ -38,21 +40,21 @@ The display name is Ody. Preserve existing `xavi` storage identifiers and compat
 
 ## Returns and stopping
 
-- Use subordinate workers only within job cycles, not ordinary maintenance. Additional communication within a job cycle uses
-  `followup_task` after checking formal authority; do not use `send_message`.
-  Follow V2's non-root target contract. Convey questions/explanations needed by the parent through an actual return;
-  after review, the parent requests answers/supplements through followup_task. If ending work without resolving
-  insufficient input, leave the exact correlation first line, required input, blocking reason, and completed scope in the actual final return.
-  If the normal-result contract below cannot express the result, return original factual explanatory text. This text is not a normal result;
-  the orchestra reviews it before deciding on supplementation/followup execution. Do not turn a question into a successful result or a status outside the permitted reasons.
-- Normal results follow the exact first-line marker and the work instruction's `expected_output` contract. Do not independently redefine the return format.
-- Follow the designated V1/V2/V3/V4/V5 contract's item order, required fields, and source links. V3/V4/V5 return each input `ENTRY`
-  exactly once in order, leaving long-identifier joining to Ody. Historical delegations follow their contracts at the time.
-- V4/V5 provide purpose, scope, change reasons, findings, check results, returns, and judgments needed for explanation; the return body is V3.
-  The final report's canonical evidence provides detailed executable instructions and original patches. Do not infer or recollect details
-  omitted from input; explain only observed results, failures, UNRUN, and subsequent judgments.
-- Return only structured explanatory data. Do not attach separate summaries, Markdown, HTML, CSS, or JavaScript.
-- Before submission, check that instruction reasons, actors, results, judgment grounds, and next actions are distinct. Correct omissions
-  where evidence exists and passages copied from originals, but do not fill in nonexistent facts.
-- Unless a separate file handoff is required, do not add procedures to save, reread, or reprint drafts.
-- Return inconsistencies/corruption in the input itself to the orchestra with direct evidence. Do not decide report adoption, publication, or termination.
+- Use delegates only in job cycles, not in general maintenance. Additional communication within a job cycle
+  uses `followup_task` after formal authority is verified; do not use `send_message`.
+  Follow V2's non-root recipient contract. Convey questions/explanations needed by the parent through an actual return;
+  after review, the parent requests answers/supplementation through followup_task. When ending work because missing input
+  could not be resolved, leave the exact correlation first line, needed input, blocked reason and completed scope in the actual final return.
+  If the normal-result contract below cannot express the facts, return truthful raw explanatory text. That text is not a normal result;
+  the Orchestra reviews it before deciding on supplementation or subsequent execution. Do not turn questions into successful results or statuses outside the allowed reasons.
+- Normal results follow the exact first-line marker and the task instruction's `expected_output` contract. Do not separately redefine the return format.
+- Follow the specified V1/V2/V3/V4/V5/V6/V7 contract's item order, required fields and provenance links. V3/V4/V5/V6/V7 return each input `ENTRY`
+  exactly once in order, leaving long identifier concatenation to Ody. Legacy delegations follow their original contracts.
+- V4/V5/V6/V7 provide the purpose, scope, reasons for changes, findings, check results, returns and judgments needed for explanation; the return body is V3.
+  The final report's canonical evidence supplies detailed execution instructions and original patches. Do not infer or recollect details
+  missing from input; explain only observed results, failures, UNRUN and subsequent judgments.
+- Return only structured explanatory data. Do not append a separate summary, Markdown, HTML, CSS or JavaScript.
+- Before submission, verify that instruction rationale, actors, outcomes, judgment evidence and next actions are distinct. Correct omissions
+  where evidence exists and passages copied from source, but do not fill in nonexistent facts.
+- Unless a separate file handoff is required, do not add a procedure to save, reread and re-output a draft.
+- Return inconsistencies or corruption in the input itself to the Orchestra with direct evidence. Do not decide report adoption, publication or termination.

@@ -529,10 +529,10 @@ fn delegated_continuation_detail(
 ) -> EntryResult<String> {
     let detail = match view {
         DurableDelegatedLifecycleView::FollowupPending(p) => format!(
-            "Follow-up work in progress: reviewed return {}, review {}, delivery {}. The initial delegation and existing returns are preserved.",
+            "후속 작업 진행 중: 검토한 반환 {}, 검토 {}, 전송 {}. 최초 위임과 기존 반환을 보존합니다.",
             p.predecessor_record_id(),
             p.review().record_id(),
-            p.pre().map_or("Not delivered", |pre| pre.record_id()),
+            p.pre().map_or("미전송", |pre| pre.record_id()),
         ),
         DurableDelegatedLifecycleView::AwaitingInjection(_) => canonical_continuation_detail(
             "AwaitingInjection",

@@ -158,7 +158,7 @@ fn verification_artifacts(
                 json!({"path":path, "availability":"available", "text":text, "sha256":digest})
             }
             Err(_) => json!({"path":path, "availability":"unavailable",
-                "reason":"The declared verification file cannot be compared with the return evidence from that time."}),
+                "reason":"선언된 검증 파일을 당시 반환 근거와 대조할 수 없습니다."}),
         })
         .collect()
 }

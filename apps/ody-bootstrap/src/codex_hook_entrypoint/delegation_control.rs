@@ -94,7 +94,7 @@ pub(super) fn wait_input(
     // receive-window normalization still leaves malformed/disabled settings alone.
     Ok(wait_input_checked(input, cycle_id, snapshot, bootstrap_root)
         .unwrap_or_else(|error| Some(CodexHookResponse::DenyPreTool {
-            reason: format!("Ody additional delegated wait denied: could not verify the current actor's state: {error}. Check the original evidence and recovery guidance"),
+            reason: format!("Ody 추가 위임 대기 거부: 현재 담당 상태를 확인하지 못했습니다: {error}. 원래 근거와 복구 안내를 확인하세요"),
         })))
 }
 
@@ -110,12 +110,12 @@ fn wait_input_checked(
         return Ok(None);
     }
     if snapshot.state().is_terminal() || matches!(snapshot.state().view(), CycleStateView::Blocked(_)) {
-        return Ok(Some(CodexHookResponse::DenyPreTool { reason: "Cannot wait for the actor again in a job cycle that has terminated or requires recovery".into() }));
+        return Ok(Some(CodexHookResponse::DenyPreTool { reason: "종료됐거나 복구가 필요한 싸이클에서 담당자를 다시 기다릴 수 없습니다".into() }));
     }
     // Ordinary Stage 3/user approval waiting is not a delegated execution.
     if DelegatedAttempt::from_active(snapshot.state()).is_err() { return Ok(None); }
     if root_formal_turn_status_in_records(input, snapshot.records()) != RootFormalTurnStatus::Current {
-        return Ok(Some(CodexHookResponse::DenyPreTool { reason: "Delegated waits are permitted only in the current formal root turn".into() }));
+        return Ok(Some(CodexHookResponse::DenyPreTool { reason: "위임 대기는 현재 정식 root turn에서만 가능합니다".into() }));
     }
     let contract = NextOperationService::project_snapshot(cycle_id, snapshot)?;
     if contract.disposition() != NextOperationDisposition::AwaitExternalBoundary
@@ -123,7 +123,7 @@ fn wait_input_checked(
         || !matches!(contract.effect(), ExpectedEffect::AwaitExternalBoundary(
             OfficialBoundary::DelegatedPost | OfficialBoundary::DelegatedReturn)) {
         return Ok(Some(CodexHookResponse::DenyPreTool { reason:
-            "Handle the current instruction, return review and recovery work before another delegated wait. Check the latest next-operation".into() }));
+            "추가 위임 대기 전에 현재 지시·반환 검토·복구 작업을 처리해야 합니다. 최신 next-operation을 확인하세요".into() }));
     }
     let view = DelegatedLifecycleService::project_snapshot(snapshot.records(), snapshot.state())?;
     if !view.awaiting_final_return() || view.injection().is_none() { return Ok(None); }
@@ -180,7 +180,7 @@ pub(super) fn pre(args: &[String], input: &CodexHookInput) -> EntryResult<CodexH
     let Some(tool) = input.tool_activity() else { return Ok(pass) };
     if tool.kind == ToolActivityKind::QueueOnly {
         return Ok(CodexHookResponse::DenyPreTool {
-            reason: "Ody send_message denied: use followup_task for additional communication".into(),
+            reason: "Ody send_message 거부: 추가 통신에는 followup_task를 사용하세요".into(),
         });
     }
     let owner = root_formal_turn_status_in_records(input, records);
@@ -202,7 +202,7 @@ pub(super) fn pre(args: &[String], input: &CodexHookInput) -> EntryResult<CodexH
     if owner != RootFormalTurnStatus::Current {
         return Ok(CodexHookResponse::DenyPreTool {
             reason:
-                "Ody actor manipulation denied: a previous root cannot instruct or interrupt the current actor"
+                "Ody 담당 조작 거부: 이전 루트는 현재 담당에게 새 지시나 중단을 요청할 수 없습니다"
                     .into(),
         });
     }
@@ -211,10 +211,10 @@ pub(super) fn pre(args: &[String], input: &CodexHookInput) -> EntryResult<CodexH
             && !matches!(view, DurableDelegatedLifecycleView::EarlyStopReceivedAwaitingPost(_))
             && view.runtime_agent_id() == Some(target)
             && ody_application::services::delegated_restriction_service::active(records, injection)?.interrupt_requested {
-            return Ok(CodexHookResponse::Continue.with_notice("Request interruption of the same worker according to the stored user withdrawal. The tool response is not evidence of process cancellation, execution ending or a final return, so check the original execution's actual observations and return"));
+            return Ok(CodexHookResponse::Continue.with_notice("저장된 사용자 철회에 따라 같은 담당의 중단을 요청합니다. 도구 응답은 프로세스 취소·실행 종료·최종 반환의 증거가 아니므로 원래 실행의 실제 관측과 반환을 확인하세요"));
         }
         return Ok(CodexHookResponse::DenyPreTool {
-            reason: "Ody actor manipulation denied: wait for the actual final return. Record missing facts separately, then review the return before sending a follow-up instruction".into(),
+            reason: "Ody 담당 조작 거부: 실제 최종 반환까지 기다려야 합니다. 누락 사실은 별도로 기록하고, 반환 검토 뒤 후속 지시를 사용하세요".into(),
         });
     }
     Ok(pass)

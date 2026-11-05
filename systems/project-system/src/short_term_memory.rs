@@ -13,6 +13,9 @@ use ody_domain::canonical_evidence::Sha256Digest;
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
+mod compaction;
+pub use compaction::RestorePage;
+
 /// Workspace-local notes and a small index, separated by the actual maintenance/cycle scope.
 pub struct MemoryStore {
     root: PathBuf,
@@ -92,8 +95,8 @@ impl MemoryStore {
             "next_action",
             "references",
         ] {
-            if notes["sections"].get(name).is_none_or(Value::is_null) {
-                return Err(format!("missing memory section: {name}").into());
+            if !notes["sections"][name].is_string() {
+                return Err(format!("memory section must be a string: {name}").into());
             }
         }
         if notes.get("tags").is_some_and(|tags| {
@@ -106,7 +109,9 @@ impl MemoryStore {
         let bytes = serde_json::to_vec(&entry)?;
         let id = Sha256Digest::of_payload(&bytes).to_string();
         let _lock = self.lock()?;
+        self.recover_cleanup(session)?;
         let mut index = self.index()?;
+        let mut queue = self.queue(&index, session)?;
         let path = self.directory(Some("entries"), true)?.join(format!("{id}.json"));
         if let Some(existing) = read_json(&path)? {
             if existing != entry {
@@ -120,6 +125,8 @@ impl MemoryStore {
             "references": notes["sections"]["references"]});
         index["entries"][&id] = metadata.clone();
         index["sessions"][session_key(session, &self.scope)] = id.clone().into();
+        queue.push(id.clone())?;
+        self.put_queue(&mut index, session, &queue)?;
         atomic_write(&self.directory(None, false)?.join("index.json"), &index).map_err(
             |error| format!("memory entry {id} is stored; index update failed: {error}"),
         )?;
@@ -145,11 +152,17 @@ impl MemoryStore {
     }
 
     fn entry(&self, id: &str) -> Result<Value> {
+        Ok(self.entry_bytes(id)?.0)
+    }
+
+    fn entry_bytes(&self, id: &str) -> Result<(Value, Vec<u8>)> {
         if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("memory id must be a content hash".into());
         }
         let path = self.directory(Some("entries"), false)?.join(format!("{id}.json"));
-        let entry = read_json(&path)?.ok_or("memory entry is absent")?;
+        require_plain_file(&path)?;
+        let bytes = fs::read(path)?;
+        let entry: Value = serde_json::from_slice(&bytes)?;
         if Sha256Digest::of_payload(&serde_json::to_vec(&entry)?).to_string() != id
             || entry["schema"] != 1
             || entry["workspace"] != json!(self.root)
@@ -157,7 +170,7 @@ impl MemoryStore {
         {
             return Err("memory hash/workspace/scope differs".into());
         }
-        Ok(entry)
+        Ok((entry, bytes))
     }
 
     /// Reads explicitly selected sections. Missing sections fail instead of returning all notes.
@@ -181,124 +194,6 @@ impl MemoryStore {
         Ok(self
             .directory(Some("checkpoints"), create)?
             .join(format!("{}.json", session_key(session, &self.scope))))
-    }
-
-    /// Freezes the current saved entry before compaction; no model summary is manufactured.
-    pub fn pre_compact(&self, session: &str, boundary: &Value) -> Result<bool> {
-        let path = self.checkpoint_path(session, false)?;
-        if !path.try_exists()?
-            && self.index()?["sessions"][session_key(session, &self.scope)].is_null()
-        {
-            return Ok(false);
-        }
-        let _lock = self.lock()?;
-        let path = self.checkpoint_path(session, true)?;
-        if let Some(prior) = read_json(&path)? {
-            if prior["boundary"] == *boundary
-                && prior["session"] == session
-                && prior["scope"] == self.scope
-                && prior["completed"] == false
-                && let Some(id) = prior["entry_id"].as_str()
-            {
-                if self.entry(id)?["session"] != session {
-                    return Err("memory entry session differs".into());
-                }
-                return Ok(true);
-            }
-            // A new Pre invalidates the old completion even if selecting new notes fails.
-            atomic_write(
-                &path,
-                &json!({"session": session, "scope": self.scope,
-                "boundary": boundary, "entry_id": null, "completed": false,
-                "restore_emitted": false}),
-            )?;
-        }
-        let index = self.index()?;
-        let Some(id) = index["sessions"][session_key(session, &self.scope)].as_str() else {
-            return Ok(false);
-        };
-        if self.entry(id)?["session"] != session {
-            return Err("memory entry session differs".into());
-        }
-        atomic_write(
-            &path,
-            &json!({"session": session, "scope": self.scope,
-            "boundary": boundary, "entry_id": id, "completed": false, "restore_emitted": false}),
-        )?;
-        Ok(true)
-    }
-
-    /// Records only the matching completed compaction boundary, preserving existing lifecycle rules.
-    pub fn post_compact(&self, session: &str, boundary: &Value) -> Result<bool> {
-        let path = self.checkpoint_path(session, false)?;
-        if !path.try_exists()? {
-            return Ok(false);
-        }
-        let _lock = self.lock()?;
-        let Some(mut checkpoint) = read_json(&path)? else { return Ok(false) };
-        if checkpoint["boundary"] != *boundary
-            || checkpoint["session"] != session
-            || checkpoint["scope"] != self.scope
-        {
-            return Err("memory compact boundary differs".into());
-        }
-        if self.entry(checkpoint["entry_id"].as_str().ok_or("memory checkpoint lacks entry")?)?["session"]
-            != session
-        {
-            return Err("memory entry session differs".into());
-        }
-        if checkpoint["completed"] != true {
-            checkpoint["completed"] = true.into();
-            atomic_write(&path, &checkpoint)?;
-        }
-        Ok(true)
-    }
-
-    /// Prepares a small resume pointer; successful output must be acknowledged separately.
-    pub fn compact_resume(&self, session: &str) -> Result<Option<Value>> {
-        let path = self.checkpoint_path(session, false)?;
-        if !path.try_exists()? {
-            return Ok(None);
-        }
-        let _lock = self.lock()?;
-        let Some(checkpoint) = read_json(&path)? else { return Ok(None) };
-        if checkpoint["session"] != session
-            || checkpoint["scope"] != self.scope
-            || checkpoint["completed"] != true
-        {
-            return Err("memory has no matching completed compaction".into());
-        }
-        if checkpoint["restore_emitted"] == true {
-            return Ok(None);
-        }
-        let id = checkpoint["entry_id"].as_str().ok_or("memory checkpoint lacks entry")?.to_owned();
-        let entry = self.entry(&id)?;
-        if entry["session"] != session {
-            return Err("memory entry session differs".into());
-        }
-        let resume = json!({"id": id, "title": entry["notes"]["title"], "scope": self.scope,
-            "task": entry["task"], "remaining": entry["notes"]["sections"]["remaining"],
-            "next_action": entry["notes"]["sections"]["next_action"]});
-        Ok(Some(resume))
-    }
-
-    /// Marks successful hook stdout delivery without claiming that the model consumed it.
-    pub fn acknowledge_resume(&self, session: &str, entry_id: &str) -> Result<()> {
-        let path = self.checkpoint_path(session, false)?;
-        let _lock = self.lock()?;
-        let mut checkpoint = read_json(&path)?.ok_or("memory checkpoint is absent")?;
-        if checkpoint["session"] != session
-            || checkpoint["scope"] != self.scope
-            || checkpoint["completed"] != true
-            || checkpoint["entry_id"] != entry_id
-        {
-            return Err("memory restore receipt differs from checkpoint".into());
-        }
-        if checkpoint["restore_emitted"] != true {
-            checkpoint["restore_emitted"] = true.into();
-            atomic_write(&path, &checkpoint)?;
-        }
-        Ok(())
     }
 }
 

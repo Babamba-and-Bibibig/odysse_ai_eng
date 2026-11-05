@@ -1,11 +1,11 @@
-# Next Ody task
+# Next session work
 
-**Purpose and use:** Hand off the purpose, authorized scope, starting point, required inputs and completion criteria of one next Ody task actually designated by the user. Compare it with the latest instruction at startup and update it when the designation or handoff conditions change. State none when undesignated; do not copy history or the current issue list into next tasks.
+**Purpose and use:** Hand off the purpose, approved scope, starting point, required inputs, and completion conditions for the single next Ody task actually designated by the user. Compare it with the latest instructions at startup, and update it when the task designation or handoff conditions change. If none is designated, say so; do not copy past history or the current issue list into the next task.
 
 ## Next task
 
-No next Ody task has been separately designated. When an actual user instruction arrives, record its purpose, allowed scope, first location to check, required inputs and completion criteria. The publisher's plans or history are not the new user's approval.
+No next Ody task has been separately designated. When actual user instructions arrive, record the purpose, permitted scope, first location to check, required inputs, and completion conditions. Do not use the distributor's plans or history as new user approval.
 
 ## Related guidance
 
-The [README](../README.md) owns first installation/use guidance; [starter](../starter.md) owns current-mode read/write boundaries. Product tasks follow the formal procedure in [JOB_CYCLE_FLOW.md](../JOB_CYCLE_FLOW.md) and their own product documentation system.
+The [README](../README.md) owns initial installation and usage guidance; [starter](../starter.md) owns the current mode's read/write boundaries. Manage product tasks through the formal procedure in [JOB_CYCLE_FLOW.md](../JOB_CYCLE_FLOW.md) and the product documentation system.

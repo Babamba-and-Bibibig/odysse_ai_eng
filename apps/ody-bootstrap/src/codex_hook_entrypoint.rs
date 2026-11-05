@@ -85,9 +85,9 @@ fn current_hook_executable() -> EntryResult<PathBuf> {
 
 use ody_application::services::close_lifecycle_service::is_user_termination_prompt;
 
-pub(crate) const FORMAL_CYCLE_START_MARKER: &str = "job_cycle start)";
-pub(crate) const FORMAL_CYCLE_PLAN_DECISION_MARKER: &str = "job_cycle continue)";
-pub(crate) const FORMAL_CYCLE_RECOVERY_MARKER: &str = "job_cycle restart)";
+pub(crate) const FORMAL_CYCLE_START_MARKER: &str = "1작업싸이클 시작)";
+pub(crate) const FORMAL_CYCLE_PLAN_DECISION_MARKER: &str = "1작업싸이클 계속)";
+pub(crate) const FORMAL_CYCLE_RECOVERY_MARKER: &str = "1작업싸이클 복구)";
 pub(crate) const FORMAL_CYCLE_END_MARKER: &str =
     ody_application::services::close_lifecycle_service::EXACT_USER_TERMINATION_MARKER;
 
@@ -95,6 +95,7 @@ mod activity_trace;
 mod stage_notice;
 mod read_phase;
 mod local_tool_notice;
+mod document_sources;
 use read_phase::HookReadPhase;
 pub(crate) mod clarification;
 mod delegation_cleanup;
@@ -107,6 +108,7 @@ pub(crate) mod project_documents;
 mod recover_returns;
 mod retained_returns;
 mod terminal;
+mod operational_failure;
 mod termination;
 mod user_continuation;
 mod root_turn_recovery;
@@ -168,7 +170,7 @@ fn bash_command_target(arguments: &[String], executable: &str) -> BashCommandTar
         return BashCommandTarget::OtherOdy;
     }
     match arguments.get(2).map(String::as_str) {
-        Some("transition") if !arguments.iter().any(|arg| arg == "--input-json") => {
+        Some("transition" | "partial-report") if !arguments.iter().any(|arg| arg == "--input-json") => {
             BashCommandTarget::PublicReadOnly
         }
         Some("status" | "context" | "verify" | "summary" | "prompt") => {
@@ -188,6 +190,7 @@ fn bash_command_target(arguments: &[String], executable: &str) -> BashCommandTar
             | "delegation-recovery"
             | "recovery"
             | "transition"
+            | "partial-report"
             | "report-close"
             | "stage9-close"
             | "report-presentation"
@@ -496,6 +499,7 @@ fn require_lower_hex_sha256(value: &str, field: &str) -> EntryResult<()> {
 fn case4_operation_name(command: &str) -> EntryResult<&'static str> {
     Ok(match command {
         "transition" => "ReviewStageTransition",
+        "partial-report" => "ReviewPartialReport",
         "plan" => "AppendOrchestraPlan",
         "judge" => "SubmitJudgment",
         "clarify" => "ResumeClarification",
@@ -510,8 +514,8 @@ fn case4_operation_name(command: &str) -> EntryResult<&'static str> {
         "stage9-close" => "JudgeStage9Close",
         "report-presentation" => "RecordReportPresentation",
         "final-close" => "FinalClose",
-        "create" => return Err("job cycle creation remains owned by the formal Start hook".into()),
-        _ => return Err(format!("unsupported protected job cycle mutation: {command:?}").into()),
+        "create" => return Err("cycle creation remains owned by the formal Start hook".into()),
+        _ => return Err(format!("unsupported protected cycle mutation: {command:?}").into()),
     })
 }
 
@@ -843,6 +847,11 @@ fn case4_operation_intent(
     } else if requested_operation == "RecordDelegationOmission" {
         let Some(report) = contract.omission_report_operation() else { return Ok(None); };
         report
+    } else if requested_operation == "ReviewPartialReport"
+        && contract.operation() != Some(NextOperation::ReviewPartialReport)
+    {
+        let Some(review) = contract.partial_report_operation() else { return Ok(None); };
+        review
     } else if requested_operation == "ReviewStageTransition" {
         let Some(review) = contract.stage_transition_operation() else { return Ok(None); };
         review
@@ -1547,14 +1556,21 @@ fn run_protected_cycle_with_io(args: &[String], stdin: &mut impl Read) -> EntryR
             BashAdmissionExecutionKind::ExactStoredReplay
         }
         Err(error) => {
-            if admission.operation() == "SubmitJudgment"
+            let confirmed_no_commit = admission.operation() == "SubmitJudgment"
                 && matches!(
                     error.downcast_ref::<DelegatedLifecycleError>(),
                     Some(DelegatedLifecycleError::Evidence(
                         CanonicalEvidenceServiceError::Store(store_error)
                     )) if store_error.commit_effect() == CanonicalCommitEffect::ConfirmedNoCommit
-                )
-            {
+                );
+            let message = crate::operational_failure_entrypoint::diagnostic(bootstrap_root,
+                admission.canonical_database_path(), cycle_id,
+                ody_application::services::operational_failure_service::FailurePoint::ProtectedOperation,
+                admission.operation(), admission_id, &error.to_string().replace(raw_token, "[redacted]"),
+                if confirmed_no_commit { ody_application::services::operational_failure_service::FailureEffect::ConfirmedNoCommit }
+                else { ody_application::services::operational_failure_service::FailureEffect::Unknown });
+            eprintln!("{message}");
+            if confirmed_no_commit {
                 match store.mark_confirmed_no_effect(admission_id) {
                     Ok(_) => {
                         return Err(format!(
@@ -1593,6 +1609,11 @@ fn run_protected_cycle_with_io(args: &[String], stdin: &mut impl Read) -> EntryR
         }
         Err(error) => {
             let _ = store.mark_indeterminate(admission_id);
+            eprintln!("{}", crate::operational_failure_entrypoint::diagnostic(bootstrap_root,
+                admission.canonical_database_path(), cycle_id,
+                ody_application::services::operational_failure_service::FailurePoint::ProtectedOperation,
+                admission.operation(), admission_id, &error.to_string().replace(raw_token, "[redacted]"),
+                ody_application::services::operational_failure_service::FailureEffect::Committed));
             Err(format!(
                 "Ody protected mutation result could not be durably classified and is PartialOrUnknownEffect: {error}"
             )
@@ -1790,7 +1811,7 @@ fn setup_project(args: &[String], stdout: &mut impl Write) -> EntryResult<()> {
     }
     writeln!(
         stdout,
-        "{{\"status\":{},\"repository_root\":{},\"bound_cycle_id\":{},\"installation_id\":{},\"stable_gate_path\":{},\"stable_gate_sha256\":{},\"executable_path\":{},\"executable_sha256\":{},\"installed_hooks_sha256\":{},\"configured\":true,\"formal_admission\":\"exact_prompt_contains_job_cycle start)\",\"formal_plan_decision\":\"same_session_stage3_waiting_userapproval_prompt_contains_job_cycle continue)\",\"session_handoff\":\"automatic_first_root_UserPromptSubmit_of_bound_cycle\",\"manual_recovery\":\"prompt_contains_exact_job_cycle restart)\",\"cycle_end_admission\":\"prompt_contains_exact_job_cycle end)\",\"fresh_session_required\":{},\"uninstall_required\":true}}",
+        "{{\"status\":{},\"repository_root\":{},\"bound_cycle_id\":{},\"installation_id\":{},\"stable_gate_path\":{},\"stable_gate_sha256\":{},\"executable_path\":{},\"executable_sha256\":{},\"installed_hooks_sha256\":{},\"configured\":true,\"formal_admission\":\"exact_prompt_contains_1작업싸이클 시작)\",\"formal_plan_decision\":\"same_session_stage3_waiting_userapproval_prompt_contains_1작업싸이클 계속)\",\"session_handoff\":\"automatic_first_root_UserPromptSubmit_of_bound_cycle\",\"manual_recovery\":\"prompt_contains_exact_1작업싸이클 복구)\",\"cycle_end_admission\":\"prompt_contains_exact_1작업싸이클 종료)\",\"fresh_session_required\":{},\"uninstall_required\":true}}",
         json_string(disposition),
         json_string(path_text(bootstrap_root, "BootstrapRoot")?),
         json_optional(receipt.active_cycle_id()),
@@ -1815,7 +1836,7 @@ fn status_project(args: &[String], stdout: &mut impl Write) -> EntryResult<()> {
     let uninstall_required = status.state() != ProjectHookState::Disabled;
     writeln!(
         stdout,
-        "{{\"status\":{},\"repository_root\":{},\"installation_id\":{},\"bound_cycle_id\":{},\"pending_cycle_id\":{},\"bound_cycle_state\":{},\"installed_hooks_sha256\":{},\"stable_gate_path\":{},\"stable_gate_sha256\":{},\"executable_sha256\":{},\"configured\":{},\"formal_admission\":\"exact_prompt_contains_job_cycle start)\",\"formal_plan_decision\":\"same_session_stage3_waiting_userapproval_prompt_contains_job_cycle continue)\",\"session_handoff\":\"automatic_first_root_UserPromptSubmit_of_bound_cycle\",\"manual_recovery\":\"prompt_contains_exact_job_cycle restart)\",\"cycle_end_admission\":\"prompt_contains_exact_job_cycle end)\",\"uninstall_required\":{}}}",
+        "{{\"status\":{},\"repository_root\":{},\"installation_id\":{},\"bound_cycle_id\":{},\"pending_cycle_id\":{},\"bound_cycle_state\":{},\"installed_hooks_sha256\":{},\"stable_gate_path\":{},\"stable_gate_sha256\":{},\"executable_sha256\":{},\"configured\":{},\"formal_admission\":\"exact_prompt_contains_1작업싸이클 시작)\",\"formal_plan_decision\":\"same_session_stage3_waiting_userapproval_prompt_contains_1작업싸이클 계속)\",\"session_handoff\":\"automatic_first_root_UserPromptSubmit_of_bound_cycle\",\"manual_recovery\":\"prompt_contains_exact_1작업싸이클 복구)\",\"cycle_end_admission\":\"prompt_contains_exact_1작업싸이클 종료)\",\"uninstall_required\":{}}}",
         json_string(project_hook_state_name(status.state())),
         json_string(path_text(bootstrap_root, "BootstrapRoot")?),
         json_optional(status.installation_id()),
@@ -2056,9 +2077,10 @@ fn handle_project(
     }
     let mut response = match response {
         Ok(response) => response,
-        Err(error) if trace_errors.is_empty() => return Err(error),
         Err(error) => {
-            return Err(format!("{error}\nActivity logging failed: {}", trace_errors.join("; ")).into());
+            let notice = crate::operational_failure_entrypoint::hook_diagnostic(args,
+                &Sha256Digest::of_payload(input.raw()).to_string(), &error.to_string());
+            return Err(format!("{notice}\nActivity record check: {}", trace_errors.join("; ")).into());
         }
     };
     // All notices for this delivery share the post-routing closeout projection.
@@ -2105,6 +2127,7 @@ fn handle_project(
         response = response.with_notice(notice);
     }
     let response = project_documents::recover_output(args, &input, response);
+    let response = document_sources::after_hook(args, &input, response);
     let response = crate::short_term_memory_entrypoint::after_hook(args, &input, response);
     let encoded = stage_notice::encode_in_phase(args, &input, &response, display.as_ref(), &mut reads)?;
     let progress = trace.as_ref().and_then(|trace| {
@@ -2138,6 +2161,9 @@ fn handle_project(
     }) };
     stdout.write_all(&encoded)?;
     stdout.flush()?;
+    if let Err(error) = document_sources::acknowledge_output(args, &input, &response) {
+        eprintln!("Ody document synchronization notification receipt could not be saved: {error}");
+    }
     if let Err(error) = project_documents::acknowledge_output(args, &response) {
         eprintln!("Ody project context was output, but saving the delivery receipt failed: {error}");
     }
@@ -2329,6 +2355,14 @@ fn handle_project_response_in_phase(
             (arguments.first().map(String::as_str) == current_hook_executable().ok()?.to_str()
                 && crate::verification_entrypoint::is_command(&arguments)).then_some(arguments)
         });
+        let failure_command = input.bash_pre_tool().and_then(|bash| {
+            let arguments = parse_single_shell_command(bash.command()).ok()?;
+            (arguments.first().map(String::as_str) == current_hook_executable().ok()?.to_str()
+                && crate::operational_failure_entrypoint::is_command(&arguments)).then_some(arguments)
+        });
+        if failure_command.is_some() && !matches!(&association, ProjectHookAssociation::Bound(_)) {
+            return Ok(CodexHookResponse::DenyPreTool { reason: "failure review requires the current bound root".into() });
+        }
         let restriction_command = input.bash_pre_tool().and_then(|bash| {
             let arguments = parse_single_shell_command(bash.command()).ok()?;
             (arguments.first().map(String::as_str) == current_hook_executable().ok()?.to_str()
@@ -2579,6 +2613,15 @@ fn handle_project_response_in_phase(
                     project_root: path_text(project_root, "ProjectRoot")?,
                     logical_id: context.root_logical_agent_id(),
                 };
+                if let Some(arguments) = &failure_command {
+                    let is_root = input.observed_runtime_agent_id().is_none()
+                        && root_formal_turn_status_in_records(input, records) == RootFormalTurnStatus::Current;
+                    let root_id = ody_application::services::control_boundary_service::root_turn_recovery::latest_root(records)
+                        .map(|r| r.source().record_id());
+                    return Ok(if crate::operational_failure_entrypoint::matches_scope(arguments, bootstrap_root, root_id, is_root) {
+                        CodexHookResponse::Continue
+                    } else { CodexHookResponse::DenyPreTool { reason: "failure review requires exact current root and workspace".into() } });
+                }
                 if let Some(response) = project_documents::pre(
                     &bound_root, records, input, document_command.as_deref(),
                 )? {
@@ -2588,13 +2631,29 @@ fn handle_project_response_in_phase(
                     && let Some(outcome) = project_documents::resume_stop(&context, &bound_root, input)?
                 {
                     let released = outcome.release_authority().is_some();
-                    release_terminal_cycle_after_stop(
+                    let release = release_terminal_cycle_after_stop(
                         &manager, installation_id, &context, input, &bound_root, outcome.release_authority(),
-                    )?;
+                    );
                     let response = outcome.into_response();
+                    if let Err(error) = release {
+                        return Ok(project_documents::preserve_notice(response, crate::operational_failure_entrypoint::diagnostic(
+                            bootstrap_root, context.database_path(), bound_root.cycle_id,
+                            ody_application::services::operational_failure_service::FailurePoint::AssociationRelease,
+                            "association-release", &Sha256Digest::of_payload(input.raw()).to_string(), &error.to_string(),
+                            ody_application::services::operational_failure_service::FailureEffect::Committed)));
+                    }
                     return if released {
                         project_documents::after_release(&bound_root, context.database_path(), input, response)
                     } else { Ok(response) };
+                }
+                if input.is_pre_tool_use() && failure_command.is_none()
+                    && ody_application::services::operational_failure_service::latest(records).is_some()
+                    && (known_product_effect || matches!(&bash_pre_guard, Case4BashPreGuard::BoundMutation)
+                        || input.delegated_dispatch().is_some()
+                        || code_command.as_ref().is_some_and(|a| crate::code_evidence_entrypoint::is_mutation(a))
+                        || verification_command.as_ref().is_some_and(|a| a.get(2).is_some_and(|v| matches!(v.as_str(), "run" | "prepare")))
+                        || input.tool_activity().is_some_and(|tool| tool.kind == ody_project_system::codex_hook::activity::ToolActivityKind::TriggerTurn)) {
+                    return Ok(CodexHookResponse::DenyPreTool { reason: "Ody: After the inability-to-proceed review, stop new development, checks, delegation, and re-execution. Handle the original execution's results, Case records, document closeout, and the actual Stop.".into() });
                 }
                 if input.subagent_start().is_some() {
                     return reconcile_delegated_event(
@@ -3008,7 +3067,11 @@ fn handle_project_response_in_phase(
                 release_authority,
             ) {
                 return Ok(CodexHookResponse::Continue.with_notice(format!(
-                    "Ody terminal association release could not be confirmed: {error}"
+                    "Ody terminal association release could not be confirmed: {error}. Prior outcome: {response:?}\n{}",
+                    crate::operational_failure_entrypoint::diagnostic(Path::new(root.bootstrap_root), context.database_path(), root.cycle_id,
+                        ody_application::services::operational_failure_service::FailurePoint::AssociationRelease,
+                        "association-release", &Sha256Digest::of_payload(input.raw()).to_string(), &error.to_string(),
+                        ody_application::services::operational_failure_service::FailureEffect::Committed)
                 )));
             }
             return if release_authority.is_some() {
@@ -4635,6 +4698,9 @@ fn resolve_effect_control_suffix(
     records: &[StoredCanonicalSource],
     state: CycleState,
 ) -> EntryResult<ody_application::services::control_boundary_service::SettledControlSuffix<'_>> {
+    let records = match records.iter().position(ody_application::services::operational_failure_service::is_record) {
+        Some(position) => &records[..position], None => records,
+    };
     if state.attempt().is_some_and(|attempt| attempt.stage().number() >= 4) {
         Ok(resolve_delegated_control_suffix(records)?)
     } else {
@@ -4651,6 +4717,9 @@ fn constrain_next_operation_except(
     if contract.operation().is_none()
         && contract.runtime_recovery_operation().is_none()
         && contract.omission_report_operation().is_none()
+        && !matches!(contract.current_state(),
+            CycleStateView::Active(_) | CycleStateView::Waiting { .. }
+                | CycleStateView::Blocked(_) | CycleStateView::ReportCloseOperations(_))
     {
         return Ok(contract);
     }
@@ -4668,6 +4737,9 @@ fn constrain_next_operation_from_snapshot(
     if contract.operation().is_none()
         && contract.runtime_recovery_operation().is_none()
         && contract.omission_report_operation().is_none()
+        && !matches!(contract.current_state(),
+            CycleStateView::Active(_) | CycleStateView::Waiting { .. }
+                | CycleStateView::Blocked(_) | CycleStateView::ReportCloseOperations(_))
     {
         return Ok(contract);
     }

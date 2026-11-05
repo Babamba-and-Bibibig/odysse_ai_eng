@@ -1,5 +1,6 @@
 //! Composition root for project identity, trace inspection, and canonical-cycle commands.
 
+
 mod canonical_cycle_entrypoint;
 mod code_evidence_entrypoint;
 mod codex_hook_entrypoint;
@@ -7,6 +8,7 @@ mod cycle_create_entrypoint;
 mod cycle_summary;
 mod delegated_prompt_file;
 mod delegated_restriction_entrypoint;
+mod operational_failure_entrypoint;
 mod next_operation_renderer;
 mod project_context;
 mod project_history_entrypoint;
@@ -101,7 +103,7 @@ pub(crate) fn is_help_request(args: &[String]) -> bool {
     match args {
         [value] => flag(value),
         [group, value] => matches!(group.as_str(), "cycle" | "memory" | "hook" | "report" | "project" | "trace" | "project-docs" | "verification" | "delegation" | "assist" | "output" | "code-evidence") && flag(value),
-        [group, command, value] => group == "memory" && matches!(command.as_str(), "save" | "list" | "read") && flag(value),
+        [group, command, value] => group == "memory" && matches!(command.as_str(), "save" | "list" | "read" | "restore") && flag(value),
         _ => false,
     }
 }
@@ -212,7 +214,7 @@ fn print_help() {
          \n  hook setup --repo-root <path> --installation-id <64hex> --candidate-sha256 <64hex> [--restart-pointer <db#cycle>]\
          \n  hook status --repo-root <path>\
          \n  hook disable|rollback --repo-root <path>\
-         \n  memory save|list|read --repo-root <path> --session-id <id> [--task <name>] [--input-json <notes>] [--query <text>] [--id <hash>] [--sections remaining,next_action|all] [--scope <saved-scope|all(list-only)>]\
+         \n  memory save|list|read|restore --repo-root <path> --session-id <id> [--task <name>] [--input-json <notes>] [--query <text>] [--id <hash>] [--sections remaining,next_action|all] [--scope <saved-scope|all(list-only)>] [--batch-id <hash> --cursor <entry:page>]\
          \n  project-docs status|finish --repo-root <path> --cycle-id <id> --session-id <id> --turn-id <id> [--input-json <document-review>]\
          \n  cycle status --db <path> --cycle-id <id> [--repo-root <path>] [--format actionable|full] [--known-work-input-sha256 <64hex>]\
          \n  cycle transition --db <path> --cycle-id <id> [--repo-root <path>]\

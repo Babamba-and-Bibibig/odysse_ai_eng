@@ -27,7 +27,7 @@ impl NoticeState {
 
     pub(super) fn startup_closeout(&self, cycle: &str) -> Option<String> {
         self.closeout.as_ref().map(|closeout|
-            format!("Ody job cycle {cycle}: {}. Existing termination request and document closeout ownership are preserved. Session startup alone does not resume product work or closeout ownership.", closeout.label))
+            format!("Ody 작업싸이클 {cycle}: {}. 기존 종료 요청·문서 마감 소유권을 보존했습니다. 세션 시작만으로 제품 작업이나 마감 소유권을 재개하지 않습니다.", closeout.label))
     }
 }
 
@@ -39,7 +39,7 @@ pub(super) fn for_cycle(
     let closeout = project_documents::closeout_notice(root, records, state)?;
     let stage = state_label(state);
     let label = closeout.as_ref().map_or(stage.clone(), |notice|
-        format!("{}\nStage before termination (history): {stage}", notice.label));
+        format!("{}\n종료 전 단계(이력): {stage}", notice.label));
     Ok(NoticeState { label, closeout })
 }
 
@@ -51,8 +51,8 @@ pub(super) fn current_in_phase(args: &[String], reads: &mut HookReadPhase) -> En
     let manager = ProjectCodexHookManager::new(root.as_path())?;
     let installation = options.required_non_blank("installation-id")?;
     let label = match manager.resolve_installed_association(installation)? {
-        ProjectHookAssociation::Unbound => "Normal mode",
-        ProjectHookAssociation::Pending(_) => "Awaiting start",
+        ProjectHookAssociation::Unbound => "일반 모드",
+        ProjectHookAssociation::Pending(_) => "시작 대기",
         ProjectHookAssociation::Bound(cycle)
         | ProjectHookAssociation::TerminalPending { active_cycle_id: cycle, .. } => {
             let context = reads.context_for_cycle(root.as_path(), installation, &cycle)?;
@@ -98,13 +98,13 @@ fn decorate(
     let Some(notice) = value.get("systemMessage").and_then(Value::as_str) else {
         return Ok(encoded);
     };
-    let label = read_label().unwrap_or_else(|error| format!("Stage Unavailable: {error}"));
+    let label = read_label().unwrap_or_else(|error| format!("Stage 확인 불가: {error}"));
     value["systemMessage"] = Value::String(with_label(notice, &label));
     Ok(serde_json::to_vec(&value)?)
 }
 
 pub(super) fn with_label(notice: &str, label: &str) -> String {
-    format!("{notice}\nCurrent stage: {label}")
+    format!("{notice}\n현재 단계: {label}")
 }
 
 pub(super) fn current_stage(state: CycleState) -> Option<CanonicalStage> {
@@ -121,9 +121,9 @@ pub(super) fn current_stage(state: CycleState) -> Option<CanonicalStage> {
 pub(super) fn state_label(state: CycleState) -> String {
     if let Some(stage) = current_stage(state) {
         let phase = match state.view() {
-            CycleStateView::Waiting { .. } => " · Waiting",
-            CycleStateView::Blocked(_) => " · Blocked",
-            CycleStateView::InterruptHandoffPending(_) => " · Interruption handoff",
+            CycleStateView::Waiting { .. } => " · 대기",
+            CycleStateView::Blocked(_) => " · 차단",
+            CycleStateView::InterruptHandoffPending(_) => " · 중단 인계",
             _ => "",
         };
         format!(
@@ -133,9 +133,9 @@ pub(super) fn state_label(state: CycleState) -> String {
         )
     } else {
         match state.view() {
-            CycleStateView::FinalClose => "Job cycle ended · awaiting detachment".into(),
-            CycleStateView::InterruptedHandoffComplete => "Interrupted handoff complete".into(),
-            _ => "Stage Unavailable".into(),
+            CycleStateView::FinalClose => "싸이클 종료 · 연결 해제 대기".into(),
+            CycleStateView::InterruptedHandoffComplete => "중단 인계 완료".into(),
+            _ => "Stage 확인 불가".into(),
         }
     }
 }

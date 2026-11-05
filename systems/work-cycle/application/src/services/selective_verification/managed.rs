@@ -621,7 +621,7 @@ fn definition_lock(records: &[StoredCanonicalSource]) -> Result<Option<(Definiti
     {
         let injection = context.instruction(record)
             .map_err(|e| e.to_string())?;
-        if injection.approval_evidence_record_id() != approval.source().record_id() {
+        if injection.approval_evidence_record_id() != Some(approval.source().record_id()) {
             continue;
         }
         let Some(work) = context.plan(&injection)? else { continue };
@@ -656,7 +656,7 @@ pub(super) fn validate_selection(work: &Work, records: &[StoredCanonicalSource])
     let Some(managed) = &work.managed else {
         return require(
             !selected(records),
-            "this job cycle selected managed verification; a legacy input cannot disable it",
+            "this cycle selected managed verification; a legacy input cannot disable it",
         );
     };
     revision::validate_selection(work, records)?;

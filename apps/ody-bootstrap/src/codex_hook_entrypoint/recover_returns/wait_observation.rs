@@ -47,7 +47,7 @@ pub(super) fn mark_event(
         user_turn_id: input.runtime_turn_id().map(str::to_owned),
         kind: EVENT_KIND.into(),
         role_name: "Orchestra".into(),
-        summary: "State recovery for the actual input complete; redelivery of the same input reads current guidance only".into(),
+        summary: "실제 입력의 상태 회수 완료; 동일 입력 재수신은 현재 안내만 조회".into(),
         body: json!({"trigger_hash":Sha256Digest::of_payload(&input.storage_bytes()?).to_string(),
             "execution_scope":scope})
         .to_string(),
@@ -104,7 +104,7 @@ pub(super) fn record(
         user_turn_id: None,
         kind: KIND.into(),
         role_name: "Orchestra".into(),
-        summary: "Actor state checked for an actual event; this grants no execution, completion or retry authority".into(),
+        summary: "실제 사건의 담당 상태 확인; 실행·완료·재시도 권한이 아님".into(),
         body,
         metadata_json: json!({"producer":"codex_hook", "wait_execution_scope":scope}).to_string(),
         received_at: captured_at(),
@@ -143,6 +143,6 @@ pub(in crate::codex_hook_entrypoint) fn wait_denial(
     }
     let ready = body["ready"].as_bool().ok_or("wait observation lacks its result")?;
     Ok((!ready).then(|| format!(
-        "Ody additional delegated wait denied: the current actor's active/approval-wait state is unverified. {}. Check original execution evidence and current recovery guidance. Do not infer interruption, re-execution or approval.",
-        body["notice"].as_str().unwrap_or("State unverified"))))
+        "Ody 추가 위임 대기 거부: 현재 담당의 활성/승인 대기 상태가 확인되지 않았습니다. {}. 원래 실행 근거와 현재 복구 안내를 확인하세요. 중단·재실행·승인을 추정하지 마세요.",
+        body["notice"].as_str().unwrap_or("상태 미확인"))))
 }

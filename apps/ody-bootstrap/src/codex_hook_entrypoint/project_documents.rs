@@ -33,7 +33,25 @@ pub(super) fn after_release(
     input: &CodexHookInput,
     response: CodexHookResponse,
 ) -> EntryResult<CodexHookResponse> {
-    requests::after_release(root, database, input, response)
+    match requests::after_release(root, database, input, response.clone()) {
+        Ok(delivered) => Ok(delivered),
+        Err(error) => {
+            let notice = crate::operational_failure_entrypoint::diagnostic(
+                Path::new(root.bootstrap_root), database, root.cycle_id,
+                ody_application::services::operational_failure_service::FailurePoint::PostReleaseDelivery,
+                "closeout-followup-delivery", &Sha256Digest::of_payload(input.raw()).to_string(),
+                &error.to_string(), ody_application::services::operational_failure_service::FailureEffect::Committed);
+            Ok(preserve_notice(response, format!("Request delivery after termination and disconnection is incomplete. The existing termination will not be rerun.\n{notice}")))
+        }
+    }
+}
+
+pub(super) fn preserve_notice(response: CodexHookResponse, notice: String) -> CodexHookResponse {
+    let notice = match &response {
+        CodexHookResponse::WithNotice { notice: Some(prior), .. } => format!("{prior}\n{notice}"),
+        _ => notice,
+    };
+    response.with_notice(notice)
 }
 
 pub(super) fn recover_output(
@@ -44,7 +62,7 @@ pub(super) fn recover_output(
     // Optional output recovery must not replace unrelated existing control decisions.
     match requests::recover_output(args, input, response.clone()) {
         Ok(recovered) => recovered,
-        Err(error) => response.with_notice(format!("Ody pending-request delivery verification failed: {error}. Do not treat delivery or execution as complete.")),
+        Err(error) => preserve_notice(response, format!("Ody could not confirm pending request delivery: {error}. Do not consider delivery or execution complete.")),
     }
 }
 
@@ -341,6 +359,7 @@ fn read_pending(
         }
         previous["id"] = json!(id);
         previous["head"] = json!(records.last().unwrap().source().envelope_hash().to_string());
+        bind_failure_review(records, &mut previous);
         // A new head requires a new review, not an artificial second document edit.
         previous["supersedes"] = json!(previous_id);
         record_event(root, &id, previous.clone())?;
@@ -454,6 +473,7 @@ fn transfer_pending(
     previous["turn"] = json!(prompt.turn_id());
     previous["head"] =
         json!(records.last().ok_or("closeout lacks head")?.source().envelope_hash().to_string());
+    bind_failure_review(records, &mut previous);
     // Keep the original closeout baseline across real supplemental inputs.
     previous["continuation_prompt"] = json!(std::str::from_utf8(input.raw())?);
     record_event(root, &id, previous.clone())?;
@@ -647,11 +667,32 @@ fn closeout_context_with_body(
     }
     let request_context = requests::review_context(root, pending, true)?;
     Ok(format!(
-        "Automatic project documentation closeout pending. FinalClose is not yet committed.\nTermination reason: {}\nActual contents of {}/doc/ender.md:\n<project-ender>\n{ender}\n</project-ender>\nCurrent document inventory: {}\nRecord only this job cycle's actual product changes, verification results, FAIL/UNRUN and remaining work in each document's proper role. You must update 02_recent_changes.md with the final results. This closeout authority does not include product-source edits, additional checks, delegation or retries. Do not run Ody's root ender.md or automatically close out ody_doc/.\nModify documents only through apply_patch targeting the nine paths above. If ender.md itself was changed or restored, reread its current contents before confirmation with this standalone command:\n{status}\nThen confirm by adding --input-json '<JSON>' to this standalone command:\n{command}\nJSON format: {{\"summary\":\"Actual product work summary\",\"documents\":[{{\"path\":\"filename\",\"disposition\":\"updated or unchanged\",\"reason\":\"Actual reason for the change or NO CHANGE\"}}]}}. Review all nine files exactly once; changes are compared with hashes at closeout start. After confirmation, execute the original normal closure command as a fresh submission, or continue the actual Stop for error/user termination.",
+        "Automatic project document closeout is pending. FinalClose has not yet been confirmed.\nTermination reason: {}\n{}/doc/ender.md actual contents:\n<project-ender>\n{ender}\n</project-ender>\nCurrent document inventory: {}\nDocument only this job cycle's actual product changes, check results, FAIL/UNRUN and remaining work according to each document's role. You must update 02_recent_changes.md with this final outcome. Product source edits, additional checks, delegation and retries are not included in this closeout authority. Do not execute the Ody root ender.md or automatically close out ody_doc/.\nModify documents only through apply_patch targeting the nine paths above. If you edited or restored ender.md itself, reread its current contents with the following standalone command before confirmation:\n{status}\nThen confirm by appending --input-json '<JSON>' to the following standalone command:\n{command}\nJSON format: {{\"summary\":\"실제 제품 작업 요약\",\"documents\":[{{\"path\":\"파일명\",\"disposition\":\"updated 또는 unchanged\",\"reason\":\"변경 또는 NO CHANGE의 실제 이유\"}}]}}. Review each of the nine files exactly once; update status is determined against the hashes at the start of closeout. After confirmation, execute the original normal termination command as a new input, or continue the actual Stop for error/user termination.",
         pending["reason"].as_str().unwrap_or("job cycle completion"),
         root.project_root,
         inventory(root),
     ) + &format!("\n{request_context}") + &context_delivery::marker(&delivery))
+}
+
+fn bind_failure_review(records: &[StoredCanonicalSource], pending: &mut Value) {
+    if pending["kind"] == "failed"
+        && let Some(review) = ody_application::services::operational_failure_service::latest(records) {
+        pending["failure_review"] = json!({"id":review.source().record_id(),
+            "sha256":review.source().envelope_hash().to_string()});
+    }
+}
+
+/// Operational failure closes distinguish a missing closeout capability from ordinary review work.
+pub(super) fn prepare_operational_failure(root: &RootContext<'_>, records: &[StoredCanonicalSource],
+    input: &CodexHookInput, reason: &str) -> EntryResult<(Option<String>, ody_domain::canonical_close::FailureDocumentOutcome)> {
+    use ody_domain::canonical_close::FailureDocumentOutcome;
+    let previous = latest_pending_including_reentered(root, records)?;
+    if (previous.is_none() && !configured(root)?) || !has_work(root, records)? {
+        return Ok((None, FailureDocumentOutcome::NotRequired));
+    }
+    // An actual read error is evidence of a broken closeout dependency, not a normal user wait.
+    documents(root)?;
+    Ok((prepare(root, records, input, "failed", reason)?, FailureDocumentOutcome::Completed))
 }
 
 /// Called only after the original termination boundary has proved its authority.
@@ -724,6 +765,7 @@ pub(super) fn prepare(
             "head":records.last().unwrap().source().envelope_hash().to_string(),
             "documents":inventory(root),
             "trigger":std::str::from_utf8(input.raw())?});
+        bind_failure_review(records, &mut value);
         if let Some(previous) = &previous {
             inherit_reentry_baseline(&mut value, previous, records);
         }
@@ -982,8 +1024,12 @@ pub(super) fn resume_stop(
     if input.stop().is_none() {
         return Ok(None);
     }
+
     let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory
         .load_snapshot(context.database_path(), root.cycle_id)?;
+    if let Some(outcome) = super::operational_failure::route(input, context.database_path(), root, &snapshot)? {
+        return Ok(Some(outcome));
+    }
     let Some(pending) = pending(root, snapshot.records(), input)? else { return Ok(None) };
     if !completed(root, &pending)? {
         return Ok(Some(terminal::StopBoundaryOutcome::new(

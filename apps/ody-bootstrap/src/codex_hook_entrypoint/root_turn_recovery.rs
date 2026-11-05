@@ -5,7 +5,7 @@ use ody_application::services::control_boundary_service::root_turn_recovery as c
 
 
 pub(super) const CONNECTED: &str = "Ody attached the host recovery turn to existing formal execution authority. Approval, stage, delegate and stored results are preserved. Attachment does not mean delegate startup, verification re-execution or task completion. Review any stored returns first; if execution effects are uncertain, inspect existing evidence. Query the latest head and command before continuing remaining work.";
-pub(super) const WAITING: &str = "Ody work stopped / awaiting execution-authority attachment: existing approval, stage and stored results are preserved. If the current turn's official host lineage cannot be verified, actual supplementary user input can establish attachment. A general question can also be supplementary input; do not demand the continue marker used for Stage 3 plan approval. Do not manufacture user input from automatic restart guidance or repeat the same denied command. After attachment, inspect stored returns and execution effects first.";
+pub(super) const WAITING: &str = "Ody work paused / awaiting execution-authority reconnection: existing approvals, stages and saved results are preserved. If the current turn's official host lineage cannot be verified, a real supplemental user input can establish the connection. An ordinary question can also be supplemental input; do not require the continuation marker used for Stage3 plan approval. Do not turn automatic restart guidance into user input or repeat the same rejected command. After reconnection, first inspect saved returns and execution effects.";
 
 pub(super) fn attach(
     input: &CodexHookInput,

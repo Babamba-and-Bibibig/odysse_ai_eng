@@ -9,6 +9,7 @@ pub(in crate::services::next_operation_service) fn for_operation(
 ) -> Vec<RequiredInput> {
     let Some(operation) = operation else { return Vec::new() };
     match operation {
+        NextOperation::ReviewPartialReport => vec![record_id(), stdin("partial_report_review_json", "JSON from cycle partial-report: exact head_record_id/root_record_id, classification, reason, actual evidence, reviewed_return and omitted_roles; never replace normal waits or invent approval/Stage8")],
         NextOperation::ReviewStageTransition => vec![
             record_id(),
             stdin("transition_review_json",

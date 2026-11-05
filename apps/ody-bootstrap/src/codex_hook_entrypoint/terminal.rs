@@ -80,7 +80,7 @@ pub(super) fn route_stop_after_recovery(
         && current_approval_wait_has_no_execution(input, database, root, head).unwrap_or(false)
     {
         outcome = StopBoundaryOutcome::new(CodexHookResponse::Block {
-            reason: format!("The current delegate is actually waiting for host approval. Do not end with an unfinished final response; tell the user the request and verification limits, then wait for the existing delegate's result and the host decision. A confirmed invisible approval prompt is a separate incident. Do not repeatedly request the same approval or approve, interrupt or rerun on the user's behalf. Preserve the job cycle, stage, approvals, unfinished work and formal return review.\n{notice}"),
+            reason: format!("현재 담당의 실제 호스트 승인 대기입니다. 미완료 최종 응답으로 끝내지 말고 사용자에게 요청과 확인 한계를 알린 뒤 기존 담당의 결과·호스트 결정을 기다리세요. 승인 화면이 보이지 않는다는 확인은 별도 장애이며, 같은 승인을 반복 요구하거나 승인·중단·재실행을 대신하지 마세요. 싸이클·단계·승인·미완료 작업과 정식 반환 검토는 유지됩니다.\n{notice}"),
         }, None);
         notice.clear();
     }
@@ -94,7 +94,7 @@ pub(super) fn route_stop_after_recovery(
             root,
             &format!(
                 // Factual failure evidence consumed after an actual root Stop, not an instruction to end a response.
-                "After formal recovery review, recovery of the original execution evidence failed and no execution is currently permitted. {notice}"
+                "정식 복구 검토 후 원래 실행 근거 회수에 실패했고 현재 허용된 실행이 없습니다. {notice}"
             ),
         )?;
         notice.clear();
@@ -128,13 +128,13 @@ pub(super) fn close_failed_cycle(
             != super::RootFormalTurnStatus::Current
     {
         return Ok(StopBoundaryOutcome::terminal_unresolved(
-            "Ody failure termination is processed only at the current formal root Stop.",
+            "Ody 오류 종료는 현재 정식 root Stop에서만 처리합니다.",
         ));
     }
     let stop = input.stop().ok_or("failure termination requires actual Stop")?;
     if snapshot.state().close_failed(reason).is_err() {
         return Ok(StopBoundaryOutcome::terminal_unresolved(
-            "Ody does not automatically failure-terminate a user-input wait or an already completed state.",
+            "Ody 사용자 입력 대기·완료 상태는 오류로 자동 종료하지 않습니다.",
         ));
     }
     if let Some(reason) = super::project_documents::prepare(
@@ -188,7 +188,7 @@ pub(super) fn close_failed_cycle(
         summary
     } else {
         format!(
-            "Ody's failure termination record was stored, but terminal History binding and detachment are unconfirmed. {reason}\n{:?}",
+            "Ody 오류 종료 기록은 저장됐지만 종료 이력 결속·연결 해제는 확인되지 않았습니다. {reason}\n{:?}",
             outcome.response
         )
     };
@@ -197,7 +197,7 @@ pub(super) fn close_failed_cycle(
 
 pub(super) fn failure_summary(state: ody_domain::canonical_cycle::CycleState, reason: &str) -> EntryResult<String> {
     let attempt = state.attempt().ok_or("failure summary requires an unfinished attempt")?;
-    Ok(format!("Ody job cycle ended unfinished because of an error (Stage {}). {reason}\nExisting work results, failures and unfinished records are preserved.", attempt.stage().number()))
+    Ok(format!("Ody 작업싸이클을 오류로 미완료 종료했습니다 (Stage {}). {reason}\n기존 작업 결과·실패·미완료 기록을 보존했습니다.", attempt.stage().number()))
 }
 
 fn current_approval_wait_has_no_execution(
@@ -278,7 +278,11 @@ pub(super) fn route_stop_boundary_with_outcome(
     let control = open_control_read_only(database)?;
     let (context, authority) = match cycle_id {
         Some(cycle_id) => {
-            let authority = match control.recovery_authority(cycle_id) {
+            let snapshot = CanonicalEvidenceStoreFactory.load_snapshot(database, cycle_id)?;
+            if let Some(root) = root {
+                if let Some(outcome) = super::operational_failure::route(input, database, root, &snapshot)? { return Ok(outcome); }
+            }
+            let authority = match ControlBoundaryService::recovery_authority_from_snapshot(snapshot.records()) {
                 Ok(authority) => authority,
                 Err(error) => {
                     return Ok(StopBoundaryOutcome::new(
@@ -324,7 +328,7 @@ pub(super) fn route_stop_boundary_with_outcome(
                             _ => None,
                         })
                         // Fallback diagnosis for this actual root Stop; autonomous termination follows the documented fatal-error exception.
-                        .unwrap_or("The job cycle could not be completed under the stored failure/blocked judgment.");
+                        .unwrap_or("저장된 실패·차단 판단으로 작업싸이클을 완수하지 못했습니다.");
                     return close_failed_cycle(input, database, root, reason);
                 }
                 if root.cycle_id == cycle_id
@@ -337,7 +341,7 @@ pub(super) fn route_stop_boundary_with_outcome(
                 {
                     return Ok(StopBoundaryOutcome::new(
                         CodexHookResponse::Continue.with_notice(
-                            format!("{} Ending this response is not job cycle termination, detachment or resumed execution.", super::root_turn_recovery::WAITING),
+                            format!("{} 응답 종료는 싸이클 종료·연결 해제·실행 재개가 아닙니다.", super::root_turn_recovery::WAITING),
                         ),
                         None,
                     ));
@@ -362,16 +366,16 @@ pub(super) fn route_stop_boundary_with_outcome(
                         }
                         return Ok(StopBoundaryOutcome::new(CodexHookResponse::Block {
                             reason: format!("{} {}",
-                                contract.unavailable_reason().unwrap_or("The protected command's execution state must be checked."),
+                                contract.unavailable_reason().unwrap_or("보호 명령의 실행 상태를 확인해야 합니다."),
                                 if contract.runtime_recovery_operation().is_some_and(|recovery| recovery.operation().is_some()) {
-                                    "First review the formal RuntimeRecovery provided for the current state."
-                                } else { "Preserve the existing execution and approval waits." }),
+                                    "현재 상태에 제공된 정식 RuntimeRecovery를 먼저 검토하세요."
+                                } else { "기존 실행·승인 대기를 유지합니다." }),
                         }, None));
                     }
                     Err(error) => {
                         return Ok(StopBoundaryOutcome::new(
                             CodexHookResponse::Block { reason: format!(
-                                "Ody Stop execution constraint inspection failed: {error}; job cycle state was not changed. Inspection failure alone does not permit ending an unfinished response. Preserve the original execution effects and check the formal recovery path."
+                                "Ody Stop execution constraint inspection failed: {error}; cycle state was not changed. 조회 실패만으로 미완료 응답 종료를 허용하지 않습니다. 원래 실행 효과를 보존하고 정식 복구 경로를 확인하세요."
                             ) },
                             None,
                         ));
@@ -408,13 +412,13 @@ pub(super) fn route_stop_boundary_with_outcome(
                 && input.runtime_session_id() == authority.runtime_session_id()
                 && input.observed_runtime_agent_id().is_none()
                 && CloseLifecycleService::new(CanonicalEvidenceStoreFactory.open_read_only(database)?)
-                    .validate_exact_failure_termination_final_close(cycle_id).is_ok());
+                    .validate_exact_any_failure_termination_final_close(cycle_id).is_ok());
             if exact_failure_close {
                 if prepare_terminal_history(database, cycle_id, root)?
                     == TerminalCompositionDisposition::NotTerminal
                 {
                     return Ok(StopBoundaryOutcome::terminal_unresolved(
-                        "Could not verify preparation of Ody's failure termination history.",
+                        "Ody 오류 종료 이력 준비를 확인하지 못했습니다.",
                     ));
                 }
                 let root = root.ok_or("failure close lacks root")?;
@@ -422,7 +426,7 @@ pub(super) fn route_stop_boundary_with_outcome(
                     == TerminalCompositionDisposition::NotTerminal
                 {
                     return Ok(StopBoundaryOutcome::terminal_unresolved(
-                        "Could not verify binding of Ody's failure termination history.",
+                        "Ody 오류 종료 이력 결속을 확인하지 못했습니다.",
                     ));
                 }
                 return Ok(StopBoundaryOutcome::new(
@@ -446,7 +450,7 @@ pub(super) fn route_stop_boundary_with_outcome(
                         database,
                         root,
                         // Preserve the observed recovery ambiguity in this Stop's failure record; this text grants no response-ending authority.
-                        "Stored execution/recovery evidence is ambiguous; automatic progress is unavailable (AmbiguousRecovery).",
+                        "저장된 실행·복구 근거가 불명확하여 자동 진행할 수 없습니다 (AmbiguousRecovery).",
                     );
                 }
                 return Ok(StopBoundaryOutcome::new(selected_response, None));
@@ -516,7 +520,7 @@ fn close_unresolved_protected_effect(
     let _lock = match admissions.try_cycle_control_lock() {
         Ok(lock) => lock,
         Err(error) => return Ok(StopBoundaryOutcome::new(CodexHookResponse::Block {
-            reason: format!("Could not bind the protected command's state to termination: {error}. The existing execution state is preserved and termination will not proceed."),
+            reason: format!("보호 명령 상태를 종료에 결속하지 못했습니다: {error}. 기존 실행 상태를 보존하며 종료하지 않습니다."),
         }, None)),
     };
     let snapshot = CanonicalEvidenceStoreFactory.load_snapshot(database, root.cycle_id)?;
@@ -530,11 +534,11 @@ fn close_unresolved_protected_effect(
         || contract.runtime_recovery_operation().is_some_and(|recovery| recovery.operation().is_some())
     {
         return Ok(StopBoundaryOutcome::new(CodexHookResponse::Block {
-            reason: "Execution evidence changed during termination review. Recheck the current state and permitted recovery; do not close with an error using the previous evidence.".into(),
+            reason: "종료 검토 중 실행 근거가 달라졌습니다. 현재 상태와 허용된 복구를 다시 확인하며 이전 근거로 오류 종료하지 않습니다.".into(),
         }, None));
     }
     close_failed_cycle(input, database, root,
-        "The protected command's execution result is unresolved, so safe progress is impossible, and no execution or recovery is currently permitted. The original execution evidence and error were preserved, and the effect was not executed again.")
+        "보호 명령의 실행 결과가 확정되지 않아 안전하게 진행할 수 없으며 현재 허용된 실행·복구가 없습니다. 원래 실행 근거와 오류를 보존하고 해당 효과를 다시 실행하지 않았습니다.")
 }
 
 pub(super) fn bind_terminal_history(

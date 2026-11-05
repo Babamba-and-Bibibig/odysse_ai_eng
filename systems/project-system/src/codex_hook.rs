@@ -1487,27 +1487,27 @@ pub fn route_stop_with_outcome(
         Ok(decision @ StopDecision::WorkRemaining { current_stage, remaining_stages }) => {
             let response = if inspection.pending_permission().is_some() {
                 CodexHookResponse::Block {
-                    reason: "Waiting for the user's execution permission decision. Authorized work remains; do not end with a final response. Wait for the actual decision on the existing request. This grants no authority to reissue requests, automatically approve or retry commands with unknown effects.".into(),
+                    reason: "사용자의 실행 권한 결정을 기다립니다. 승인된 작업이 남아 있으므로 최종 응답으로 끝내지 말고 기존 요청의 실제 결정을 기다리세요. 요청 재발행·자동 승인·효과 불명 재실행 권한은 생기지 않습니다.".into(),
                 }
             } else if matches!(
                 inspection.state().view(),
                 ody_domain::canonical_cycle::CycleStateView::Blocked(_)
             ) {
                 CodexHookResponse::Continue.with_notice(
-                    "The job cycle is blocked. Report failure evidence and the required user decision, then follow the formal recovery procedure.",
+                    "작업싸이클이 차단되어 있습니다. 실패 근거와 필요한 사용자 결정을 알리고 정식 복구 절차를 따르세요.",
                 )
             } else {
                 let next = match inspection.next_operation() {
                     Ok(operation) => format!(
-                        "Current state: {:?}; next operation: {:?}; execution requirement: {:?}. {}",
+                        "현재 상태: {:?}; 다음 작업: {:?}; 실행 조건: {:?}. {}",
                         operation.disposition(), operation.operation(), operation.execution_requirement(),
-                        operation.unavailable_reason().unwrap_or("Use the current actionable status's argv and required input."),
+                        operation.unavailable_reason().unwrap_or("현재 actionable status의 argv와 필수 입력을 사용하세요."),
                     ),
-                    Err(error) => format!("Next-operation diagnosis unavailable: {}. Preserve the original failure evidence and check whether formal recovery is possible.", error.unavailable_reason()),
+                    Err(error) => format!("다음 작업 진단 불가: {}. 원래 실패 근거를 보존하고 정식 복구 가능 여부를 확인하세요.", error.unavailable_reason()),
                 };
                 CodexHookResponse::Block {
                     reason: format!(
-                        "[Ody · job cycle] Approved work remains at Stage {} ({remaining_stages} stages remaining). {next} Preparation rejection is grounds to correct that request's input, not proof that all earlier executions had no effects or permission to terminate. Preserve actual approval, input-review and delegate-return waits; do not rerun the same command with unknown effects. Complete the Stage9 HTML report and Stage10 final delivery.",
+                        "[Ody · 작업싸이클] Stage {}의 승인된 작업이 남아 있습니다(남은 단계 {remaining_stages}개). {next} 준비 거부는 해당 요청의 입력을 교정할 근거이며 이전 실행 전체의 무효과나 종료 허가는 아닙니다. 실제 승인·입력 검토·담당 반환 대기를 유지하고 같은 효과 불명 명령을 재실행하지 마세요. Stage9 HTML 보고서와 Stage10 최종 전달까지 완료하세요.",
                         current_stage.number(),
                     ),
                 }
@@ -1519,7 +1519,7 @@ pub fn route_stop_with_outcome(
         }
         Err(denied) => StopRouteOutcome {
             response: CodexHookResponse::Block {
-                reason: format!("Ody Stop denied by durable job cycle state: {denied:?}"),
+                reason: format!("Ody Stop denied by durable work-cycle state: {denied:?}"),
             },
             decision: None,
         },
@@ -2899,10 +2899,28 @@ impl BashAdmissionStore {
     /// # Errors
     /// Rejects an invalid excluded ID, unsafe entry, corrupt record, or unreadable store.
     pub fn unresolved_operations_at_heads_except(
+        &self, heads: &[(u64, Sha256Digest)], authenticated_pending_id: Option<&str>,
+    ) -> Result<Vec<(String, UnresolvedBashExecution)>, BashAdmissionError> {
+        use ody_domain::canonical_close::FailureExecutionState;
+        let mut summary = Vec::new();
+        for fact in self.unresolved_facts_at_heads_except(heads, authenticated_pending_id)? {
+            let state = match fact.state { FailureExecutionState::Pending => UnresolvedBashExecution::Pending,
+                FailureExecutionState::Executing => UnresolvedBashExecution::Executing,
+                FailureExecutionState::Unknown => UnresolvedBashExecution::PartialOrUnknown };
+            let item = (fact.operation, state);
+            if !summary.contains(&item) { summary.push(item); }
+        }
+        Ok(summary)
+    }
+
+    /// Reads original admission identity and state once for current decisions and frozen failure evidence.
+    /// # Errors
+    /// Rejects unsafe/corrupt files or an invalid excluded pending identity.
+    pub fn unresolved_facts_at_heads_except(
         &self,
         heads: &[(u64, Sha256Digest)],
         authenticated_pending_id: Option<&str>,
-    ) -> Result<Vec<(String, UnresolvedBashExecution)>, BashAdmissionError> {
+    ) -> Result<Vec<ody_domain::canonical_close::FailureAdmissionFact>, BashAdmissionError> {
         if let Some(id) = authenticated_pending_id {
             validate_lower_hex_64("admission_id", id)?;
         }
@@ -2931,8 +2949,16 @@ impl BashAdmissionStore {
             if heads.get(&record.admission.snapshot_head_order())
                 .is_some_and(|hash| hash == record.admission.snapshot_head_hash())
             {
-                let item = (record.admission.operation().to_owned(), state);
-                if !unresolved.contains(&item) { unresolved.push(item); }
+                use ody_domain::canonical_close::{FailureAdmissionFact, FailureExecutionState};
+                unresolved.push(FailureAdmissionFact {
+                    admission_id: id, operation: record.admission.operation().to_owned(),
+                    head_order: record.admission.snapshot_head_order(), head_hash: record.admission.snapshot_head_hash().to_owned(),
+                    session_id: record.admission.runtime_session_id().to_owned(), turn_id: record.admission.runtime_turn_id().to_owned(),
+                    tool_use_id: record.admission.tool_use_id().to_owned(),
+                    state: match state { UnresolvedBashExecution::Pending => FailureExecutionState::Pending,
+                        UnresolvedBashExecution::Executing => FailureExecutionState::Executing,
+                        UnresolvedBashExecution::PartialOrUnknown => FailureExecutionState::Unknown },
+                });
             }
         }
         Ok(unresolved)

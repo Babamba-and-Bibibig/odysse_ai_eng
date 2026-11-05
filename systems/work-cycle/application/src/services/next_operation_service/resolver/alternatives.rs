@@ -24,10 +24,10 @@ pub(super) fn for_state_with_records(
     candidates(stage)
         .iter()
         .filter_map(|&(kind, next)| {
-            let domain_valid = state.apply_judgment(kind, RATIONALE, next).is_ok();
+            if state.apply_judgment(kind, RATIONALE, next).is_err() { return None; }
             let matrix_valid = result
                 .is_none_or(|value| validate_typed_judgment_with_evidence(value, kind, next, records).is_ok());
-            (domain_valid && matrix_valid).then_some(DecisionAlternative::new(
+            matrix_valid.then_some(DecisionAlternative::new(
                 kind,
                 next,
                 effect(stage, next),
@@ -62,7 +62,6 @@ fn candidates(stage: CanonicalStage) -> &'static [(JudgmentKind, NextDecision)] 
         ],
         CanonicalStage::UserApproval => &[
             (J::Approved, N::Enter(CanonicalStage::ImplementationPlanning)),
-            (J::CorrectionRequiresStage2, N::Enter(CanonicalStage::OrchestraPlan)),
             (
                 J::ClarificationRequired,
                 N::Wait {
@@ -93,8 +92,7 @@ fn candidates(stage: CanonicalStage) -> &'static [(JudgmentKind, NextDecision)] 
         ],
         CanonicalStage::Verification => &[
             (J::AcceptedForReport, N::Enter(CanonicalStage::ReportClose)),
-            (J::VerificationCorrectionRequired, N::Enter(CanonicalStage::Correction)),
-            (J::VerificationPlanRevisionRequired, N::Enter(CanonicalStage::OrchestraPlan)),
+            (J::AcceptedIncompleteForReport, N::Enter(CanonicalStage::ReportClose)),
             (J::RetryTest, N::RetryCurrent),
         ],
         CanonicalStage::ReportClose => &[

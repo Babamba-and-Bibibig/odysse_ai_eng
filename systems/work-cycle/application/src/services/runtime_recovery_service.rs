@@ -125,6 +125,27 @@ pub fn context(
     })
 }
 
+/// Selects a validated rejection of this exact unbound dispatch Pre. Missing output or an
+/// older dispatch's rejection never establishes that the current worker did not execute.
+pub(crate) fn non_execution_proof_for<'a>(
+    records: &'a [StoredCanonicalSource],
+    view: &DurableDelegatedLifecycleView,
+) -> RecoveryResult<Option<&'a StoredCanonicalSource>> {
+    let DurableDelegatedLifecycleView::DispatchPreObserved(pending) = view else {
+        return Ok(None);
+    };
+    for row in records.iter().rev() {
+        let Some(data) = decode(row)? else { continue };
+        let RuntimeRecoveryEvent::NonExecutionProof(proof) = data.event else { continue };
+        if proof.injection_id == pending.reservation().injection_record_id()
+            && proof.pre_id == pending.pre_record_id()
+        {
+            return Ok(Some(row));
+        }
+    }
+    Ok(None)
+}
+
 /// Selects completion of the current execution, including a still-unlaunched continuation's
 /// interrupted predecessor. An unused ordinary result followup is not an ended execution.
 /// Historical completion never authorizes another execution or replaces a received result.

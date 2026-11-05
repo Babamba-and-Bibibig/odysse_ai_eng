@@ -137,7 +137,7 @@ pub fn prepare_omission(
         user_turn_id: Some(actor.turn_id.clone()),
         kind: OMISSION_KIND.to_owned(),
         role_name: "Orchestra".to_owned(),
-        summary: "Report missing delegation instruction information".to_owned(),
+        summary: "위임 지시의 누락 정보 보고".to_owned(),
         body: std::str::from_utf8(body)
             .map_err(|_| invalid("omission body is not UTF-8"))?
             .to_owned(),

@@ -89,11 +89,11 @@ pub(super) fn observe(
         "wait_record_id": wait_id,
         "waiting_question": rationale,
         "candidate_sha256": digest,
-        "selection_rule": "The orchestrator must determine whether the current user input actually answers the saved question. Do not accept a status inquiry, unrelated conversation, or a different task instruction as an answer; keep waiting. If it answers the question, do not request a new keyword: run the clarify command below in this turn and continue the next operation in the same Stage. For a partial answer, preserve the information received and ask only for missing details with ClarificationRequired. Observing a candidate answer does not approve the plan or advance the Stage.",
+        "selection_rule": "현재 사용자 입력이 저장된 질문에 대한 실제 답변인지 오케스트라가 판단하세요. 상태 문의·무관한 대화·다른 작업 지시는 채택하지 말고 대기를 유지하세요. 답변으로 채택하면 새 키워드를 요청하지 말고 아래 clarify 명령을 현재 턴에서 실행한 뒤 같은 Stage의 다음 동작을 이어가세요. 부분 답변이면 받은 정보를 보존하고 부족한 항목만 다시 ClarificationRequired로 질문하세요. 후보 관측은 계획 승인이나 Stage 전진이 아닙니다.",
         "next_operation": serde_json::from_str::<serde_json::Value>(&next)?,
     });
     Ok(CodexHookResponse::AddUserPromptContext { context: guidance.to_string() }
-        .with_notice("Candidate answer saved; awaiting orchestrator acceptance"))
+        .with_notice("답변 후보 보관; 오케스트라의 채택 판단 대기"))
 }
 
 /// Reads provider bytes observed by the hook, or the exact already-accepted response on replay.

@@ -16,6 +16,8 @@ use crate::canonical_evidence::Sha256Digest;
 mod non_success_terminal;
 mod failure_termination;
 pub use failure_termination::FailureTerminationEvidenceV1;
+mod operational_failure;
+pub use operational_failure::{FailureTerminationEvidence, FailureTerminationEvidenceV2, FailureAdmissionFact, FailureExecutionState, FailureDocumentOutcome};
 mod publication_outcome;
 mod user_termination;
 
@@ -33,8 +35,8 @@ const FINAL_REPORT_MAGIC: &[u8; 4] = b"XFC1";
 const FINAL_REPORT_PRESENTATION_MAGIC: &[u8; 4] = b"XFC2";
 const FINAL_REPORT_ACCESS_MAGIC: &[u8; 4] = b"XFC3";
 const REPORT_ACCESS_DETAIL_MAX_BYTES: usize = 16_384;
-const REPORT_READY_LABEL: &str = "Ody HTML report:";
-const REPORT_UNAVAILABLE_LABEL: &str = "Ody HTML report server verification error:";
+const REPORT_READY_LABEL: &str = "Ody HTML 보고서:";
+const REPORT_UNAVAILABLE_LABEL: &str = "Ody HTML 보고서 서버 확인 오류:";
 const LEGACY_REPORT_READY_LABEL: &str = "Xavi HTML 보고서:";
 const LEGACY_REPORT_UNAVAILABLE_LABEL: &str = "Xavi HTML 보고서 서버 확인 오류:";
 

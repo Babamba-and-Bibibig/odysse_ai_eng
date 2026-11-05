@@ -43,7 +43,7 @@ use ody_domain::project_report::{
 
 const MAX_VISIBLE_PAYLOAD_CHARS: usize = 8 * 1024;
 const HUMAN_AGENT_RETURN_UNAVAILABLE_DETAIL: &str =
-    "A child return record was observed, but UTF-8 original text passing strict correlation verification is unavailable";
+    "child 반환 record는 관측되었지만 strict 상관 검증을 통과한 UTF-8 원문은 사용할 수 없습니다";
 const STRICT_STAGE5_AGENT_RETURN_DETAIL: &str =
     "strict Stage 5 code-change return body is projected only by detailed Authority code_changes";
 const STRICT_STAGE6_AGENT_RETURN_DETAIL: &str =
@@ -375,7 +375,9 @@ fn project_cycle(
         .rev()
         .find(|record| record.source().kind() == CanonicalSourceKind::FinalClose);
     let final_close = final_close_record
-        .map(|record| observed_payload(record, "Stage 10 FinalClose"))
+        .map(|record| observed_payload(record, if is_operational_failure_termination(record) {
+            "Ody operational failure at original stage"
+        } else { "Stage 10 FinalClose" }))
         .transpose()?
         .unwrap_or(match draft.snapshot.state().view() {
             CycleStateView::InterruptedHandoffComplete => {
@@ -386,6 +388,7 @@ fn project_cycle(
     let final_outcome = final_close_record.map(final_close_outcome).transpose()?;
 
     append_close_disclosures(records, &mut disclosures)?;
+    append_partial_report_disclosures(records, &mut disclosures)?;
 
     let status = classify_status(draft.snapshot.state(), &disclosures, final_outcome);
     let development_status = match project_development_status(records, &stages, status) {
@@ -430,15 +433,32 @@ fn project_development_status(
     let last = records
         .iter()
         .rev()
-        .find(|record| record.source().stage().number() <= CanonicalStage::Verification.number())?;
+        .find(|record| record.source().stage().number() <= CanonicalStage::Verification.number()
+            && !is_operational_failure_termination(record)
+            && !ody_application::services::operational_failure_service::is_record(record))?;
+    if ody_application::services::partial_report::is_record(last) {
+        return Some(CycleReportStatus::Incomplete);
+    }
     if let Some(PersistedCycleAction::Judgment(judgment)) = last.action()
-        && judgment.kind() == JudgmentKind::AcceptedForReport
+        && judgment.kind().is_report_acceptance()
         && judgment.next() == NextDecision::Enter(CanonicalStage::ReportClose)
     {
         let stage8 = stages.iter().find(|stage| stage.stage() == CanonicalStage::Verification)?;
-        return (last.source().stage() == CanonicalStage::Verification
-            && stage8.accepted_for_report(&report_reference(last).ok()?))
-        .then_some(CycleReportStatus::Complete);
+        if last.source().stage() != CanonicalStage::Verification
+            || !stage8.accepted_for_report(&report_reference(last).ok()?) { return None; }
+        return Some(match stage8.attempts().last()?.stage8_check_matrix()?.outcome() {
+            ody_domain::canonical_delegation::Stage8CheckMatrixOutcome::Fail => CycleReportStatus::Failed,
+            ody_domain::canonical_delegation::Stage8CheckMatrixOutcome::Unrun => CycleReportStatus::Incomplete,
+            _ => CycleReportStatus::Complete,
+        });
+    }
+    if records.last().is_some_and(is_operational_failure_termination) {
+        // An Ody failure is not evidence of a failed product check. Keep actual matrix results.
+        let failed_check = stages.iter().find(|stage| stage.stage() == CanonicalStage::Verification)
+            .and_then(|stage| stage.attempts().last())
+            .and_then(|attempt| attempt.stage8_check_matrix())
+            .is_some_and(|matrix| matrix.outcome() == ody_domain::canonical_delegation::Stage8CheckMatrixOutcome::Fail);
+        return Some(if failed_check { CycleReportStatus::Failed } else { CycleReportStatus::Incomplete });
     }
     // A later correction/retry invalidates the earlier development completion. Report-only
     // failures never reach this branch after an exact accepted Stage 8 boundary.
@@ -741,7 +761,7 @@ fn read_frozen_authority_reporter_input(
         return Err(integrity("accepted V2 Stage 9 handoff has a different attempt sequence"));
     }
     let expected_stage8_prefix =
-        historical_handoff_field(handoff, "ACCEPTED_STAGE8_CUTOFF_PREFIX_SHA256")?;
+        historical_handoff_field(handoff, version.cutoff_field())?;
     let expected_hash = historical_handoff_field(handoff, "REPORTER_INPUT_FILE_SHA256")?;
     let expected_length_text =
         historical_handoff_field(handoff, "REPORTER_INPUT_FILE_BYTE_LENGTH")?;
@@ -825,12 +845,24 @@ fn read_frozen_authority_reporter_input(
     let accepted_for_report = matches!(
         cutoff_record.action(),
         Some(PersistedCycleAction::Judgment(action))
-            if action.kind() == JudgmentKind::AcceptedForReport
+            if action.kind().is_reporting_basis()
                 && action.next() == NextDecision::Enter(CanonicalStage::ReportClose)
     );
+    if matches!(cutoff_record.action(), Some(PersistedCycleAction::Judgment(action))
+        if action.kind() == JudgmentKind::AcceptedIncompleteForReport)
+        != (version == ody_domain::canonical_delegation::Stage9ReporterContractVersion::V6) {
+        return Err(integrity("stored reporter version differs from its Stage 8 reporting judgment"));
+    }
+    let partial = version == ody_domain::canonical_delegation::Stage9ReporterContractVersion::V7;
+    if partial != ody_application::services::partial_report::is_record(cutoff_record) {
+        return Err(integrity("stored reporter version differs from partial-report authority"));
+    }
+    if partial && encoded["partial_report"] != hierarchy::partial_report_binding(cutoff_record)? {
+        return Err(integrity("stored partial-report evidence differs from canonical source"));
+    }
     let cutoff_envelope_hash = cutoff_record.source().envelope_hash().to_string();
     let cutoff_after_state_hash = cutoff_record.after_state().digest().to_string();
-    if cutoff_record.source().stage() != CanonicalStage::Verification
+    if (!partial && cutoff_record.source().stage() != CanonicalStage::Verification)
         || cutoff_record.source().kind() != CanonicalSourceKind::OrchestraJudgment
         || !accepted_for_report
         || frozen_boundary.get("record_id").and_then(serde_json::Value::as_str)
@@ -865,7 +897,7 @@ fn final_close_outcome(
     record: &StoredCanonicalSource,
 ) -> CycleCatalogReadResult<FinalReportOutcome> {
     if is_failure_termination(record) {
-        ody_domain::canonical_close::FailureTerminationEvidenceV1::decode(record.source().payload())
+        ody_domain::canonical_close::FailureTerminationEvidence::decode(record.source().payload())
             .map(|_| FinalReportOutcome::Failed)
             .map_err(|error| integrity(format!("failure FinalClose cannot decode: {error}")))
     } else if is_user_termination(record) {
@@ -880,7 +912,11 @@ fn final_close_outcome(
 }
 
 fn is_failure_termination(record: &StoredCanonicalSource) -> bool {
-    matches!(record.action(), Some(PersistedCycleAction::Judgment(action)) if action.kind() == JudgmentKind::FailureTerminated)
+    matches!(record.action(), Some(PersistedCycleAction::Judgment(action)) if matches!(action.kind(), JudgmentKind::FailureTerminated | JudgmentKind::OperationalFailureTerminated))
+}
+
+fn is_operational_failure_termination(record: &StoredCanonicalSource) -> bool {
+    matches!(record.action(), Some(PersistedCycleAction::Judgment(action)) if action.kind() == JudgmentKind::OperationalFailureTerminated)
 }
 
 fn is_user_termination(record: &StoredCanonicalSource) -> bool {
@@ -1279,6 +1315,27 @@ fn project_attempt_disclosures(
     Ok(disclosures)
 }
 
+fn append_partial_report_disclosures(
+    records: &[StoredCanonicalSource],
+    disclosures: &mut Vec<EvidenceDisclosure>,
+) -> CycleCatalogReadResult<()> {
+    for record in records.iter().filter(|r| ody_application::services::partial_report::is_record(r)) {
+        let data = ody_application::services::partial_report::decode(record.source()).map_err(integrity)?;
+        for omitted in data.request.omitted_roles {
+            let mut refs = vec![report_reference(record)?];
+            for id in omitted.evidence {
+                let evidence = records.iter().find(|r| r.source().record_id() == id)
+                    .ok_or_else(|| integrity("partial-report omission evidence absent"))?;
+                refs.push(report_reference(evidence)?);
+            }
+            disclosures.push(EvidenceDisclosure::new(EvidenceDisclosureKind::Other,
+                format!("Stage {} 미완료: {}", omitted.stage, omitted.reason), refs)
+                .map_err(report_model_error)?);
+        }
+    }
+    Ok(())
+}
+
 fn append_close_disclosures(
     records: &[StoredCanonicalSource],
     disclosures: &mut Vec<EvidenceDisclosure>,
@@ -1404,7 +1461,7 @@ fn advanced_record_evidence(
         record.source().related_source_record_ids().join(", ")
     };
     let payload = if delegated_followup::is_return(record) {
-        "Only child returns that pass strict correlation verification appear in the dedicated original-text area".to_owned()
+        "strict 상관 검증을 통과한 child 반환만 전용 원문 영역에 표시됩니다".to_owned()
     } else {
         let payload = filter(record.source().payload())
             .map_err(|error| integrity(format!("evidence formatting failed: {error}")))?;
@@ -1467,11 +1524,11 @@ fn recovery_record_evidence(
             let response = String::from_utf8(completed.final_payload)
                 .map_err(|_| integrity("completed followup response is not UTF-8"))?;
             format!(
-                "Received completion response that was not accepted. Acceptance decision: a later PASS cannot replace an actual FAIL from the same attempt. The existing FAIL remains.\nOriginal response:\n{response}"
+                "받았으나 채택되지 않은 완료 응답. 채택 규칙 판정: 같은 시도의 실제 FAIL을 후속 PASS로 대체할 수 없음. 기존 FAIL 결과를 유지함.\n응답 원문:\n{response}"
             )
         }
         RuntimeRecoveryEvent::RootReview(_) => format!(
-            "Original orchestrator recovery decision and submitted evidence:\n{}",
+            "오케스트라의 복구 판단과 제출 근거 원문:\n{}",
             visible_exact_text(record.source().payload())
         ),
         _ => return Ok(None),
@@ -1502,12 +1559,12 @@ fn human_payload_detail(record: &StoredCanonicalSource) -> String {
             record.source().payload(),
         )
         .map_or_else(
-            |_| format!("Cannot decode plan format ({} bytes)", record.source().payload().len()),
+            |_| format!("계획 형식을 해독할 수 없음 ({} bytes)", record.source().payload().len()),
             |plan| plan.orchestra_plan().to_owned(),
         ),
         CanonicalSourceKind::FinalClose => {
             if is_failure_termination(record) {
-                ody_domain::canonical_close::FailureTerminationEvidenceV1::decode(
+                ody_domain::canonical_close::FailureTerminationEvidence::decode(
                     record.source().payload(),
                 )
                 .ok()

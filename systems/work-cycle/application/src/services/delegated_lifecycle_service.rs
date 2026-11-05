@@ -848,6 +848,14 @@ impl DelegatedLifecycleService {
     ) -> DelegatedLifecycleResult<JudgmentAppend> {
         let rationale = rationale.into();
         let records = self.evidence.read_cycle(source.cycle_id())?;
+        if let Some(stored) = records.iter().find(|r| r.source().record_id() == source.record_id()) {
+            if stored.source() == &source && stored.before_state() == CycleStateFingerprint::of(state)
+                && matches!(stored.action(), Some(PersistedCycleAction::Judgment(a))
+                    if a.kind() == kind && a.rationale() == rationale && a.next() == next) {
+                return Ok(self.evidence.append_delegated_judgment(
+                    state, expected_previous_order, source, kind, rationale, next)?);
+            }
+        }
         let view = Self::phase_for_mutation(state, expected_previous_order, &source, &records)?;
         let DurableDelegatedLifecycleView::ResultReceivedUnjudged(result) = view else {
             return Err(DelegatedLifecycleError::LifecycleConflict(
@@ -1574,7 +1582,7 @@ fn validate_records_uncached(
         }
         if super::selective_verification::managed::execution::is_record(record)
             || super::delegated_restriction_service::is_record(record)
-            || super::stage_transition::is_record(record) {
+            || super::stage_transition::is_record(record) || super::partial_report::is_record(record) {
             let prefix = ValidatedDelegatedPrefix {
                 records: &records[..position],
                 stream: ValidatedDelegatedStream {
@@ -1585,7 +1593,10 @@ fn validate_records_uncached(
                     results: Rc::clone(&results), followups: Rc::clone(&followups),
                 },
             };
-            if super::stage_transition::is_record(record) {
+            if super::partial_report::is_record(record) {
+                super::partial_report::validate_record_from_prefix(record, &prefix, state)
+                    .map_err(|_| DelegatedLifecycleError::PersistedLifecycleInvalid("invalid partial-report entry"))?;
+            } else if super::stage_transition::is_record(record) {
                 super::stage_transition::validate_record_from_prefix(record, &prefix, state)
                     .map_err(|_| DelegatedLifecycleError::PersistedLifecycleInvalid("invalid reviewed stage transition"))?;
             } else if super::delegated_restriction_service::is_record(record) {
@@ -1690,7 +1701,7 @@ fn validate_records_uncached(
             if followups.iter().any(|p| {
                 !p.complete() && p.bound().reservation().injection().attempt().matches_state(state)
             }) && !matches!(record.action(), Some(PersistedCycleAction::Judgment(action))
-                    if matches!(action.kind(), JudgmentKind::InterruptReceived | JudgmentKind::UserTerminated | JudgmentKind::FailureTerminated))
+                    if matches!(action.kind(), JudgmentKind::InterruptReceived | JudgmentKind::UserTerminated | JudgmentKind::FailureTerminated | JudgmentKind::OperationalFailureTerminated))
                 && !OperationalInterruptionJudgment::has_codec_magic(record.source().payload())
                 && !super::runtime_recovery_service::is_retry(record)
             {
@@ -1711,7 +1722,7 @@ fn validate_records_uncached(
             ) {
                 // The dedicated canonical close gate validates the typed XUT1/XFT1 payload and complete
                 // reviewed prefix. It is a structural terminal barrier, not a delegated result.
-            } else if super::stage_transition::is_record(record) {
+            } else if super::stage_transition::is_record(record) || super::partial_report::is_record(record) {
                 // Validated against the completed prefix above, including the exact current
                 // return. It is a new attempt, not acceptance of a replacement worker.
             } else if super::runtime_recovery_service::is_retry(record) {
@@ -2341,6 +2352,7 @@ pub(crate) fn has_exact_unjudged_return(
 }
 
 fn judgment_disposes_return(record: &StoredCanonicalSource, return_id: &str) -> bool {
+    if super::partial_report::is_record(record) && super::partial_report::decode(record.source()).is_ok_and(|d| d.request.reviewed_return.as_deref() == Some(return_id)) { return true; }
     if super::stage_transition::reviews_return(record, return_id) {
         return true;
     }
@@ -2415,7 +2427,7 @@ pub(crate) fn validate_accepted_stage9_reporter(
     injection_record_id: &str,
     return_record_id: &str,
     judgment_record_id: &str,
-) -> DelegatedLifecycleResult<(AcceptedStage9ReporterProof, Stage8CheckMatrixOutcome)> {
+) -> DelegatedLifecycleResult<(AcceptedStage9ReporterProof, Option<Stage8CheckMatrixOutcome>)> {
     let validated = validate_records(records)?;
     let CycleStateView::ReportCloseOperations(attempt) = final_state.view() else {
         return Err(DelegatedLifecycleError::PersistedStateMismatch);
@@ -2469,27 +2481,39 @@ pub(crate) fn validate_accepted_stage9_reporter(
     let injection_position = records.iter().position(|r| r.source().record_id() == injection_record_id)
         .ok_or(DelegatedLifecycleError::PersistedStateMismatch)?;
     let stage8_judgment = super::stage_transition::report_verification_basis(&records[..injection_position])
-        .map_err(|_| DelegatedLifecycleError::PersistedLifecycleInvalid("report activation lacks its selected verification basis"))?;
-    let stage8_return_record_id =
-        stage8_judgment.source().related_source_record_ids().first().ok_or(
-            DelegatedLifecycleError::PersistedLifecycleInvalid(
-                "accepted Stage 8 judgment has no exact raw return",
-            ),
-        )?;
-    let stage8_result = validated
-        .results
-        .iter()
-        .find(|result| result.return_record_id() == stage8_return_record_id.as_str())
-        .ok_or(DelegatedLifecycleError::PersistedLifecycleInvalid(
-            "accepted Stage 8 judgment has no replayed exact raw return",
-        ))?;
-    let stage8_outcome =
-        validate_accepted_stage8_judgment(stage8_result, stage8_judgment, records)?;
-    if !stage8_outcome.requirements_satisfied() {
-        return Err(DelegatedLifecycleError::PersistedLifecycleInvalid(
-            "accepted Stage 9 reporter does not descend from an exact Stage 8 PASS matrix",
-        ));
-    }
+        .map_err(|_| DelegatedLifecycleError::PersistedLifecycleInvalid("report activation lacks its selected reporting basis"))?;
+    let stage8_outcome = if super::partial_report::is_record(stage8_judgment) {
+        super::partial_report::validate_injection(reservation.injection(), &records[..injection_position])?;
+        None
+    } else {
+        let stage8_return_record_id =
+            stage8_judgment.source().related_source_record_ids().first().ok_or(
+                DelegatedLifecycleError::PersistedLifecycleInvalid(
+                    "accepted Stage 8 judgment has no exact raw return",
+                ),
+            )?;
+        let stage8_result = validated
+            .results
+            .iter()
+            .find(|result| result.return_record_id() == stage8_return_record_id.as_str())
+            .ok_or(DelegatedLifecycleError::PersistedLifecycleInvalid(
+                "accepted Stage 8 judgment has no replayed exact raw return",
+            ))?;
+        let stage8_outcome =
+            validate_accepted_stage8_judgment(stage8_result, stage8_judgment, records)?;
+        let Some(PersistedCycleAction::Judgment(stage8_action)) = stage8_judgment.action() else {
+            return Err(DelegatedLifecycleError::PersistedStateMismatch);
+        };
+        if !stage8_outcome.accepts_report_judgment(stage8_action.kind(), stage8_action.next())
+            || (stage8_action.kind() == JudgmentKind::AcceptedIncompleteForReport
+                && reservation.injection().stage9_reporter_contract_version()
+                    != Some(ody_domain::canonical_delegation::Stage9ReporterContractVersion::V6)) {
+            return Err(DelegatedLifecycleError::PersistedLifecycleInvalid(
+                "accepted Stage 9 reporter differs from its exact Stage 8 report basis or version",
+            ));
+        }
+        Some(stage8_outcome)
+    };
     result.stage9_presentation_return().map_err(|_| {
         DelegatedLifecycleError::PersistedLifecycleInvalid(
             "accepted Stage 9 reporter lacks its exact developer-presentation sequence",
@@ -2511,7 +2535,7 @@ pub(crate) fn validate_accepted_stage9_reporter(
 pub(crate) fn validate_current_accepted_stage9_reporter(
     records: &[StoredCanonicalSource],
     state: CycleState,
-) -> DelegatedLifecycleResult<(AcceptedStage9ReporterProof, Stage8CheckMatrixOutcome)> {
+) -> DelegatedLifecycleResult<(AcceptedStage9ReporterProof, Option<Stage8CheckMatrixOutcome>)> {
     let validated = validate_records(records)?;
     let CycleStateView::ReportCloseOperations(attempt) = state.view() else {
         return Err(DelegatedLifecycleError::PersistedStateMismatch);
@@ -2940,6 +2964,13 @@ fn latest_delegated_formal_owner_record(
                 || super::control_boundary_service::root_turn_recovery::record_is_exact(record, &records[..*position])
         })
         .map(|(_, record)| record)
+        .or_else(|| {
+            // Preapproval reporting has a real intake root but no Stage3 handoff.
+            // Only the validated dedicated entry opens this report-only owner path.
+            records.iter().any(super::partial_report::is_record)
+                .then(|| super::control_boundary_service::root_turn_recovery::latest_root(records))
+                .flatten()
+        })
 }
 
 fn latest_delegated_formal_owner(
@@ -3031,12 +3062,15 @@ fn validate_injection_authority(
     records: &[StoredCanonicalSource],
     reviewed_revision: bool,
 ) -> DelegatedLifecycleResult<()> {
+    if matches!(injection.authority(), ody_domain::canonical_delegation::DelegatedInjectionAuthority::ReportOnly { .. }) {
+        return super::partial_report::validate_injection(injection, records);
+    }
     if !crate::services::control_boundary_service::foundation_authority_is_exact(records) {
         return Err(DelegatedLifecycleError::InvalidSource(
             "delegated injection requires the exact Stage 1 through Stage 3 authority chain",
         ));
     }
-    let approval = find_record(records, injection.approval_evidence_record_id())?;
+    let approval = find_record(records, injection.approval_evidence_record_id().ok_or(DelegatedLifecycleError::InvalidSource("product approval absent"))?)?;
     if !is_exact_approval(approval) {
         return Err(DelegatedLifecycleError::InvalidSource(
             "approval evidence is not the exact Stage 3 user-approval wait resume",
@@ -3053,24 +3087,34 @@ fn validate_injection_authority(
             "approval wait-resume action has no durable scope authority",
         ))?,
     )?;
-    if approval_authority.approved_scope() != injection.approved_scope() {
+    if approval_authority.approved_scope() != injection.approved_scope().ok_or(DelegatedLifecycleError::InvalidSource("product approval absent"))? {
         return Err(DelegatedLifecycleError::InvalidSource(
             "injected scope differs from the exact user-approval authority payload",
         ));
     }
-    let plan = find_record(records, injection.orchestra_plan_record_id())?;
+    let plan = find_record(records, injection.orchestra_plan_record_id().ok_or(DelegatedLifecycleError::InvalidSource("product approval absent"))?)?;
     if !is_exact_plan(plan) {
         return Err(DelegatedLifecycleError::InvalidSource(
             "plan reference is not exact Stage 2 orchestra authority evidence",
         ));
     }
     let plan_authority = DelegatedPlanAuthority::decode(plan.source().payload())?;
-    if plan_authority.orchestra_plan() != injection.orchestra_plan()
-        || plan_authority.orchestra_plan_revision() != injection.orchestra_plan_revision()
+    if plan_authority.orchestra_plan() != injection.orchestra_plan().ok_or(DelegatedLifecycleError::InvalidSource("product approval absent"))?
+        || plan_authority.orchestra_plan_revision() != injection.orchestra_plan_revision().ok_or(DelegatedLifecycleError::InvalidSource("product approval absent"))?
     {
         return Err(DelegatedLifecycleError::InvalidSource(
             "injected plan or revision differs from the exact orchestra-plan authority payload",
         ));
+    }
+    if injection.attempt().stage() == CanonicalStage::ReportClose {
+        let basis = super::stage_transition::report_verification_basis(records)
+            .map_err(|_| DelegatedLifecycleError::InvalidSource("report injection lacks its Stage 8 basis"))?;
+        let incomplete = matches!(basis.action(), Some(PersistedCycleAction::Judgment(action))
+            if action.kind() == JudgmentKind::AcceptedIncompleteForReport);
+        if incomplete != (injection.stage9_reporter_contract_version()
+            == Some(ody_domain::canonical_delegation::Stage9ReporterContractVersion::V6)) {
+            return Err(DelegatedLifecycleError::InvalidSource("report injection version differs from its Stage 8 basis"));
+        }
     }
     let previous = find_record(records, injection.previous_judgment_record_id())?;
     if super::stage_transition::is_record(previous) {
@@ -3098,7 +3142,7 @@ fn validate_injection_authority(
             || data.request.target != 7
             || records.iter().rev().find(|row| super::stage_transition::is_record(row))
                 .is_none_or(|latest| latest.source().record_id() != origin.source().record_id())
-            || data.approval.record_id != injection.approval_evidence_record_id()
+            || data.approval.record_id != injection.approval_evidence_record_id().ok_or(DelegatedLifecycleError::InvalidSource("product approval absent"))?
             || work.correction_source() != &expected
             || !has_ancestor(records, previous.source().record_id(), origin.source().record_id())
             || injection.stage_code_change_contract_version() != Some(ody_domain::project_report::StageCodeChangeVersion::V4)
@@ -3138,17 +3182,17 @@ fn validate_injection_authority(
         || !has_ancestor(
             records,
             injection.previous_judgment_record_id(),
-            injection.approval_evidence_record_id(),
+            injection.approval_evidence_record_id().ok_or(DelegatedLifecycleError::InvalidSource("product approval absent"))?,
         )
         || !has_ancestor(
             records,
             injection.previous_judgment_record_id(),
-            injection.orchestra_plan_record_id(),
+            injection.orchestra_plan_record_id().ok_or(DelegatedLifecycleError::InvalidSource("product approval absent"))?,
         )
         || !has_ancestor(
             records,
-            injection.approval_evidence_record_id(),
-            injection.orchestra_plan_record_id(),
+            injection.approval_evidence_record_id().ok_or(DelegatedLifecycleError::InvalidSource("product approval absent"))?,
+            injection.orchestra_plan_record_id().ok_or(DelegatedLifecycleError::InvalidSource("product approval absent"))?,
         )
     {
         return Err(DelegatedLifecycleError::InvalidSource(
@@ -3168,8 +3212,8 @@ fn validate_injection_authority(
     .ok_or(DelegatedLifecycleError::InvalidSource(
         "previous judgment has no exact orchestra plan ancestor",
     ))?;
-    if latest_approval.source().record_id() != injection.approval_evidence_record_id()
-        || latest_plan.source().record_id() != injection.orchestra_plan_record_id()
+    if latest_approval.source().record_id() != injection.approval_evidence_record_id().ok_or(DelegatedLifecycleError::InvalidSource("product approval absent"))?
+        || latest_plan.source().record_id() != injection.orchestra_plan_record_id().ok_or(DelegatedLifecycleError::InvalidSource("product approval absent"))?
     {
         return Err(DelegatedLifecycleError::InvalidSource(
             "injection does not name the latest approved plan authority in its judgment ancestry",
@@ -3824,6 +3868,9 @@ fn validate_prospective_stage8_judgment(
     next: NextDecision,
     records: &[StoredCanonicalSource],
 ) -> DelegatedLifecycleResult<()> {
+    ody_domain::canonical_cycle::validate_forward_decision(Some(CanonicalStage::Verification), next)
+        .map_err(|_| DelegatedLifecycleError::LifecycleConflict(
+            "new Stage 8 decisions must preserve the current role or report original results; earlier-stage work remains unperformed"))?;
     if super::selective_verification::managed::is_managed(result.bound().reservation().injection().stage_work_input()) {
         super::selective_verification::managed::input_review::require_reviewed(
             result.bound().reservation().injection(), records)
@@ -3921,26 +3968,23 @@ pub(super) fn stage8_pair_with_input_review(
         && super::selective_verification::managed::input_review::changed(injection, records)
             .map_err(|_| DelegatedLifecycleError::LifecycleConflict("invalid input impact review"))?
     {
-        // An explicit changed task needs a new approved plan even if all old-task checks
-        // had already passed. Preserve that PASS rather than inventing FAIL or rerunning it.
-        return Ok(kind == JudgmentKind::VerificationPlanRevisionRequired
-            && next == NextDecision::Enter(CanonicalStage::OrchestraPlan));
+        // Changed inputs remain recorded. Reporting does not execute the new request.
+        // The old replan pair remains readable as history; new writes reject its direction.
+        return Ok(outcome.accepts_report_judgment(kind, next)
+            || kind == JudgmentKind::VerificationPlanRevisionRequired
+                && next == NextDecision::Enter(CanonicalStage::OrchestraPlan));
     }
-    Ok(prospective_stage8_pair_is_valid(outcome, kind, next))
+    Ok(recorded_stage8_pair_is_valid(outcome, kind, next))
 }
 
-const fn prospective_stage8_pair_is_valid(
+const fn recorded_stage8_pair_is_valid(
     outcome: Stage8CheckMatrixOutcome,
     kind: JudgmentKind,
     next: NextDecision,
 ) -> bool {
-    matches!(
+    outcome.accepts_report_judgment(kind, next) || matches!(
         (outcome, kind, next),
         (
-            Stage8CheckMatrixOutcome::Pass | Stage8CheckMatrixOutcome::RequiredSetSatisfied,
-            JudgmentKind::AcceptedForReport,
-            NextDecision::Enter(CanonicalStage::ReportClose)
-        ) | (
             Stage8CheckMatrixOutcome::Fail | Stage8CheckMatrixOutcome::Unrun,
             JudgmentKind::VerificationCorrectionRequired,
             NextDecision::Enter(CanonicalStage::Correction)
@@ -4490,7 +4534,7 @@ fn validate_persisted_delegated_judgment(
     Ok(())
 }
 
-fn has_ancestor(records: &[StoredCanonicalSource], start: &str, ancestor: &str) -> bool {
+pub(crate) fn has_ancestor(records: &[StoredCanonicalSource], start: &str, ancestor: &str) -> bool {
     let mut pending = vec![start.to_owned()];
     let mut visited = Vec::<String>::new();
     while let Some(record_id) = pending.pop() {

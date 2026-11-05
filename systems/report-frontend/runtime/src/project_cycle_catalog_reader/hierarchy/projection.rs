@@ -48,6 +48,7 @@ struct ReplayedSegmentRecord<'a> {
 enum LocalStage8Acceptance {
     None,
     Passed { attempt: SegmentStageAttemptV1, judgment: ReportEvidenceReference, rationale: String },
+    Incomplete { outcome: Stage8CheckMatrixOutcome, attempt: SegmentStageAttemptV1, judgment: ReportEvidenceReference, rationale: String },
     Unavailable { reason: String, judgment_order: NonZeroU64 },
 }
 
@@ -162,7 +163,7 @@ fn project_local_stage8_acceptance(
                 item.record.action(),
                 Some(PersistedCycleAction::Judgment(action))
                     if item.record.source().stage() == CanonicalStage::Verification
-                        && action.kind() == JudgmentKind::AcceptedForReport
+                        && action.kind().is_report_acceptance()
                         && action.next() == NextDecision::Enter(CanonicalStage::ReportClose)
             )
         })
@@ -211,10 +212,16 @@ fn project_local_stage8_acceptance(
             judgment_order: accepted.record.order(),
         });
     };
+    if !matrix.outcome().accepts_report_judgment(action.kind(), action.next()) {
+        return Err(integrity("Stage 8 report acceptance conflicts with its cutoff-local matrix"));
+    }
     if !matrix.outcome().requirements_satisfied() {
-        return Err(integrity(
-            "AcceptedForReport conflicts with a non-passing cutoff-local Stage 8 matrix",
-        ));
+        return Ok(LocalStage8Acceptance::Incomplete {
+            outcome: matrix.outcome(),
+            attempt: SegmentStageAttemptV1::new(action.expected_stage(), action.expected_attempt_sequence()),
+            judgment: super::super::report_reference(accepted.record)?,
+            rationale: action.rationale().to_owned(),
+        });
     }
     Ok(LocalStage8Acceptance::Passed {
         attempt: SegmentStageAttemptV1::new(
@@ -273,6 +280,13 @@ fn project_segment_boundary(
     }
 
     match stage8 {
+        LocalStage8Acceptance::Incomplete { outcome, attempt, judgment, rationale }
+            if judgment.record_order() == cutoff.record.order() => {
+                return SegmentBoundaryResultV1::available(
+                    if *outcome == Stage8CheckMatrixOutcome::Fail { SegmentBoundaryKindV1::Failed }
+                    else { SegmentBoundaryKindV1::InProgress },
+                    *attempt, rationale, judgment.clone()).map_err(report_model_error);
+            }
         LocalStage8Acceptance::Passed { attempt, judgment, rationale }
             if judgment.record_order() == cutoff.record.order() =>
         {
@@ -369,7 +383,7 @@ fn project_segment_boundary(
         }
         CycleStateView::FinalClose
             if boundary_judgment
-                .is_some_and(|(_, action)| action.kind() == JudgmentKind::FailureTerminated) =>
+                .is_some_and(|(_, action)| matches!(action.kind(), JudgmentKind::FailureTerminated | JudgmentKind::OperationalFailureTerminated)) =>
         {
             let (item, action) = boundary_judgment.expect("failure terminal judgment was checked");
             SegmentBoundaryResultV1::available(
@@ -1455,7 +1469,7 @@ fn typed_owner_evidence(
             injection.target_role(),
             injection.purpose(),
             injection.work_information(),
-            injection.approved_scope(),
+            injection.approved_scope().ok_or_else(|| integrity("product-stage instruction has no actual approval"))?,
             injection.success_criteria(),
             injection.stop_criteria(),
             super::super::report_reference(injection_record)?,
@@ -1747,7 +1761,7 @@ fn validate_frozen_attempt<'a>(
         .ok_or_else(|| integrity("frozen V2 attempt has no source-record set"))?;
     // V4 omits observed source wrappers for delegated stages. The immutable IDs still bind to
     // the validated canonical records below; older inputs and early stages retain exact refs.
-    let compact_sources = matches!(reporter_contract_version, Stage9ReporterContractVersion::V4 | Stage9ReporterContractVersion::V5)
+    let compact_sources = matches!(reporter_contract_version, Stage9ReporterContractVersion::V4 | Stage9ReporterContractVersion::V5 | Stage9ReporterContractVersion::V6 | Stage9ReporterContractVersion::V7)
         && stage >= 4;
     let source_evidence = attempt
         .get("source_evidence")
@@ -1927,7 +1941,7 @@ fn developer_overview(
 ) -> CycleCatalogReadResult<DeveloperOverview> {
     if records.is_empty() {
         let report_only = ReportEvidence::not_applicable(
-            "This conversation only produced the report. No new development or verification was performed.",
+            "이 대화에서는 보고서 작성만 수행했습니다. 새 개발·검사는 없습니다.",
         )
         .map_err(report_model_error)?;
         return Ok(DeveloperOverview::new(

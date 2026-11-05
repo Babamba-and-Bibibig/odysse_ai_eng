@@ -12,7 +12,7 @@ use ody_domain::canonical_control::{
     CompactCheckpoint, PermissionBoundary, PermissionDecision, RecoveryAuthority,
 };
 use ody_domain::canonical_cycle::{
-    CanonicalStage, CycleState, CycleStateView, JudgmentKind, WaitReason,
+    CanonicalStage, CycleState, CycleStateView, JudgmentKind, NextDecision, WaitReason,
 };
 use ody_domain::canonical_delegation::{
     CompleteDelegatedInjection, DelegatedApprovalAuthority, DelegatedAttempt,
@@ -213,7 +213,7 @@ impl CanonicalSourceCommit {
                 ));
             }
             PersistedCycleAction::Judgment(judgment)
-                if judgment.kind() == JudgmentKind::StageTransitionReviewed =>
+                if matches!(judgment.kind(), JudgmentKind::StageTransitionReviewed | JudgmentKind::PartialWorkForReport) =>
             {
                 return Err(CanonicalCommitValidationError::SourceSemanticMismatch(
                     "reviewed stage transition requires its dedicated application gate",
@@ -230,6 +230,16 @@ impl CanonicalSourceCommit {
             return Err(CanonicalCommitValidationError::SourceSemanticMismatch(
                 "Stage 9 close or Stage 10 judgment requires the close lifecycle application gate",
             ));
+        }
+        Self::with_action_internal(expected_previous_order, before, after, source, action)
+    }
+
+    pub(crate) fn partial_report_with_action(
+        expected_previous_order: u64, before: CycleState, after: CycleState,
+        source: CanonicalSourceEnvelope, action: PersistedCycleAction,
+    ) -> Result<Self, CanonicalCommitValidationError> {
+        if !matches!(&action, PersistedCycleAction::Judgment(j) if j.kind() == JudgmentKind::PartialWorkForReport) {
+            return Err(CanonicalCommitValidationError::SourceSemanticMismatch("partial report requires its typed judgment"));
         }
         Self::with_action_internal(expected_previous_order, before, after, source, action)
     }
@@ -351,7 +361,7 @@ impl CanonicalSourceCommit {
             PersistedCycleAction::Judgment(judgment)
                 if matches!(
                     judgment.kind(),
-                    JudgmentKind::InterruptReceived | JudgmentKind::UserTerminated | JudgmentKind::FailureTerminated | JudgmentKind::StageTransitionReviewed
+                    JudgmentKind::InterruptReceived | JudgmentKind::UserTerminated | JudgmentKind::FailureTerminated | JudgmentKind::OperationalFailureTerminated | JudgmentKind::StageTransitionReviewed | JudgmentKind::PartialWorkForReport
                 )
         ) {
             return Err(CanonicalCommitValidationError::SourceSemanticMismatch(
@@ -469,7 +479,7 @@ impl CanonicalSourceCommit {
         action: PersistedCycleAction,
     ) -> Result<Self, CanonicalCommitValidationError> {
         if !matches!(&action, PersistedCycleAction::Judgment(judgment)
-            if judgment.kind() == JudgmentKind::FailureTerminated
+            if matches!(judgment.kind(), JudgmentKind::FailureTerminated | JudgmentKind::OperationalFailureTerminated)
             && judgment.next() == ody_domain::canonical_cycle::NextDecision::FinalClose)
             || source.kind() != CanonicalSourceKind::FinalClose
             || after.view() != CycleStateView::FinalClose
@@ -500,6 +510,22 @@ impl CanonicalSourceCommit {
             after_state: CycleStateFingerprint::of(after),
             action: Some(action),
         })
+    }
+
+    /// Checks prospective progress only after the store has excluded exact stored replay.
+    /// Constructing a commit from a decoded historical action never grants a new backward write.
+    pub fn validate_new_progress(&self) -> Result<(), CanonicalCommitValidationError> {
+        use ody_domain::canonical_cycle::validate_forward_decision;
+        let direction = match self.action() {
+            Some(PersistedCycleAction::Judgment(action)) =>
+                validate_forward_decision(Some(action.expected_stage()), action.next()),
+            Some(PersistedCycleAction::WaitResume(action)) =>
+                validate_forward_decision(Some(action.expected_stage()), NextDecision::Enter(self.source.stage())),
+            _ => Ok(()),
+        };
+        direction.map_err(|_| CanonicalCommitValidationError::SourceSemanticMismatch(
+            "new progress cannot return to an earlier stage; preserve original work for reporting",
+        ))
     }
 
     /// Returns the expected last committed per-cycle order.
@@ -723,6 +749,14 @@ fn validate_direct_lineage_with_authority(
     prior: &[StoredCanonicalSource],
     authority: Option<&RecoveryAuthority>,
 ) -> Result<(), CanonicalCommitValidationError> {
+    if crate::services::operational_failure_service::is_record(record) {
+        return crate::services::operational_failure_service::validate_record(record, prior)
+            .map_err(|_| lineage_mismatch("invalid operational failure review"));
+    }
+    if crate::services::partial_report::is_record(record) {
+        return crate::services::partial_report::validate_record(record, prior)
+            .map_err(|_| lineage_mismatch("invalid partial-report entry"));
+    }
     if crate::services::stage_transition::is_record(record) {
         return crate::services::stage_transition::validate_record(record, prior)
             .map_err(|_| lineage_mismatch("invalid reviewed stage transition"));
@@ -732,9 +766,9 @@ fn validate_direct_lineage_with_authority(
             .then_some(())
             .ok_or_else(|| lineage_mismatch("invalid root turn recovery lineage"));
     }
-    if matches!(record.action(), Some(PersistedCycleAction::Judgment(action)) if action.kind() == JudgmentKind::FailureTerminated)
+    if matches!(record.action(), Some(PersistedCycleAction::Judgment(action)) if matches!(action.kind(), JudgmentKind::FailureTerminated | JudgmentKind::OperationalFailureTerminated))
     {
-        let evidence = ody_domain::canonical_close::FailureTerminationEvidenceV1::decode(
+        let evidence = ody_domain::canonical_close::FailureTerminationEvidence::decode(
             record.source().payload(),
         )
         .map_err(|_| lineage_mismatch("invalid failure close payload"))?;
@@ -977,6 +1011,14 @@ fn settled_control_semantic_position(records: &[StoredCanonicalSource]) -> Optio
             continue;
         }
         match prefix[position].action() {
+            Some(PersistedCycleAction::Control(action))
+                if action.kind() == PersistedControlKind::OperationalFailureReview =>
+            {
+                crate::services::operational_failure_service::validate_record(
+                    &prefix[position], &prefix[..position],
+                ).ok()?;
+                semantic_end = position;
+            }
             Some(PersistedCycleAction::Control(action))
                 if action.kind() == PersistedControlKind::RootTurnRecovery =>
             {
@@ -2027,6 +2069,10 @@ fn validate_judgment_source(
     source: &CanonicalSourceEnvelope,
     judgment: &PersistedJudgmentAction,
 ) -> Result<(), CanonicalCommitValidationError> {
+    if judgment.kind() == JudgmentKind::PartialWorkForReport {
+        return crate::services::partial_report::validate_source(before, source, judgment)
+            .map_err(|_| lineage_mismatch("invalid partial-report source"));
+    }
     if judgment.kind() == JudgmentKind::StageTransitionReviewed {
         return crate::services::stage_transition::validate_source(before, source, judgment)
             .map_err(|_| lineage_mismatch("invalid stage transition source"));
@@ -2035,9 +2081,9 @@ fn validate_judgment_source(
         before.attempt().ok_or(CanonicalCommitValidationError::SourceSemanticMismatch(
             "judgment source requires an active cycle attempt",
         ))?;
-    if judgment.kind() == JudgmentKind::FailureTerminated {
+    if matches!(judgment.kind(), JudgmentKind::FailureTerminated | JudgmentKind::OperationalFailureTerminated) {
         let evidence =
-            ody_domain::canonical_close::FailureTerminationEvidenceV1::decode(source.payload())
+            ody_domain::canonical_close::FailureTerminationEvidence::decode(source.payload())
                 .map_err(|_| {
                     CanonicalCommitValidationError::SourceSemanticMismatch(
                         "invalid failure close evidence",
@@ -2225,6 +2271,14 @@ fn validate_control_source(
         return delegation_recovery_service::validate_recovery_source(before, source, &data)
             .map_err(|error| lineage_mismatch(error.0));
     }
+    if kind == PersistedControlKind::OperationalFailureReview {
+        if payload != crate::services::code_change_evidence::projection_from_hash(source.payload_hash())
+            || source.role() != CanonicalRole::Orchestra || source.kind() != CanonicalSourceKind::RuntimeBoundary
+            || before.attempt().is_none_or(|a| source.stage() != a.stage()) {
+            return Err(lineage_mismatch("operational failure review differs from root source"));
+        }
+        return Ok(());
+    }
     if kind == PersistedControlKind::DelegatedRestriction {
         if payload != crate::services::code_change_evidence::projection_from_hash(source.payload_hash())
             || !(4..=9).contains(&source.stage().number()) || source.role() != CanonicalRole::Orchestra
@@ -2260,7 +2314,7 @@ fn validate_control_source(
     }
     let expected = match kind {
         PersistedControlKind::RootTurnRecovery => unreachable!("root turn recovery was validated above"),
-        PersistedControlKind::VerificationExecution | PersistedControlKind::VerificationInputReview | PersistedControlKind::DelegatedRestriction => {
+        PersistedControlKind::VerificationExecution | PersistedControlKind::VerificationInputReview | PersistedControlKind::DelegatedRestriction | PersistedControlKind::OperationalFailureReview => {
             unreachable!("verification execution returned through its typed source validator")
         }
         PersistedControlKind::CodeChangeEvidence => {
@@ -2578,8 +2632,8 @@ fn actionless_runtime_handoff_stage(state: CycleState) -> Option<CanonicalStage>
 
 fn exact_runtime_handoff_user_prompt_source(source: &CanonicalSourceEnvelope) -> bool {
     exact_user_prompt_source(source, |prompt| {
-        prompt.contains("job_cycle restart)")
-            && !["job_cycle start)", "job_cycle continue)", "job_cycle end)"]
+        prompt.contains("1작업싸이클 복구)")
+            && !["1작업싸이클 시작)", "1작업싸이클 계속)", "1작업싸이클 종료)"]
                 .iter()
                 .any(|marker| prompt.contains(marker))
     }) || exact_automatic_runtime_handoff_source(source)
@@ -2595,10 +2649,10 @@ pub(crate) fn exact_automatic_runtime_handoff_source(source: &CanonicalSourceEnv
         && exact_user_prompt_source(source, |prompt| {
             exact_nonblank_runtime_text(prompt)
                 && ![
-                    "job_cycle start)",
-                    "job_cycle continue)",
-                    "job_cycle restart)",
-                    "job_cycle end)",
+                    "1작업싸이클 시작)",
+                    "1작업싸이클 계속)",
+                    "1작업싸이클 복구)",
+                    "1작업싸이클 종료)",
                 ]
                 .iter()
                 .any(|marker| prompt.contains(marker))
