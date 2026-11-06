@@ -33,21 +33,23 @@ using current code, call paths, and stored evidence; do not invent behavior or s
 
 ### 1.1 Four Markers That Identify Formal Requests
 
-| User input | Permitted situation and meaning |
+| User input | Permitted circumstances and meaning |
 | --- | --- |
-| The prompt contains the contiguous string `job_cycle start)` | Accept a new task at Stage 1 when no unterminated cycle is bound. |
-| The prompt contains the contiguous string `job_cycle continue)` | Receive approval or corrections for the Stage 2 overall plan only after the orchestrator has written, checked, and delivered it, and the cycle is exactly at Stage 3 `Waiting(UserApproval, resume_at=UserApproval)`. |
-| The prompt contains the contiguous string `job_cycle restart)` | Bind an existing unterminated cycle that needs manual recovery due to a problem to a new root execution. Preserve the actual input, including surrounding explanations, and also check the storage conditions in §5.2 for a new turn in the same session or a different session. |
-| The prompt contains the contiguous `job_cycle end)` | Open the termination procedure for an existing cycle that the user wants to end manually due to a problem. Preserve surrounding explanations, follow-up requests, and the original text; do not turn incompletion into success. |
+| The first non-empty line starts with `job_cycle start)` | Accept a new task at Stage 1 when no unfinished cycle is linked. |
+| The first non-empty line starts with `job_cycle continue)` | Accept approval or corrections to the plan only after the orchestrator has written, checked, and delivered the complete Stage 2 plan and the state is exactly Stage 3 `Waiting(UserApproval, resume_at=UserApproval)`. |
+| The first non-empty line starts with `job_cycle restart)` | Link an existing unfinished cycle that requires manual recovery because of a problem to a new root execution. Preserve the actual input, including any explanation after the command, and also check the storage conditions in §5.2 in a new turn of the same session or in another session. |
+| The first non-empty line starts with `job_cycle end)` | Open the termination procedure for an existing cycle that the user wants to end manually because of a problem. Preserve explanations and follow-up requests after the command, along with the original text, and do not turn incomplete work into success. |
+
+Do not execute a mistyped marker or a marker placed mid-sentence on the first content line as a command. Instead, explain the four exact markers and where to enter them in the edition's language. Leading whitespace and blank lines are allowed. This guidance preserves the original ordinary input, current state, and existing waiting context; it does not substitute for approval, recovery, or termination. No re-entry is needed if the marker is part of an explanation or quotation.
 
 Use the `계속` marker only at Stage 3. The `복구` and `종료` markers are manual interventions for problems, not required inputs for normal progress or automatic termination.
 
-**Consumption of termination input:** Termination classification, receipt recording, and storage/replay use the same containment test. Retain checks for conflicts with other control markers, actual user authority, and duplicates; do not require the marker to be resubmitted alone. Do not re-output a previous completion report as the result of follow-up work that was requested along with termination.
+**Distinguish input from stored records:** Recognize a new command only at the beginning of the first non-empty line, allowing indentation spaces. Reject that line if it contains different current-edition markers, and preserve the remaining lines as explanatory data. Markers mid-sentence, inside backticks, quotations, code blocks, or JSON responses are not new commands. Pasted text that itself starts with a command on its first line is accepted as a command, so use a report title or quotation format. For already stored canonical/raw/History records, also recognize the inclusion rules in effect at the time after verifying the exact original text, session/turn, and linkage; do not turn stored records into new commands. **Consumption of termination input:** New termination classification, input reception, document finalization, and termination validation at the actual Stop use the same first-line rule. Retain checks for conflicts with other control markers, actual user authority, and duplicates, and do not require the command to be re-entered on its own. Do not re-output an earlier completion report as the result of follow-up work requested alongside it.
 
-Questions, explanations, status inquiries, and ordinary work requests whose markers and state conditions do not match do not create authority for formal progression.
-For a bound cycle, retain the same mode, monitoring, and restrictions, and automatically hand off a normal session interruption using actual input.
-If an error ends the cycle, terminate it automatically under §3.10. Automatic handoff and manual recovery apply only to unfinished cycles; observing input or performing a handoff alone does not advance a Stage.
-Do not mix different markers in one input or interpret similar natural-language expressions as formal markers.
+Questions, explanations, status inquiries, and ordinary work requests that do not meet the marker and state conditions do not grant formal authority to proceed.
+For a linked cycle, retain the same mode, monitoring, and restrictions, and automatically hand off normal session interruptions using the actual input.
+If an error ends the cycle, terminate it automatically under §3.10. Automatic handoff and manual recovery apply only to cycles that have not yet ended; observing input or handing it off alone does not advance a stage.
+Do not mix different markers on the first command line or interpret similar natural-language expressions as formal markers.
 
 Before the user declares the transition to operations, Bootstrap self-modification, diagnosis, verification, and installation are development work outside a cycle.
 However, if the user directly includes the start marker in an actual production task, perform a formal cycle even during development.
@@ -196,10 +198,12 @@ Initial instruction registration, review, execution, and return receipt for Stag
 
 ### 3.1 Stage 1 — Receive User Instructions
 
-- The orchestrator identifies the objective, target, and constraints from the actual original request. If information is missing, ask only necessary questions.
-- Ody checks start conditions at `UserPromptSubmit` and records the user request and cycle binding.
-- Once the request is understood, the orchestrator submits the `RequestAccepted` decision and evidence to proceed to Stage 2.
-  If waiting for clarification is necessary, use the currently permitted `ClarificationRequired`; do not implement it ad hoc.
+- The orchestrator checks the goal, target, and constraints in the actual original request and records its summary of this work cycle's purpose and work. Preserve the user's original text unchanged; do not overwrite it with the summary.
+- If only the start marker is entered or no work is specified, always ask the user what work to perform in this cycle. If a purpose can be inferred from the preceding conversation, present that inference for confirmation, for example, “Is ○○ the purpose of this work cycle?” Do not adopt an inference or work from a previous session as this cycle's confirmed purpose without user confirmation.
+- If the start input clearly describes the work, summarize it. If the goal, target, or scope is unclear or would require the orchestrator to fill in gaps by inference, confirm those parts with the user. Before the user answers, do not arbitrarily supply a purpose or enter the next stage with `RequestAccepted`.
+- Ody checks the start conditions at `UserPromptSubmit` and records the user request and cycle linkage.
+- If waiting for clarification is necessary, use the currently permitted `ClarificationRequired` and record the actual answer through the existing clarification-wait and resume procedure. Preserve the clarification question, user answer, and final purpose summarized by the orchestrator with their links intact. If the answer is still unclear, ask again only about the necessary parts.
+- Once the purpose is confirmed, the orchestrator submits a `RequestAccepted` decision and its grounds, including the purpose, target, and main constraints, and proceeds to Stage 2. Purpose confirmation does not substitute for plan approval at Stage 3. If the user requests termination before answering, truthfully record that the purpose remains unconfirmed and follow the existing manual termination procedure.
 
 <a id="stage-2"></a>
 
@@ -587,6 +591,8 @@ This is not Stage 3 plan approval and does not require an additional resume mark
 <a id="cycle-flow-5-2"></a>
 
 ### 5.2 Resuming Unterminated Cycles and Recovery Under a New Root
+
+A cycle with a saved operational-error termination barrier is not eligible for automatic recovery in the next session. Preserve normal progress and user/host waits, but for failures in Ody's own progress or termination, preserve the original error and DB event at the actual current root Stop or failed explicit termination input, then automatically unlink the association. Apply the same error termination if the current cycle context remains unavailable after re-querying at a new root SessionStart/input. Successful formal FinalClose and History persistence are separate from operational unlinking; if even the storage medium fails, report what remains unsaved or unconfirmed as such, and do not force repeated Stops. Continue ordinary conversation and Ody maintenance, and review existing unresolved effects and follow-up processing before new product execution. Follow the [contract in 05](ody_doc/05_read_before_path_that.md#guard-05-04).
 
 - Preserve existing cycles, Stages, approvals, work results, and failure records even after model-capacity/service errors, accidental ESC presses,
   session disconnection, or interruption of a root/subagent turn. If evidence supports progression before automatic error termination, existing formal recovery may be used.

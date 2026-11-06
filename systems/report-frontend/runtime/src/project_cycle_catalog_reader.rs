@@ -43,7 +43,7 @@ use ody_domain::project_report::{
 
 const MAX_VISIBLE_PAYLOAD_CHARS: usize = 8 * 1024;
 const HUMAN_AGENT_RETURN_UNAVAILABLE_DETAIL: &str =
-    "child 반환 record는 관측되었지만 strict 상관 검증을 통과한 UTF-8 원문은 사용할 수 없습니다";
+    "A child return record was observed, but UTF-8 source text that passed strict correlation validation is unavailable";
 const STRICT_STAGE5_AGENT_RETURN_DETAIL: &str =
     "strict Stage 5 code-change return body is projected only by detailed Authority code_changes";
 const STRICT_STAGE6_AGENT_RETURN_DETAIL: &str =
@@ -104,10 +104,10 @@ impl ProjectCycleCatalogReader {
         )?;
         let bootstrap_cycles_root = require_plain_directory(
             &ody_root.join("cycles"),
-            "BootstrapRoot cycle directory",
+            "BootstrapRoot job cycle directory",
             CycleCatalogReadErrorKind::Unavailable,
         )?;
-        require_direct_child(&ody_root, &bootstrap_cycles_root, "BootstrapRoot cycle directory")?;
+        require_direct_child(&ody_root, &bootstrap_cycles_root, "BootstrapRoot job cycle directory")?;
         Ok(Self { bootstrap_cycles_root, evidence_payload_filter: unchanged_evidence_payload })
     }
 
@@ -166,12 +166,12 @@ impl ProjectCycleCatalogReader {
             ControlBoundaryService::recovery_authority_from_snapshot(draft.snapshot.records())
                 .map_err(|error| {
                     integrity(format!(
-                        "cycle {cycle_id:?} recovery authority cannot be reconstructed: {error}"
+                        "job cycle {cycle_id:?} recovery authority cannot be reconstructed: {error}"
                     ))
                 })?;
         if authority.repository_root() != project_root {
             return Err(integrity(
-                "canonical cycle authority differs from the selected ProjectRoot",
+                "canonical job cycle authority differs from the selected ProjectRoot",
             ));
         }
         Ok(())
@@ -181,37 +181,37 @@ impl ProjectCycleCatalogReader {
         let mut databases = Vec::new();
         let entries = fs::read_dir(&self.bootstrap_cycles_root).map_err(|error| {
             unavailable(format!(
-                "project cycle directory cannot be read at {}: {error}",
+                "project job cycle directory cannot be read at {}: {error}",
                 self.bootstrap_cycles_root.display()
             ))
         })?;
         for entry in entries {
             let entry = entry.map_err(|error| {
-                unavailable(format!("project cycle directory entry cannot be read: {error}"))
+                unavailable(format!("project job cycle directory entry cannot be read: {error}"))
             })?;
             let directory_id = entry
                 .file_name()
                 .into_string()
-                .map_err(|_| rejected("project cycle directory name is not valid UTF-8"))?;
+                .map_err(|_| rejected("project job cycle directory name is not valid UTF-8"))?;
             validate_directory_identity(&directory_id)?;
             let cycle_directory = require_plain_directory(
                 &entry.path(),
-                "formal cycle entry",
+                "formal job cycle entry",
                 CycleCatalogReadErrorKind::Rejected,
             )?;
             require_direct_child(
                 &self.bootstrap_cycles_root,
                 &cycle_directory,
-                "formal cycle entry",
+                "formal job cycle entry",
             )?;
             let database_path = require_plain_file(
                 &cycle_directory.join("canonical.sqlite3"),
-                "formal cycle canonical database",
+                "formal job cycle canonical database",
             )?;
             require_direct_child(
                 &cycle_directory,
                 &database_path,
-                "formal cycle canonical database",
+                "formal job cycle canonical database",
             )?;
             databases.push(DiscoveredDatabase { directory_id, database_path });
         }
@@ -237,7 +237,7 @@ impl ProjectCycleCatalogReader {
         let cycle_ids = store.read_cycle_ids().map_err(|error| {
             store_error(
                 format!(
-                    "canonical database {} cycle identities cannot be read",
+                    "canonical database {} job cycle identities cannot be read",
                     discovered.database_path.display()
                 ),
                 error,
@@ -248,7 +248,7 @@ impl ProjectCycleCatalogReader {
             [cycle_id] => cycle_id,
             _ => {
                 return Err(integrity(format!(
-                    "canonical database {} must contain exactly one cycle identity; observed {}",
+                    "canonical database {} must contain exactly one job cycle identity; observed {}",
                     discovered.database_path.display(),
                     cycle_ids.len()
                 )));
@@ -256,21 +256,21 @@ impl ProjectCycleCatalogReader {
         };
         if cycle_id != &discovered.directory_id {
             return Err(integrity(format!(
-                "cycle directory identity {:?} does not match stored identity {:?}",
+                "job cycle directory identity {:?} does not match stored identity {:?}",
                 discovered.directory_id, cycle_id
             )));
         }
 
         let service = CanonicalEvidenceService::new(store);
         let snapshot = service.read_cycle_snapshot(cycle_id).map_err(|error| {
-            integrity(format!("cycle {cycle_id:?} cannot be read and replayed: {error}"))
+            integrity(format!("job cycle {cycle_id:?} cannot be read and replayed: {error}"))
         })?;
         let first_captured_at = snapshot
             .records()
             .first()
             .map(|record| record.source().captured_at().to_owned())
             .ok_or_else(|| {
-                integrity(format!("cycle {cycle_id:?} has an identity but no canonical records"))
+                integrity(format!("job cycle {cycle_id:?} has an identity but no canonical records"))
             })?;
         Ok(Some(CycleProjectionDraft {
             database_path: discovered.database_path.clone(),
@@ -290,7 +290,7 @@ impl ProjectCycleCatalogReader {
             };
             if !identities.insert(draft.cycle_id.clone()) {
                 return Err(integrity(format!(
-                    "duplicate canonical cycle identity {:?}",
+                    "duplicate canonical job cycle identity {:?}",
                     draft.cycle_id
                 )));
             }
@@ -308,17 +308,17 @@ impl ProjectCycleCatalogReader {
         validate_directory_identity(cycle_id)?;
         let cycle_directory = require_plain_directory(
             &self.bootstrap_cycles_root.join(cycle_id),
-            "formal cycle entry",
+            "formal job cycle entry",
             CycleCatalogReadErrorKind::Unavailable,
         )?;
-        require_direct_child(&self.bootstrap_cycles_root, &cycle_directory, "formal cycle entry")?;
+        require_direct_child(&self.bootstrap_cycles_root, &cycle_directory, "formal job cycle entry")?;
         let database_path = require_plain_file(
             &cycle_directory.join("canonical.sqlite3"),
-            "formal cycle canonical database",
+            "formal job cycle canonical database",
         )?;
-        require_direct_child(&cycle_directory, &database_path, "formal cycle canonical database")?;
+        require_direct_child(&cycle_directory, &database_path, "formal job cycle canonical database")?;
         self.read_draft(&DiscoveredDatabase { directory_id: cycle_id.to_owned(), database_path })?
-            .ok_or_else(|| integrity(format!("cycle {cycle_id:?} has no canonical records")))
+            .ok_or_else(|| integrity(format!("job cycle {cycle_id:?} has no canonical records")))
     }
 }
 
@@ -332,7 +332,7 @@ impl CycleCatalogReader for ProjectCycleCatalogReader {
                     .ok()
                     .and_then(|index| index.checked_add(1))
                     .and_then(NonZeroU64::new)
-                    .ok_or_else(|| integrity("project cycle presentation sequence overflow"))?;
+                    .ok_or_else(|| integrity("project job cycle presentation sequence overflow"))?;
                 project_cycle(sequence, &draft)
             })
             .collect()
@@ -406,7 +406,7 @@ fn project_cycle(
     let row_count = NonZeroU64::new(
         u64::try_from(records.len()).map_err(|_| integrity("canonical row count exceeds u64"))?,
     )
-    .ok_or_else(|| integrity("canonical cycle must contain at least one record"))?;
+    .ok_or_else(|| integrity("canonical job cycle must contain at least one record"))?;
     let head_hash = records.last().expect("nonzero row count was checked").after_state().digest();
 
     CycleReportSummary::new(CycleReportSummaryInput {
@@ -568,7 +568,7 @@ fn accepted_authority_stage9_reporter(
                 .is_some_and(Stage9ReporterContractVersion::uses_authority_owner)
         {
             return Err(integrity(
-                "accepted V2 Stage 9 injection differs from its canonical cycle attempt",
+                "accepted V2 Stage 9 injection differs from its canonical job cycle attempt",
             ));
         }
         let returns = delegated_followup::select_result(&records)
@@ -603,7 +603,7 @@ fn accepted_authority_stage9_reporter(
         0 => Ok(None),
         1 => Ok(accepted_v2.pop()),
         _ => {
-            Err(integrity("canonical cycle contains multiple accepted V2 Stage 9 reporter chains"))
+            Err(integrity("canonical job cycle contains multiple accepted V2 Stage 9 reporter chains"))
         }
     }
 }
@@ -752,7 +752,7 @@ fn read_frozen_authority_reporter_input(
         || historical_handoff_field(handoff, "LOGICAL_CYCLE_ID")? != draft.cycle_id.as_str()
     {
         return Err(integrity(
-            "accepted V2 Stage 9 handoff differs from its cycle or version binding",
+            "accepted V2 Stage 9 handoff differs from its job cycle or version binding",
         ));
     }
     let attempt_sequence = historical_handoff_field(handoff, "STAGE9_ATTEMPT_SEQUENCE")?;
@@ -777,7 +777,7 @@ fn read_frozen_authority_reporter_input(
     let cycle_root = draft
         .database_path
         .parent()
-        .ok_or_else(|| integrity("canonical cycle database has no cycle directory"))?;
+        .ok_or_else(|| integrity("canonical job cycle database has no job cycle directory"))?;
     let canonical_path = require_plain_file(&requested_path, "accepted V2 reporter input")?;
     if requested_path != canonical_path {
         return Err(integrity("accepted V2 reporter input path is not canonical"));
@@ -955,7 +955,7 @@ fn project_stages(
     }
     if replay_state != expected_final_state {
         return Err(integrity(
-            "report projection replay did not match the validated cycle snapshot state",
+            "report projection replay did not match the validated job cycle snapshot state",
         ));
     }
 
@@ -1329,7 +1329,7 @@ fn append_partial_report_disclosures(
                 refs.push(report_reference(evidence)?);
             }
             disclosures.push(EvidenceDisclosure::new(EvidenceDisclosureKind::Other,
-                format!("Stage {} 미완료: {}", omitted.stage, omitted.reason), refs)
+                format!("Stage {} incomplete: {}", omitted.stage, omitted.reason), refs)
                 .map_err(report_model_error)?);
         }
     }
@@ -1461,7 +1461,7 @@ fn advanced_record_evidence(
         record.source().related_source_record_ids().join(", ")
     };
     let payload = if delegated_followup::is_return(record) {
-        "strict 상관 검증을 통과한 child 반환만 전용 원문 영역에 표시됩니다".to_owned()
+        "Only child returns that passed strict correlation validation are displayed in the dedicated source-text area".to_owned()
     } else {
         let payload = filter(record.source().payload())
             .map_err(|error| integrity(format!("evidence formatting failed: {error}")))?;
@@ -1524,11 +1524,11 @@ fn recovery_record_evidence(
             let response = String::from_utf8(completed.final_payload)
                 .map_err(|_| integrity("completed followup response is not UTF-8"))?;
             format!(
-                "받았으나 채택되지 않은 완료 응답. 채택 규칙 판정: 같은 시도의 실제 FAIL을 후속 PASS로 대체할 수 없음. 기존 FAIL 결과를 유지함.\n응답 원문:\n{response}"
+                "Completed response received but not adopted. Acceptance-rule judgment: an actual FAIL in the same attempt cannot be replaced by a subsequent PASS. The existing FAIL result is retained.\nOriginal response:\n{response}"
             )
         }
         RuntimeRecoveryEvent::RootReview(_) => format!(
-            "오케스트라의 복구 판단과 제출 근거 원문:\n{}",
+            "Orchestra recovery judgment and submitted source evidence:\n{}",
             visible_exact_text(record.source().payload())
         ),
         _ => return Ok(None),
@@ -1559,7 +1559,7 @@ fn human_payload_detail(record: &StoredCanonicalSource) -> String {
             record.source().payload(),
         )
         .map_or_else(
-            |_| format!("계획 형식을 해독할 수 없음 ({} bytes)", record.source().payload().len()),
+            |_| format!("Cannot decode the plan format ({} bytes)", record.source().payload().len()),
             |plan| plan.orchestra_plan().to_owned(),
         ),
         CanonicalSourceKind::FinalClose => {
@@ -1856,7 +1856,7 @@ fn require_direct_child(parent: &Path, child: &Path, label: &str) -> CycleCatalo
 fn validate_directory_identity(identity: &str) -> CycleCatalogReadResult<()> {
     if identity.trim().is_empty() || identity.contains('\0') || identity == "." || identity == ".."
     {
-        return Err(rejected("formal cycle directory identity is invalid"));
+        return Err(rejected("formal job cycle directory identity is invalid"));
     }
     Ok(())
 }

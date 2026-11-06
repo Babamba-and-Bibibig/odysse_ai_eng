@@ -43,43 +43,43 @@ pub(super) fn response_notice(
             return Some(format!(
                 "{}: {}",
                 if input.is_pre_tool_use() {
-                    "실행 전 거부"
+                    "Denied before execution"
                 } else {
-                    "조건 미충족으로 계속 요청"
+                    "Continuation requested because conditions are unmet"
                 },
                 short_text(reason)
             ));
         }
         CodexHookResponse::DenyPermission { message } => {
-            return Some(format!("권한 요청 거부: {}", short_text(message)));
+            return Some(format!("Permission request denied: {}", short_text(message)));
         }
-        CodexHookResponse::AllowPermission => return Some("권한 요청 허용".into()),
+        CodexHookResponse::AllowPermission => return Some("Permission request allowed".into()),
         CodexHookResponse::AllowPreToolWithUpdatedInput { .. } => return None,
         CodexHookResponse::AddPostToolContext { .. } => {
-            return Some("실행 후 확인 결과 안내".into());
+            return Some("Post-execution inspection notice".into());
         }
-        CodexHookResponse::FinalizeSubagentStop => return Some("담당 결과 수신 처리".into()),
+        CodexHookResponse::FinalizeSubagentStop => return Some("Processing the assigned agent's received result".into()),
         _ => {}
     }
     match &input.event {
-        ParsedHookEvent::SessionStart(_) => Some("세션 시작".into()),
+        ParsedHookEvent::SessionStart(_) => Some("Session started".into()),
         ParsedHookEvent::UserPromptSubmit(_) => Some(
             if matches!(response, CodexHookResponse::Continue) {
-                "일반 입력 확인"
+                "Ordinary input acknowledged"
             } else {
-                "사용자 입력 처리 안내"
+                "User input processing notice"
             }
             .into(),
         ),
-        ParsedHookEvent::SubagentStart(_) => Some("담당 시작 알림 수신".into()),
+        ParsedHookEvent::SubagentStart(_) => Some("Assigned-agent start notification received".into()),
         ParsedHookEvent::SubagentStop(boundary) if boundary.stop_hook_active == Some(true) => None,
-        ParsedHookEvent::SubagentStop(_) => Some("담당 반환 알림 수신".into()),
-        ParsedHookEvent::PreCompact(_) => Some("대화 요약 요청 수신".into()),
-        ParsedHookEvent::PostCompact(_) => Some("대화 요약 후 작업 확인".into()),
-        ParsedHookEvent::PermissionRequest(_) => Some("호스트 실행 권한 요청 수신(결정·사용자 응답 미확인)".into()),
-        ParsedHookEvent::Interrupt(_) => Some("사용자 중단 요청 수신".into()),
+        ParsedHookEvent::SubagentStop(_) => Some("Assigned-agent return notification received".into()),
+        ParsedHookEvent::PreCompact(_) => Some("Conversation compaction request received".into()),
+        ParsedHookEvent::PostCompact(_) => Some("Work checked after conversation compaction".into()),
+        ParsedHookEvent::PermissionRequest(_) => Some("Host execution permission request received (decision and user response unconfirmed)".into()),
+        ParsedHookEvent::Interrupt(_) => Some("User interruption request received".into()),
         ParsedHookEvent::Stop(boundary) if boundary.stop_hook_active => None,
-        ParsedHookEvent::Stop(_) => Some("응답 종료 허용".into()),
+        ParsedHookEvent::Stop(_) => Some("Response ending allowed".into()),
         _ => None,
     }
 }
@@ -190,10 +190,10 @@ impl ToolActivity<'_> {
             && let Some(code) = response.get("exit_code").and_then(Value::as_i64)
             && code != 0
         {
-            return Some(format!("명령 실패: 반환된 종료 코드 {code}"));
+            return Some(format!("Command failed: returned exit code {code}"));
         }
         (response.get("isError").and_then(Value::as_bool) == Some(true))
-            .then(|| format!("{} 오류 결과 수신", self.tool_name))
+            .then(|| format!("{} error result received", self.tool_name))
     }
 }
 

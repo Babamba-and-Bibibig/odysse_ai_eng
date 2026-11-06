@@ -33,13 +33,13 @@ pub(super) fn input_review_notice(input: &CodexHookInput, records: &[StoredCanon
             || matches!(&view, DurableDelegatedLifecycleView::FollowupPending(_))
         { return Ok(false); }
         if !notice_sender_is_authorized(input, records) {
-            return Err("입력 검토 통지는 현재 정식 root만 보낼 수 있습니다".into());
+            return Err("Only the current formal root may send an input-review notice".into());
         }
         if view.runtime_agent_id() != Some(target) {
-            return Err("입력 검토 통지 대상이 같은 Stage 8의 원래 담당과 다릅니다".into());
+            return Err("The input-review notice target differs from the original worker in the same Stage 8".into());
         }
         if input_review::ready_notice(injection, records)?.is_none() {
-            return Err("입력 검토 통지를 보낼 수 없습니다: 미검토 입력이 남았거나 저장된 검토가 없거나 결과가 이미 봉인됐습니다. 원래 주입의 review-inputs를 확인하세요".into());
+            return Err("Cannot send an input-review notice: unreviewed inputs remain, no stored review exists, or the results are already sealed. Check review-inputs from the original injection".into());
         }
         // The host may encrypt message. It is a wake-up hint, never an instruction,
         // a proof of content equality, or an additional execution capability.
@@ -138,7 +138,7 @@ fn pending(
         DelegatedLifecycleService::project_snapshot(records, state)?
     else {
         return Err(
-            "최신 최종 반환에 대한 검토와 한 번의 후속 지시 권한을 확인할 수 없습니다".into()
+            "Cannot verify the review of the latest final return and authority for one follow-up instruction".into()
         );
     };
     Ok(pending)
@@ -220,7 +220,7 @@ pub(super) fn pre_with_observer(
         let tool = input.tool_activity().ok_or("followup Pre requires its actual tool call")?;
         if tool.kind != ToolActivityKind::TriggerTurn {
             return Err(
-                "최신 최종 반환에 대한 검토 후 후속 작업은 followup_task로 시작해야 합니다".into(),
+                "After reviewing the latest final return, follow-up work must start through followup_task".into(),
             );
         }
         let (records, state) = read_cycle_snapshot(database, root.cycle_id)?;
@@ -290,7 +290,7 @@ pub(super) fn pre_with_observer(
                     user_turn_id: input.runtime_turn_id().map(str::to_owned),
                     kind: "InterruptedTurnResumeObservation".into(),
                     role_name: "Orchestra".into(),
-                    summary: "같은 담당 재접속 직전의 실제 중단 상태 확인".into(),
+                    summary: "Actual interrupted state verified immediately before reconnecting to the same worker".into(),
                     body: String::from_utf8(body)?,
                     metadata_json: serde_json::json!({"observation_id":observation_id,
                     "review_id":pending.review().record_id(),"call_id":tool.call_id})
@@ -323,16 +323,16 @@ pub(super) fn pre_with_observer(
         );
         open_delegated(database)?.append_followup(state, records.len() as u64, source, data)?;
         Ok(Some(if pending.interruption_id().is_some() {
-            "검토한 중단 상태의 후속 지시 실행 허용"
+            "Follow-up instruction execution allowed for the reviewed interrupted state"
         } else {
-            "검토한 결과의 후속 지시 실행 허용"
+            "Follow-up instruction execution allowed for the reviewed result"
         }))
     })();
     Ok(match result {
         Ok(Some(notice)) => CodexHookResponse::Continue.with_notice(notice),
         Ok(None) => CodexHookResponse::Continue.without_notice(),
         Err(error) => {
-            CodexHookResponse::DenyPreTool { reason: format!("Ody 추가 지시 거부: {error}") }
+            CodexHookResponse::DenyPreTool { reason: format!("Ody additional instruction denied: {error}") }
         }
     })
 }
@@ -394,9 +394,9 @@ pub(super) fn post(
     );
     open_delegated(database)?.append_followup(state, records.len() as u64, source, data)?;
     if failed {
-        return Ok(CodexHookResponse::AddPostToolContext { context: "후속 전송 실패를 기록했습니다. 원래 오류를 검토해야 하며 같은 예약으로 재전송할 수 없습니다.".to_owned() });
+        return Ok(CodexHookResponse::AddPostToolContext { context: "The follow-up transmission failure has been recorded. Review the original error; you cannot retransmit using the same reservation.".to_owned() });
     }
-    Ok(CodexHookResponse::Continue.with_notice("후속 지시 접수 확인"))
+    Ok(CodexHookResponse::Continue.with_notice("Follow-up instruction receipt confirmed"))
 }
 
 pub(super) fn stop(

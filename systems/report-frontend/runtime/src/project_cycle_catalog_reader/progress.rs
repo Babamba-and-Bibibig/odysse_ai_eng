@@ -57,7 +57,7 @@ impl ProjectCycleCatalogReader {
                         "source_reference": selected.map(|decision| reference_json(decision.source_reference())),
                         "return_reference": returned.map(reference_json),
                         "unavailable_reason": if number == 5 && changes.is_none() {
-                            Some("변경 파일의 정확한 반환 근거를 확인할 수 없습니다.")
+                            Some("The exact return evidence for changed files could not be verified.")
                         } else { None },
                     })
                 }).collect();
@@ -79,7 +79,7 @@ impl ProjectCycleCatalogReader {
             },
             "stages": stages,
             "observed_timing": snapshot.observed_timing(),
-        })).map_err(|error| integrity(format!("cycle progress encoding failed: {error}")))
+        })).map_err(|error| integrity(format!("job cycle progress encoding failed: {error}")))
     }
 }
 

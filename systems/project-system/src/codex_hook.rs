@@ -1201,7 +1201,7 @@ pub fn route_uncomposed_boundary(input: &CodexHookInput) -> Option<UncomposedBou
         ParsedHookEvent::UserPromptSubmit(_) => Some(UncomposedBoundaryOutcome::rejected(
             CapabilityLimitation::RootCompositionUnavailable,
             CodexHookResponse::Block {
-                reason: "Ody root boundary lacks explicit cycle composition".to_owned(),
+                reason: "Ody root boundary lacks explicit job cycle composition".to_owned(),
             },
         )),
         ParsedHookEvent::PreToolUse(boundary)
@@ -1487,27 +1487,27 @@ pub fn route_stop_with_outcome(
         Ok(decision @ StopDecision::WorkRemaining { current_stage, remaining_stages }) => {
             let response = if inspection.pending_permission().is_some() {
                 CodexHookResponse::Block {
-                    reason: "사용자의 실행 권한 결정을 기다립니다. 승인된 작업이 남아 있으므로 최종 응답으로 끝내지 말고 기존 요청의 실제 결정을 기다리세요. 요청 재발행·자동 승인·효과 불명 재실행 권한은 생기지 않습니다.".into(),
+                    reason: "Waiting for the user's execution permission decision. Approved work remains, so do not end with a final response; wait for the actual decision on the existing request. This grants no authority to reissue the request, approve automatically, or rerun an operation with unknown effects.".into(),
                 }
             } else if matches!(
                 inspection.state().view(),
                 ody_domain::canonical_cycle::CycleStateView::Blocked(_)
             ) {
                 CodexHookResponse::Continue.with_notice(
-                    "작업싸이클이 차단되어 있습니다. 실패 근거와 필요한 사용자 결정을 알리고 정식 복구 절차를 따르세요.",
+                    "The job cycle is blocked. Report the failure evidence and the required user decision, and follow the formal recovery procedure.",
                 )
             } else {
                 let next = match inspection.next_operation() {
                     Ok(operation) => format!(
-                        "현재 상태: {:?}; 다음 작업: {:?}; 실행 조건: {:?}. {}",
+                        "Current state: {:?}; next operation: {:?}; execution requirement: {:?}. {}",
                         operation.disposition(), operation.operation(), operation.execution_requirement(),
-                        operation.unavailable_reason().unwrap_or("현재 actionable status의 argv와 필수 입력을 사용하세요."),
+                        operation.unavailable_reason().unwrap_or("Use the current actionable status's argv and required inputs."),
                     ),
-                    Err(error) => format!("다음 작업 진단 불가: {}. 원래 실패 근거를 보존하고 정식 복구 가능 여부를 확인하세요.", error.unavailable_reason()),
+                    Err(error) => format!("Cannot diagnose the next operation: {}. Preserve the original failure evidence and check whether formal recovery is available.", error.unavailable_reason()),
                 };
                 CodexHookResponse::Block {
                     reason: format!(
-                        "[Ody · 작업싸이클] Stage {}의 승인된 작업이 남아 있습니다(남은 단계 {remaining_stages}개). {next} 준비 거부는 해당 요청의 입력을 교정할 근거이며 이전 실행 전체의 무효과나 종료 허가는 아닙니다. 실제 승인·입력 검토·담당 반환 대기를 유지하고 같은 효과 불명 명령을 재실행하지 마세요. Stage9 HTML 보고서와 Stage10 최종 전달까지 완료하세요.",
+                        "[Ody · job cycle] Approved work remains in Stage {} ({remaining_stages} stages remaining). {next} A preparation rejection is grounds to correct that request's inputs, not proof that all prior execution had no effect or permission to end. Continue waiting for actual approval, input review, and the assigned agent's return; do not rerun the same command with unknown effects. Complete the Stage9 HTML report and Stage10 final delivery.",
                         current_stage.number(),
                     ),
                 }
@@ -1519,7 +1519,7 @@ pub fn route_stop_with_outcome(
         }
         Err(denied) => StopRouteOutcome {
             response: CodexHookResponse::Block {
-                reason: format!("Ody Stop denied by durable work-cycle state: {denied:?}"),
+                reason: format!("Ody Stop denied by durable job cycle state: {denied:?}"),
             },
             decision: None,
         },
@@ -2605,7 +2605,7 @@ impl BashAdmissionStore {
         match file.try_lock_exclusive() {
             Ok(()) => Ok(CycleControlLock { _file: file }),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                Err(BashAdmissionError::Unavailable("cycle control lock is busy".to_owned()))
+                Err(BashAdmissionError::ControlBusy)
             }
             Err(error) => Err(admission_io(error)),
         }
@@ -3470,6 +3470,8 @@ impl BashAdmissionState {
 /// Failure to validate, persist, authenticate, transition, or reconcile a Bash admission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BashAdmissionError {
+    /// A live control operation owns the OS lock; this is not a storage failure.
+    ControlBusy,
     /// One required text, digest, argv, bound, or identifier field is invalid.
     InvalidField(&'static str),
     /// One path is not absolute, normalized, UTF-8, or canonical when it exists.
@@ -3507,6 +3509,7 @@ pub enum BashAdmissionError {
 impl fmt::Display for BashAdmissionError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ControlBusy => write!(formatter, "cycle control lock is busy"),
             Self::InvalidField(field) => write!(formatter, "invalid Bash admission field: {field}"),
             Self::InvalidPath(field) => write!(formatter, "invalid canonical path: {field}"),
             Self::WrongHookPhase => write!(formatter, "wrong Bash hook phase"),

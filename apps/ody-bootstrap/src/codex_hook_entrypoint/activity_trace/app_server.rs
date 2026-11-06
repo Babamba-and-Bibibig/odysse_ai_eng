@@ -86,7 +86,7 @@ impl ActivityTrace {
                 user_turn_id: Some(turn.to_owned()),
                 kind: kind.to_owned(),
                 role_name: if unconfirmed_child { "Unconfirmed".into() } else { self.observed_role_name() },
-                summary: format!("Codex {} 관측", item["type"].as_str().unwrap_or_default()),
+                summary: format!("Codex {} observed", item["type"].as_str().unwrap_or_default()),
                 body,
                 metadata_json: json!({
                     "producer":"codex_app_server", "source_kind":"runtime_observation",
@@ -149,9 +149,9 @@ fn items_after_admission<'a>(items: &'a [Value], prompt: Option<&str>) -> EntryR
             })
     });
     let (position, _) =
-        matching.next().ok_or("Codex snapshot lacks the exact cycle admission message")?;
+        matching.next().ok_or("Codex snapshot lacks the exact job cycle admission message")?;
     if matching.next().is_some() {
-        return Err("Codex snapshot has ambiguous cycle admission messages".into());
+        return Err("Codex snapshot has ambiguous job cycle admission messages".into());
     }
     Ok(&items[position + 1..])
 }

@@ -78,7 +78,7 @@ impl ActivityTrace {
         response: &CodexHookResponse,
         replayed: Option<bool>,
     ) -> bool {
-        self.role == CanonicalRole::Orchestra
+        !self.operationally_ended && self.role == CanonicalRole::Orchestra
             && input.observed_runtime_agent_id().is_none()
             && replayed != Some(true)
             && matches!(input.event_name(), "PreToolUse" | "PostToolUse" | "UserPromptSubmit")
@@ -135,7 +135,7 @@ impl ActivityTrace {
         }
         let label = super::super::stage_notice::state_label(snapshot.state());
         let context = format!(
-            "단계 전환 보고: {label}. 지금 콘솔에서 사용자에게 단계 이름과 이번에 할 일을 한 문장으로 짧게 보고한 뒤 현재 지시를 계속하세요. 이미 받은 근거만 사용하며 추가 조회·도구 호출이나 완료 추정은 하지 마세요."
+            "Stage transition report: {label}. Briefly tell the user the stage name and what you will do in one sentence in the console now, then continue the current instructions. Use only evidence already received; do not perform additional lookups or tool calls, or infer completion."
         );
         Ok(Some(ProgressReport {
             _guard: guard,
@@ -144,7 +144,7 @@ impl ActivityTrace {
                 event_id, cycle_id: self.cycle.clone(),
                 user_turn_id: input.runtime_turn_id().map(str::to_owned),
                 kind: STAGE_REPORT_KIND.into(), role_name: "Orchestra".into(),
-                summary: format!("{label} 보고 문맥 출력 · 실제 사용자 보고 여부는 별도"),
+                summary: format!("{label} reporting context output · whether a report actually reached the user is separate"),
                 body: context.clone(),
                 metadata_json: json!({"producer":"codex_hook", "stage":stage.number(),
                     "slot":self.report_started_at.and_then(|start| now.checked_sub(start))
@@ -260,9 +260,9 @@ impl ActivityTrace {
             }
         }
         let stage = &display.label;
-        let evidence_label = evidence.as_ref().map_or("정식 작업 상태".to_owned(), |row| row.summary.clone());
+        let evidence_label = evidence.as_ref().map_or("Formal work status".to_owned(), |row| row.summary.clone());
         let context = format!(
-            "5분주기 중간보고 — 미전달 근거가 있는 실제 이벤트입니다(싸이클 시작 후 {}분). 현재 {stage}. 보고 근거: {evidence_label}. 이미 수신한 근거에서 지난 보고 이후 바뀐 작업·결과·대기 사유·남은 일만 사용자에게2~4문장으로 보고하세요. 첫 대기 안내 이후 같은 상태이면 시간 경과·wait timeout·부모의 반복 문장을 새 진척으로 보고하지 마세요. 도구 반환·승인 요청만으로 PASS나 담당 완료를 추정하지 마세요. 원문/로그 재조회·재출력이나 담당 중단·재실행을 추가하지 마세요. 정상 승인 대기는 유지하며 원래 도구 결과·현재 권한·단계·반환 검토는 그대로 처리합니다.",
+            "Five-minute progress report — this is an actual event with evidence not yet delivered ({} minutes since the job cycle started). Current state: {stage}. Reporting evidence: {evidence_label}. In 2–4 sentences, tell the user only about work, results, reasons for waiting, and remaining work that have changed since the last report, using evidence already received. If the state is unchanged after the initial waiting notice, do not report elapsed time, wait timeout, or repeated parent messages as new progress. Do not infer PASS or worker completion from a tool return or approval request alone. Do not add rereading or reprinting of original text/logs, or worker interruption or reruns. Maintain normal approval waits and continue handling original tool results, current authority, stages, and return reviews as before.",
             elapsed / 60_000_000_000,
         );
         Ok(Some(ProgressReport {
@@ -273,7 +273,7 @@ impl ActivityTrace {
                 user_turn_id: input.runtime_turn_id().map(str::to_owned),
                 kind: "ProgressReportContextDelivered".into(),
                 role_name: "Orchestra".into(),
-                summary: "5분주기 중간보고 문맥 출력 · 실제 사용자 보고 여부는 별도".into(),
+                summary: "Five-minute progress reporting context output · whether a report actually reached the user is separate".into(),
                 body: context.clone(),
                 metadata_json: json!({"producer":"codex_hook", "slot":slot.to_string(),
                     "session":input.runtime_session_id(), "turn":input.runtime_turn_id(),

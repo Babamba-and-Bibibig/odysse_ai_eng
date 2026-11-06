@@ -32,7 +32,7 @@ pub(super) fn observe_unconfirmed_start(
         user_turn_id: Some(start.turn_id().to_owned()),
         kind: "SubagentStart".to_owned(),
         role_name: "Unconfirmed".to_owned(),
-        summary: "SubagentStart 수신 · 생성 호출 귀속 미확정".to_owned(),
+        summary: "SubagentStart received · attribution to the creation call unconfirmed".to_owned(),
         body: String::from_utf8(input.raw().to_vec())?,
         metadata_json: json!({
             "producer":"codex_hook", "source_kind":"runtime_observation",
@@ -115,7 +115,7 @@ pub(super) fn observe_unconfirmed_decision_in_phase(
         user_turn_id: Some(tool.turn_id().to_owned()),
         kind: "XaviPreToolDecision".to_owned(),
         role_name: "Unconfirmed".to_owned(),
-        summary: "Ody 실행 전 거부 · 정식 actor 미확정, 대상만 확인".to_owned(),
+        summary: "Ody denied before execution · formal actor unconfirmed, target only verified".to_owned(),
         body: json!({"decision":"deny", "reason":reason}).to_string(),
         metadata_json: metadata.to_string(),
         received_at: captured_at(),
@@ -134,6 +134,7 @@ pub(super) struct ActivityTrace {
     actor: CanonicalSourceEnvelope,
     role: CanonicalRole,
     scope_only: bool,
+    operationally_ended: bool,
     root_logical_id: String,
     admission_prompt: Option<String>,
     pub(super) report_started_at: Option<u128>,
@@ -168,9 +169,9 @@ pub(super) fn tool_notice_with_closeout(
     if let Some(summary) = response.denial_summary() {
         // The brief reason is already rendered by the host. Exact diagnostics stay
         // in the control response, raw decision receipt and model-only context.
-        let mut notice = "명령을 실행하지 않았습니다.".to_owned();
+        let mut notice = "The command was not executed.".to_owned();
         if let Some(prior) = prior.filter(|prior| *prior != summary && Some(*prior) != denied) {
-            notice.push_str(&format!("\n추가 확인: {prior}"));
+            notice.push_str(&format!("\nAdditional check: {prior}"));
         }
         return Some(notice);
     }
@@ -190,23 +191,23 @@ pub(super) fn tool_notice_with_closeout(
     let actor = match trace.filter(|trace| !trace.scope_only) {
         Some(trace) => {
             let role = match trace.role {
-                CanonicalRole::Orchestra => "오케스트라",
-                CanonicalRole::Planning => "계획 담당",
-                CanonicalRole::Codegen => "개발 담당",
-                CanonicalRole::Review => "검토 담당",
-                CanonicalRole::Test => "검사 담당",
-                _ => "정식 담당",
+                CanonicalRole::Orchestra => "Orchestra",
+                CanonicalRole::Planning => "Planner",
+                CanonicalRole::Codegen => "Developer",
+                CanonicalRole::Review => "Reviewer",
+                CanonicalRole::Test => "Tester",
+                _ => "Formal agent",
             };
             let logical = if trace.role == CanonicalRole::Orchestra {
                 trace.root_logical_id.as_str()
             } else {
-                trace.actor.runtime().logical_agent_id().value().unwrap_or("식별자 미제공")
+                trace.actor.runtime().logical_agent_id().value().unwrap_or("ID not provided")
             };
             format!("{role} ({logical})")
         }
-        None if closing.is_some() => format!("오케스트라 (프로젝트 문서 마감 담당 · 세션 {})", input.runtime_session_id()),
-        None => format!("세션 {} · 담당 {} (정식 실행 역할 미확인)",
-            input.runtime_session_id(), input.observed_runtime_agent_id().unwrap_or("식별자 미제공")),
+        None if closing.is_some() => format!("Orchestra (project document closeout agent · session {})", input.runtime_session_id()),
+        None => format!("Session {} · agent {} (formal execution role unverified)",
+            input.runtime_session_id(), input.observed_runtime_agent_id().unwrap_or("ID not provided")),
     };
     let command = tool.input.get("command").or_else(|| tool.input.get("cmd")).and_then(Value::as_str);
     let argv = command.and_then(|text| parse_single_shell_command(text).ok());
@@ -221,72 +222,72 @@ pub(super) fn tool_notice_with_closeout(
                 Some("cat" | "head" | "tail" | "sed" | "wc" | "shasum" | "stat" | "rg" | "grep" | "ls")));
     let purpose = if patch && closing.is_some_and(|notice|
         ody_project_system::codex_hook::product_effect::is_case_document_addition(input, &notice.bootstrap)) {
-        "요청된 Ody 장애 Case 기록"
+        "Record the requested Ody failure Case"
     } else if patch && closing.is_some_and(|notice|
         ody_project_system::codex_hook::product_effect::is_project_document_patch(input, &notice.project)) {
-        "프로젝트 종료 문서 갱신"
+        "Update project closeout documents"
     } else if patch {
-        "파일 변경 요청과 결과 확인"
+        "Check the file change request and result"
     } else if closing.is_some() && read {
-        "종료 문서 검토"
+        "Review closeout documents"
     } else if let Some(argv) = ody {
         match argv.get(1).map(String::as_str).zip(argv.get(2).map(String::as_str)) {
-            Some(("project-docs", "status")) => "종료 문서의 현재 본문·마감 상태 확인",
-            Some(("project-docs", "finish")) => "종료 문서 검토·갱신 완료 확인",
-            Some(("code-evidence", "context")) => "코드 변경 근거를 저장할 준비 확인",
-            Some(("code-evidence", "capture")) => "수정 전 코드 원본 저장",
-            Some(("code-evidence", "seal")) => "수정 후 코드와 변경 내용 저장",
-            Some(("code-evidence", "read")) => "수정 전후 코드 조회",
-            Some(("memory", "save")) => "단기기억 저장",
-            Some(("memory", "list" | "read")) => "저장된 작업 기억 조회",
-            Some(("memory", "restore")) => "단기기억 복원·전달된 기억 정리",
-            Some(("cycle", "status")) => "현재 단계와 허용 작업 조회",
-            Some(("cycle", "context" | "prompt")) => "정식 지시·반환 근거 조회",
-            Some(("cycle", "verify")) => "저장된 작업 기록의 무결성 확인",
-            Some(("trace", "list" | "show")) => "관측된 행동·판정 기록 조회",
-            Some(("hook", "status")) => "설치·모드·싸이클 연결 상태 조회",
-            Some(("protected-cycle", "judge")) => "검토 판단 기록 요청",
-            _ => "Ody 작업 요청과 결과 확인",
+            Some(("project-docs", "status")) => "Check the current closeout document contents and closeout status",
+            Some(("project-docs", "finish")) => "Confirm completion of closeout document review and updates",
+            Some(("code-evidence", "context")) => "Check readiness to save code change evidence",
+            Some(("code-evidence", "capture")) => "Save the original code before modification",
+            Some(("code-evidence", "seal")) => "Save the modified code and changes",
+            Some(("code-evidence", "read")) => "Read code before and after modification",
+            Some(("memory", "save")) => "Save short-term memory",
+            Some(("memory", "list" | "read")) => "Read saved work memories",
+            Some(("memory", "restore")) => "Restore short-term memory and organize delivered memories",
+            Some(("cycle", "status")) => "Read the current stage and permitted operations",
+            Some(("cycle", "context" | "prompt")) => "Read formal instructions and return evidence",
+            Some(("cycle", "verify")) => "Verify the integrity of saved work records",
+            Some(("trace", "list" | "show")) => "Read observed action and decision records",
+            Some(("hook", "status")) => "Read installation, mode and job cycle binding status",
+            Some(("protected-cycle", "judge")) => "Request recording of a review judgment",
+            _ => "Check the Ody operation request and result",
         }
     } else if waiting {
-        "담당 결과 알림 대기"
+        "Wait for an agent result notification"
     } else if closing.is_some() {
-        "종료 문서 마감 중 도구 요청과 결과 확인"
+        "Check the tool request and result during document closeout"
     } else if matches!(tool.tool_name, "Read" | "read_file" | "view_image") {
-        "파일 내용 확인"
+        "Check file contents"
     } else if matches!(tool.tool_name, "Grep" | "Glob") {
-        "파일·내용 검색"
+        "Search files and contents"
     } else if argv.as_ref().and_then(|argv| argv.first()).is_some_and(|program|
         matches!(Path::new(program).file_name().and_then(|name| name.to_str()),
             Some("cat" | "head" | "tail" | "sed" | "wc" | "shasum" | "stat")))
     {
-        "파일 내용·크기·해시 확인"
+        "Check file contents, size and hash"
     } else {
-        "도구 요청과 결과 확인"
+        "Check the tool request and result"
     };
     let exit_code = tool.response.and_then(|value| value.get("exit_code")).and_then(Value::as_i64);
     let result = if denied.is_some() {
-        "실행 전에 차단됐습니다. 아래 이유를 확인해 요청을 바로잡아야 합니다."
+        "Blocked before execution. Check the reason below and correct the request."
     } else if tool.failure_notice().is_some() || exit_code.is_some_and(|code| code != 0) {
-        "오류가 반환됐습니다. 오류 내용을 확인한 뒤 다음 작업을 판단해야 합니다."
+        "An error was returned. Review the error details before deciding what to do next."
     } else if prior.is_some() {
-        "확인할 안내가 있습니다. 아래 결과 안내를 확인해야 합니다."
+        "There is a notice to review. Check the result notice below."
     } else if waiting {
         if tool.response.is_some() {
-            "대기 응답이 도착했습니다. 새 담당 결과가 있는지 확인할 차례입니다."
+            "A wait response has arrived. Check whether a new agent result is available."
         } else {
-            "담당의 결과나 새 입력을 기다리고 있습니다."
+            "Waiting for an agent result or new input."
         }
     } else if exit_code == Some(0) {
-        "명령이 정상 종료됐습니다. 결과 내용을 확인할 차례입니다."
+        "The command exited normally. Review the result contents."
     } else if tool.tool_name == "Bash" && tool.response
         .and_then(|value| value.get("session_id")).and_then(Value::as_i64).is_some()
     {
-        "실행 중인 명령에서 중간 응답이 왔습니다. 최종 결과를 기다립니다."
+        "An intermediate response arrived from the running command. Waiting for the final result."
     } else {
-        "응답이 도착했습니다. 성공 여부와 결과 내용을 확인할 차례입니다."
+        "A response has arrived. Check whether it succeeded and review the result contents."
     };
-    let mut notice = format!("{purpose}: {result}\n담당: {actor}\n도구: {} · 호출: {}", tool.tool_name, tool.call_id);
+    let mut notice = format!("{purpose}: {result}\nAgent: {actor}\nTool: {} · Call: {}", tool.tool_name, tool.call_id);
     if closing.is_some() && exit_code.is_some_and(|code| code != 0)
         && ody.is_some_and(|argv| argv.get(1).is_some_and(|word| word == "project-docs"))
         && let Some(error) = tool.response.and_then(|value|
@@ -294,64 +295,64 @@ pub(super) fn tool_notice_with_closeout(
                 .find_map(|text| text.lines().find(|line| !line.trim().is_empty())))
     {
         if error.contains("--admission-token") {
-            notice.push_str("\n마감 실패 이유: 보호 인수가 포함된 오류입니다. 정확한 원문은 이 호출의 trace에서 확인합니다.");
+            notice.push_str("\nCloseout failure reason: The error contains protected arguments. See this call's trace for the exact original text.");
         } else {
             let short = error.chars().take(400).flat_map(char::escape_debug).collect::<String>();
-            notice.push_str(&format!("\n마감 실패 이유: {short}"));
+            notice.push_str(&format!("\nCloseout failure reason: {short}"));
         }
     }
     if patch {
         let targets = ody_project_system::codex_hook::product_effect::patch_target_paths(tool.input);
         if let Some(targets) = targets {
-            notice.push_str("\npatch 대상: ");
+            notice.push_str("\npatch targets: ");
             notice.push_str(&targets.iter().map(|path| {
                 // Filenames are data; keep terminal control characters out of notices.
                 path.chars().flat_map(char::escape_debug).collect::<String>()
             }).collect::<Vec<_>>().join(", "));
         } else {
-            notice.push_str("\npatch 대상 확인 불가 (원문은 이 호출의 trace)");
+            notice.push_str("\npatch targets unavailable (original text in this call's trace)");
         }
     } else if let Some(argv) = ody {
         // Protected commands may carry one-use admission tokens and full source text.
         // Show their actual operation; retain arguments only in the original trace.
         let operation = argv.iter().skip(1).take(2).filter(|word| !word.starts_with('-')).cloned().collect::<Vec<_>>().join(" ");
-        notice.push_str(&format!("\n명령(요약): ody {operation} (인수 원문은 이 호출의 trace)"));
+        notice.push_str(&format!("\nCommand (summary): ody {operation} (original arguments in this call's trace)"));
     } else if command.is_some_and(|command| command.contains("--admission-token")) {
-        notice.push_str("\n명령(요약): 보호 실행 명령 (일회 실행 토큰 생략; 원문은 이 호출의 trace)");
+        notice.push_str("\nCommand (summary): protected execution command (one-use execution token omitted; original text in this call's trace)");
     } else if let Some(command) = command {
         let summary = command.lines().next().unwrap_or_default();
         let short = summary.chars().take(160).collect::<String>();
         let omitted = short.len() != command.len();
-        notice.push_str(&format!("\n명령(요약): {short}{}", if omitted { " … (원문은 이 호출의 trace)" } else { "" }));
+        notice.push_str(&format!("\nCommand (summary): {short}{}", if omitted { " … (original text in this call's trace)" } else { "" }));
     } else {
         for key in ["file_path", "path", "pattern", "target", "task_name"] {
             if let Some(value) = tool.input.get(key).and_then(Value::as_str) {
-                notice.push_str(&format!("\n대상({key}): {value}"));
+                notice.push_str(&format!("\nTarget({key}): {value}"));
             }
         }
     }
     if tool.tool_name == "Bash" {
-        notice.push_str(&format!("\n작업 폴더 관측: {}", input.shell_working_directory_notice()));
+        notice.push_str(&format!("\nObserved working directory: {}", input.shell_working_directory_notice()));
     } else if let Some(cwd) = input.working_directory() {
-        notice.push_str(&format!("\n수신 작업 폴더: {}", cwd.display()));
+        notice.push_str(&format!("\nReceived working directory: {}", cwd.display()));
     }
     if let Some(reason) = denied {
-        notice.push_str(&format!("\n판정: 실행 전 거부 · {reason}"));
+        notice.push_str(&format!("\nDecision: denied before execution · {reason}"));
         if let Some(prior) = prior.filter(|prior| *prior != reason) {
-            notice.push_str(&format!("\n추가 확인: {prior}"));
+            notice.push_str(&format!("\nAdditional check: {prior}"));
         }
     } else if let Some(prior) = prior {
-        notice.push_str(&format!("\n결과: {prior}"));
+        notice.push_str(&format!("\nResult: {prior}"));
     } else if waiting {
         notice.push_str(if tool.response.is_some() {
-            "\n결과: 대기 호출의 응답을 받았습니다. 담당 반환과 전체 작업 완료는 별도 판정입니다."
+            "\nResult: A response to the wait call was received. Agent return and overall work completion are separate determinations."
         } else {
-            "\n상태: 담당 결과 알림을 기다리는 호출입니다."
+            "\nStatus: This call is waiting for an agent result notification."
         });
     } else if let Some(code) = tool.response.and_then(|value| value.get("exit_code")).and_then(Value::as_i64) {
-        notice.push_str(&format!("\n결과: 명령 종료 코드 {code}. 작업 전체의 검토·완료 판정과 구분합니다."));
+        notice.push_str(&format!("\nResult: Command exit code {code}. This is distinct from the overall work review and completion determination."));
     } else {
-        notice.push_str("\n결과: 도구 응답을 받았습니다. 검토·완료를 판정한 것은 아닙니다.");
+        notice.push_str("\nResult: A tool response was received. This does not constitute a review or completion determination.");
     }
     Some(notice)
 }
@@ -427,7 +428,7 @@ fn unlinked_conversation_event(cycle: &str, input: &CodexHookInput) -> EntryResu
         user_turn_id: input.runtime_turn_id().map(str::to_owned),
         kind: input.event_name().to_owned(),
         role_name: "Unconfirmed".to_owned(),
-        summary: format!("{} 미연결 훅 입력 수신", input.event_name()),
+        summary: format!("{} unlinked hook input received", input.event_name()),
         body: String::from_utf8(input.raw().to_vec())?,
         metadata_json: json!({
             "producer":"codex_hook", "source_kind":"runtime_observation",
@@ -458,7 +459,9 @@ fn record_unlinked_conversation(path: &Path, mut event: RawEvidenceInput) -> Ent
             if old.body == event.body && old.kind_raw == event.kind
                 && old.user_turn_id == event.user_turn_id
                 && old.role_name.as_deref() == Some(old_role)
-                && old.summary == format!("{} 정식 대화 수신", event.kind)
+                // These are known stored formats, not this edition's display text.
+                && matches!(old.summary.as_str(),
+                    "UserPromptSubmit 정식 대화 수신" | "UserPromptSubmit formal message received")
                 && old_metadata == legacy
             {
                 event.role_name = old_role.to_owned();
@@ -539,6 +542,24 @@ impl ActivityTrace {
         if manager.cached_command_is_exactly_disabled(installation)? {
             return Ok(None);
         }
+        if input.is_post_tool_use() || input.subagent_stop().is_some() || input.stop().is_some() {
+            let mut archived = None;
+            for exit in manager.operational_exits(installation)? {
+                let database = bootstrap_root.as_path().join(".xavi/cycles").join(exit.cycle_id()).join("canonical.sqlite3");
+                let Ok(snapshot) = reads.snapshot(&database, exit.cycle_id()) else { continue; };
+                let Some((actor, role)) = formal_activity_source(snapshot.records(), input)? else { continue; };
+                if archived.is_some() { return Err("late activity matches more than one retired cycle".into()); }
+                let authority = ControlBoundaryService::recovery_authority_from_snapshot(snapshot.records())?;
+                archived = Some(Self {
+                    path: bootstrap_root.as_path().join(".xavi/development_trace.sqlite3"),
+                    database, cycle: exit.cycle_id().to_owned(), actor: actor.clone(), role,
+                    scope_only: true, operationally_ended: true,
+                    root_logical_id: authority.root_logical_agent_id().to_owned(),
+                    admission_prompt: None, report_started_at: None,
+                });
+            }
+            if archived.is_some() { return Ok(archived); }
+        }
         let ProjectHookAssociation::Bound(active_cycle) =
             manager.resolve_installed_association(installation)?
         else {
@@ -596,6 +617,7 @@ impl ActivityTrace {
             actor: actor.clone(),
             role,
             scope_only: exact.is_none(),
+            operationally_ended: false,
             root_logical_id: context.root_logical_agent_id().to_owned(),
             admission_prompt: root_collection_admission(snapshot.records(), input)?,
             report_started_at: snapshot.records().first().and_then(|row| {
@@ -615,7 +637,7 @@ impl ActivityTrace {
     }
 
     fn closeout_observation(&self, input: &CodexHookInput, reads: &mut HookReadPhase) -> EntryResult<Option<String>> {
-        if !self.scope_only || self.role != CanonicalRole::Orchestra
+        if self.operationally_ended || !self.scope_only || self.role != CanonicalRole::Orchestra
             || input.observed_runtime_agent_id().is_some() {
             return Ok(None);
         }
@@ -669,6 +691,7 @@ impl ActivityTrace {
             "progress_scope": if reportable { input.progress_evidence_scope().map(|hash| hash.to_string()) } else { None },
             "progress_delivery": if reportable { input.progress_evidence_delivery().map(|hash| hash.to_string()) } else { None },
         });
+        if self.operationally_ended { metadata["operationally_ended"] = json!(true); }
         if self.scope_only {
             metadata["actor_status"] = json!("scope_only");
             metadata["scope_source_id"] = json!(self.actor.record_id());
@@ -729,6 +752,7 @@ impl ActivityTrace {
             "project_closeout_id": closeout,
             "progress_evidence": if reportable { input.progress_evidence_identity().map(|hash| hash.to_string()) } else { None },
         });
+        if self.operationally_ended { metadata["operationally_ended"] = json!(true); }
         if self.scope_only {
             metadata["actor_status"] = json!("scope_only");
             metadata["scope_source_id"] = json!(self.actor.record_id());
@@ -742,7 +766,7 @@ impl ActivityTrace {
             user_turn_id: input.runtime_turn_id().map(str::to_owned),
             kind: input.event_name().to_owned(),
             role_name: self.observed_role_name(),
-            summary: format!("{} 호출 수신", input.event_name()),
+            summary: format!("{} call received", input.event_name()),
             body: std::str::from_utf8(input.raw())?.to_owned(),
             metadata_json: metadata.to_string(),
             received_at: captured_at(),
@@ -761,13 +785,13 @@ impl ActivityTrace {
             CodexHookResponse::AllowPreToolWithUpdatedInput { updated_input }
                 if input.tool_activity().is_some_and(|tool|
                     tool.delegated_wait_outcome() == Some(ody_project_system::codex_hook::activity::DelegatedWaitOutcome::Pending)) =>
-                ("allow_updated_input", "현재 정식 root의 미수신 담당 결과 대기: 수신 구간 확대, 실행권·승인·완료 변경 없음", Some(updated_input)),
+                ("allow_updated_input", "Waiting for unreceived agent results for the current formal root: receive window extended; execution authority, approval and completion unchanged", Some(updated_input)),
             _ => return Ok(None),
         };
         let Some(mut event) = self.tool_event(input, reads)? else { return Ok(None) };
         event.event_id.push_str("-decision");
         event.kind = "XaviPreToolDecision".to_owned();
-        event.summary = if updated_input.is_some() { "Ody 위임 대기 입력 변경 제안" } else { "Ody 실행 전 거부" }.to_owned();
+        event.summary = if updated_input.is_some() { "Ody delegated wait input change proposal" } else { "Ody denied before execution" }.to_owned();
         event.body = if let Some(updated_input) = updated_input {
             json!({"decision":decision, "reason":reason, "updated_input":updated_input,
                 "requested_input":input.tool_activity().map(|tool| tool.input), "execution_confirmed":false}).to_string()
@@ -787,6 +811,22 @@ impl ActivityTrace {
     // Ordinary tools have no canonical effects; protected command submissions use their admission.
     // None means no observation was selected; otherwise every write must replay to return true.
     pub(super) fn observe_boundary_in_phase(&self, input: &CodexHookInput, reads: &mut HookReadPhase) -> EntryResult<Option<bool>> {
+        if self.operationally_ended {
+            if input.subagent_stop().is_none() { return Ok(None); }
+            let hash = Sha256Digest::of_payload(input.raw());
+            let receipt = self.record(RawEvidenceInput {
+                event_id: format!("{}-late-subagent-stop-{hash}", self.cycle),
+                cycle_id: self.cycle.clone(), user_turn_id: input.runtime_turn_id().map(str::to_owned),
+                kind: input.event_name().into(), role_name: "Unconfirmed".into(),
+                summary: "Late worker return after operational exit".into(),
+                body: std::str::from_utf8(input.raw())?.into(),
+                metadata_json: json!({"producer":"codex_hook", "source_kind":"runtime_observation",
+                    "operationally_ended":true, "actor_status":"scope_only", "authority_source_id":null,
+                    "scope_source_id":self.actor.record_id(), "raw_hash":hash.to_string()}).to_string(),
+                received_at: captured_at(),
+            })?;
+            return Ok(Some(matches!(receipt, RawEvidenceAppend::Replayed(_))));
+        }
         if input.stop().is_some() || input.is_observation_only() {
             return Ok(None);
         }
@@ -987,6 +1027,7 @@ pub(super) fn record_command_sources(
         actor: root.clone(),
         role: CanonicalRole::Orchestra,
         scope_only: false,
+        operationally_ended: false,
         root_logical_id: context.root_logical_agent_id().to_owned(),
         admission_prompt: None,
         report_started_at: None,
@@ -1009,42 +1050,42 @@ pub(super) fn record_command_sources(
 
 fn command_source_notice(record: &StoredCanonicalSource) -> Option<String> {
     if record.source().kind() == CanonicalSourceKind::InjectionBundle {
-        return Some(format!("{} 담당 위임 준비", stage_work_name(record.source().stage())));
+        return Some(format!("{} agent delegation preparation", stage_work_name(record.source().stage())));
     }
     let Some(PersistedCycleAction::Judgment(action)) = record.action() else { return None };
     let text = match (action.kind(), action.next()) {
         (
             JudgmentKind::PlanReadyForApproval,
             NextDecision::Wait { reason: WaitReason::UserApproval, .. },
-        ) => "전체 계획 검토 완료 — 사용자 승인 대기",
+        ) => "Overall plan review complete — awaiting user approval",
         (JudgmentKind::AcceptedForCodegen, NextDecision::Enter(CanonicalStage::Implementation)) => {
-            "구체 계획 채택 — 구현 준비"
+            "Detailed plan accepted — preparing implementation"
         }
         (JudgmentKind::AcceptedForReview, NextDecision::Enter(CanonicalStage::Review)) => {
-            "구현 결과 채택 — 검수 준비"
+            "Implementation results accepted — preparing review"
         }
         (JudgmentKind::AcceptedFixList, NextDecision::Enter(CanonicalStage::Correction)) => {
-            "검수 결과 반영 — 수정 준비"
+            "Review results incorporated — preparing corrections"
         }
         (JudgmentKind::AcceptedForTest, NextDecision::Enter(CanonicalStage::Verification)) => {
-            "수정 결과 채택 — 검사 준비"
+            "Correction results accepted — preparing verification"
         }
         (JudgmentKind::AcceptedIncompleteForReport, NextDecision::Enter(CanonicalStage::ReportClose)) => {
-            "검사 실패·미실행 결과 채택 — 보고 준비"
+            "Failed or unperformed verification results accepted — preparing report"
         }
         (JudgmentKind::PartialWorkForReport, NextDecision::Enter(CanonicalStage::ReportClose)) => {
-            "부분 수행·미수행 근거 검토 — 보고 전용 작업 준비"
+            "Evidence of partial or unperformed work reviewed — preparing report-only work"
         }
         (JudgmentKind::AcceptedForReport, NextDecision::Enter(CanonicalStage::ReportClose)) => {
-            "검사 결과 채택 — 보고 준비"
+            "Verification results accepted — preparing report"
         }
         (
             JudgmentKind::VerificationCorrectionRequired,
             NextDecision::Enter(CanonicalStage::Correction),
-        ) => "검사 결과 보완 필요 — 수정 준비",
-        (_, NextDecision::RetryCurrent) => "재시도 판단 반영 — 같은 단계의 새 시도 준비",
-        (_, NextDecision::RemainBlocked) => "진행 보류 판단 반영",
-        _ => "오케스트라 판단 반영",
+        ) => "Verification results require follow-up — preparing corrections",
+        (_, NextDecision::RetryCurrent) => "Retry judgment incorporated — preparing a new attempt at the same stage",
+        (_, NextDecision::RemainBlocked) => "Judgment to hold progress incorporated",
+        _ => "Orchestra judgment incorporated",
     };
     Some(text.to_owned())
 }

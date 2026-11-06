@@ -127,14 +127,14 @@ pub(crate) struct RecoveryPlanningInput<'a> {
 pub(crate) fn classify_recovery_plan(facts: &RecoveryPlanFacts<'_>) -> RecoveryPlan {
     if facts.canonical_cycle_id != facts.logical_cycle_id {
         return RecoveryPlan::reject_before_write(
-            "canonical next-operation contract belongs to a different logical cycle",
+            "canonical next-operation contract belongs to a different logical job cycle",
         );
     }
     if facts.latest_logical_cycle_id != Some(facts.logical_cycle_id)
         || facts.latest_segment_cycle_id != Some(facts.logical_cycle_id)
     {
         return RecoveryPlan::reject_before_write(
-            "Project History current cycle differs from canonical recovery authority",
+            "Project History current job cycle differs from canonical recovery authority",
         );
     }
     match facts.lifecycle_phase {
@@ -165,7 +165,7 @@ pub(crate) fn classify_recovery_plan(facts: &RecoveryPlanFacts<'_>) -> RecoveryP
         LifecyclePhaseV1::Published => {
             if facts.latest_publication_cycle_id != Some(facts.logical_cycle_id) {
                 return RecoveryPlan::reject_before_write(
-                    "latest Stage 9 publication belongs to a different logical cycle",
+                    "latest Stage 9 publication belongs to a different logical job cycle",
                 );
             }
             if facts.canonical_stage == Some(CanonicalStage::FinalReport)
@@ -529,10 +529,10 @@ fn delegated_continuation_detail(
 ) -> EntryResult<String> {
     let detail = match view {
         DurableDelegatedLifecycleView::FollowupPending(p) => format!(
-            "후속 작업 진행 중: 검토한 반환 {}, 검토 {}, 전송 {}. 최초 위임과 기존 반환을 보존합니다.",
+            "Follow-up work in progress: reviewed return {}, review {}, dispatch {}. Preserving the initial delegation and existing returns.",
             p.predecessor_record_id(),
             p.review().record_id(),
-            p.pre().map_or("미전송", |pre| pre.record_id()),
+            p.pre().map_or("Not dispatched", |pre| pre.record_id()),
         ),
         DurableDelegatedLifecycleView::AwaitingInjection(_) => canonical_continuation_detail(
             "AwaitingInjection",

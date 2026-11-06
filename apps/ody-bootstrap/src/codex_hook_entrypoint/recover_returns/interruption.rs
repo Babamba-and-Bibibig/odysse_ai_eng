@@ -38,7 +38,7 @@ pub(super) fn retain(
             user_turn_id: Some(turn.to_owned()),
             kind: "RuntimeTurnInterrupted".into(),
             role_name: format!("{:?}", injection.target_role()),
-            summary: "담당 turn 중단 관측; 도구 종료·반환·재실행 권한이 아님".into(),
+            summary: "Assigned agent's turn interruption observed; this grants no authority to terminate tools, return results, or rerun execution".into(),
             body: std::str::from_utf8(&evidence)?.to_owned(),
             metadata_json: json!({"injection_id":bound.reservation().injection_record_id(),
             "agent_id":bound.runtime_agent_id(),"turn_id":turn,"followup_pre_id":followup_pre_id})

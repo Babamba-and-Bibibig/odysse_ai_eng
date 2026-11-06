@@ -1941,7 +1941,7 @@ fn developer_overview(
 ) -> CycleCatalogReadResult<DeveloperOverview> {
     if records.is_empty() {
         let report_only = ReportEvidence::not_applicable(
-            "이 대화에서는 보고서 작성만 수행했습니다. 새 개발·검사는 없습니다.",
+            "Only report preparation was performed in this conversation. No new development or checks were performed.",
         )
         .map_err(report_model_error)?;
         return Ok(DeveloperOverview::new(

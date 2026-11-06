@@ -19,6 +19,7 @@ struct CloseoutOwner {
     turn: String,
     superseded: bool,
     current_head: bool,
+    head_change: Option<String>,
 }
 
 impl CloseoutOwner {
@@ -45,11 +46,11 @@ impl CloseoutNotice {
 
     pub(in crate::codex_hook_entrypoint) fn acceptance(&self) -> String {
         let next = if self.complete {
-            "프로젝트 문서 마감이 완료됐으며 실제 Stop의 종료 확정을 기다립니다."
+            "Project document closeout is complete; awaiting termination confirmation at the actual Stop."
         } else {
-            "현재 프로젝트 문서를 업데이트하고 있으며, 문서 마감이 끝나면 실제 Stop에서 종료됩니다."
+            "Project documents are being updated; termination will occur at the actual Stop after document closeout is complete."
         };
-        format!("종료 요청을 수락했습니다. 제품 작업을 중단했습니다. {next}\n{}", self.label)
+        format!("The termination request has been accepted. Product work has been stopped. {next}\n{}", self.label)
     }
 }
 
@@ -78,6 +79,10 @@ fn closeout_owner(
     let current_head = records
         .last()
         .is_some_and(|last| pending["head"] == last.source().envelope_hash().to_string());
+    let head_change = records.last().filter(|_| !current_head).map(|last| format!(
+        "Review baseline head {} → current record {} / head {}",
+        pending["head"], last.source().record_id(), last.source().envelope_hash(),
+    ));
     Ok(Some(CloseoutOwner {
         id: id.to_owned(),
         kind: kind.to_owned(),
@@ -85,6 +90,7 @@ fn closeout_owner(
         turn: field("turn")?.to_owned(),
         superseded,
         current_head,
+        head_change,
     }))
 }
 
@@ -121,7 +127,7 @@ pub(in crate::codex_hook_entrypoint) fn closeout_notice(
         .collect::<Vec<_>>();
     if files["ender.md"]["bytes"].as_u64().is_some_and(|bytes| bytes > MAX_ENTRY_BYTES as u64) {
         unavailable
-            .push("project/doc/ender.md: 현재 본문이 훅 전달 한도 64 KiB를 초과합니다".into());
+            .push("project/doc/ender.md: the current body exceeds the 64 KiB hook delivery limit".into());
     }
     let complete = !superseded
         && current_head
@@ -129,19 +135,19 @@ pub(in crate::codex_hook_entrypoint) fn closeout_notice(
         && read_event(root, &completion_id(id, &files))?
             .is_some_and(|value| value["pending_id"] == id && value["documents"] == files);
     let detail = if superseded {
-        "종료 문서 마감 인계 확인 필요".to_owned()
+        "Closeout document handoff requires confirmation".to_owned()
     } else if !unavailable.is_empty() {
-        format!("종료 문서 마감 미완료 · {}", unavailable.join("; "))
+        format!("Closeout documents incomplete · {}", unavailable.join("; "))
     } else if !current_head {
-        "종료 문서 재검토 필요 · 이후 작업 기록 또는 소유자가 변경됨".to_owned()
+        format!("Closeout documents require re-review · {}", owner.head_change.as_deref().unwrap_or("Current canonical head requires verification"))
     } else if complete && kind == "normal" {
-        "종료 문서 마감 완료 · 정식 FinalClose 실행 대기".to_owned()
+        "Closeout documents complete · awaiting formal FinalClose execution".to_owned()
     } else if complete {
-        "종료 문서 마감 완료 · 실제 Stop의 종료 확정 대기".to_owned()
+        "Closeout documents complete · awaiting termination confirmation at the actual Stop".to_owned()
     } else {
-        "종료 문서 마감 중 · 현재 파일의 검토·완료 확인 필요".to_owned()
+        "Document closeout in progress · current files require review and completion confirmation".to_owned()
     };
-    let label = format!("제품 작업 중단됨 / {detail}");
+    let label = format!("Job cycle not ended / product work stopped / {detail}");
     Ok(Some(CloseoutNotice {
         label,
         kind: kind.to_owned(),

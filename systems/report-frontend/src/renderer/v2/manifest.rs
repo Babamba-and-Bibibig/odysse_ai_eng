@@ -854,19 +854,19 @@ fn write_accepted_stage_results(
     let mut detail = String::new();
     let mut sources = Vec::new();
     let mut missing = implementation.is_none();
-    if missing { detail.push_str("[구현] 채택된 구현 요약 근거가 없습니다."); }
+    if missing { detail.push_str("[Implementation] No summary evidence is available for the accepted implementation."); }
     for (stage, attempt, decision) in results {
         let key = (stage, attempt.sequence().get(), decision.source_reference().record_order().get());
         let selected = owners.get(&key).copied().flatten().unwrap_or(attempt);
         let text = selected.developer_presentation().and_then(DeveloperPresentationV1::result_and_impact_ko)
             .or_else(|| attempt.developer_presentation().and_then(DeveloperPresentationV1::result_and_impact_ko));
         if !detail.is_empty() { detail.push('\n'); }
-        detail.push_str(if stage == 5 { "[구현] " } else { "[후속 수정] " });
+        detail.push_str(if stage == 5 { "[Implementation] " } else { "[Follow-up correction] " });
         if let Some(text) = text {
             detail.push_str(text);
             sources.push((stage, attempt.sequence(), decision));
         } else {
-            detail.push_str("채택된 결과의 요약 근거가 없습니다.");
+            detail.push_str("No summary evidence is available for the accepted result.");
             missing = true;
         }
     }

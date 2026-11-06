@@ -96,7 +96,7 @@ pub(super) fn after_event(
     ) {
         Ok(recovered) => recovered,
         Err(error) => {
-            let notice = format!("새 사건 뒤 원래 실행 근거 회수 실패: {error}. 원래 도구 결과와 실패 기록은 유지됩니다");
+            let notice = format!("Failed to retrieve original execution evidence after a new event: {error}. The original tool results and failure records remain preserved");
             wait_observation::record(database, root, &scope, false, &notice)?;
             RecoveryInspection { notice, failed: true, approval_wait_head: None }
         }
@@ -110,7 +110,7 @@ fn event_guidance(database: &Path, root: &RootContext<'_>) -> String {
     match next_operation_response(database, root) {
         Ok(CodexHookResponse::AddUserPromptContext { context }) => context,
         Ok(_) => String::new(),
-        Err(error) => format!("현재 실행 안내를 확인하지 못했습니다: {error}"),
+        Err(error) => format!("Could not retrieve current execution guidance: {error}"),
     }
 }
 
@@ -163,7 +163,7 @@ pub(super) fn inspect_with_observer(
     let mut failed = false;
     let mut approval_wait_head = None;
     if recover_retained_post(database, root, &rows)? {
-        notices.push("보관된 원래 Post를 연결했습니다; 담당 작업은 재실행하지 않았습니다".into());
+        notices.push("Linked the retained original Post; the worker's task was not rerun".into());
     }
     let records = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, root.cycle_id)?.into_records();
     // The first canonical proof remains authoritative even if all external and raw sources disappear.
@@ -181,7 +181,7 @@ pub(super) fn inspect_with_observer(
                     .map(|_| {
                         (!already_received).then(|| {
                             format!(
-                                "저장된 완료 증거에서 반환을 편입했습니다: {}",
+                                "Incorporated the return from stored completion evidence: {}",
                                 row.source().record_id()
                             )
                         })
@@ -200,7 +200,7 @@ pub(super) fn inspect_with_observer(
             Ok(Some(notice)) => notices.push(notice),
             Ok(None) => {}
             Err(error) => {
-                notices.push(format!("저장된 완료 증거 복구 실패: {}: {error}", row.source().record_id()));
+                notices.push(format!("Failed to recover stored completion evidence: {}: {error}", row.source().record_id()));
             }
         }
     }
@@ -215,7 +215,7 @@ pub(super) fn inspect_with_observer(
             Ok(Some(notice)) => notices.push(notice),
             Ok(None) => {}
             Err(error) => {
-                notices.push(format!("보관된 완료 원문 복구 실패: {}: {error}", row.event_id))
+                notices.push(format!("Failed to recover retained original completion text: {}: {error}", row.event_id))
             }
         }
     }
@@ -283,7 +283,7 @@ pub(super) fn inspect_with_observer(
         }
     }
     let mut wait_ready = false;
-    let mut wait_notice = "현재 담당의 활성/승인 대기 상태를 확인하지 못했습니다".to_owned();
+    let mut wait_notice = "Could not verify whether the current worker is active or awaiting approval".to_owned();
     for (injection_id, input) in candidates {
         let current = input.is_none() && current_injection_id.as_deref() == Some(injection_id.as_str());
         if current && wait_observation::execution_scope(
@@ -307,11 +307,11 @@ pub(super) fn inspect_with_observer(
                 wait_ready |= current;
                 notices.push(notice);
             }
-            Ok(None) if current && observer.is_some() => notices.push(format!("현재 담당 상태 미확인: {injection_id}; 원래 완료 근거도 활성/승인 대기 관측도 없습니다. 확인 불가를 실행 중으로 간주하지 마세요")),
-            Ok(None) => notices.push(format!("반환 수신 대기: {injection_id}; 원래 실행의 완료 또는 선택된 원문이 아직 확인되지 않습니다")),
+            Ok(None) if current && observer.is_some() => notices.push(format!("Current worker state unverified: {injection_id}; there is neither original completion evidence nor an observation of activity or approval waiting. Do not treat an unverifiable state as running")),
+            Ok(None) => notices.push(format!("Awaiting return receipt: {injection_id}; completion of the original execution or the selected original text has not yet been verified")),
             Err(error) => {
                 failed |= current;
-                notices.push(format!("반환 원문 복구 실패: {injection_id}: {error}"));
+                notices.push(format!("Failed to recover original return text: {injection_id}: {error}"));
             }
         }
         if current { wait_notice = notices[notice_start..].join("\n"); }
@@ -552,7 +552,7 @@ fn recover_one(
         && r.source().related_source_record_ids() == [pre.record_id()]) else {
         if let Some(stored) = records.iter().find(|row| runtime_recovery_service::decode(row).ok().flatten()
             .is_some_and(|d| matches!(d.event, RuntimeRecoveryEvent::NonExecutionProof(p) if p.pre_id == pre.record_id()))) {
-            return Ok(Some(RecoveryObservation::Recovered(format!("실행 전 생성 거부 증거가 저장돼 있습니다. 재시도에는 root 검토가 필요합니다: {}", stored.source().record_id()))));
+            return Ok(Some(RecoveryObservation::Recovered(format!("Evidence of creation rejection before execution is stored. Retrying requires root review: {}", stored.source().record_id()))));
         }
         return match ody_project_system::codex_return_source::select_creation_rejection(sessions, injection_source, pre, None)? {
             Some((proof, evidence)) => retain_non_execution(database, root, proof, evidence)
@@ -613,7 +613,7 @@ fn recover_one(
                 {
                     let evidence = match observation {
                         WorkerTurnObservation::Running => return Ok(Some(RecoveryObservation::HostRunning {
-                            notice: format!("담당 {agent}, turn {turn}의 정확한 최신 turn이 활성 상태임을 확인했습니다; 실제 도구 실행·완료를 뜻하지 않습니다"),
+                            notice: format!("Verified that the exact latest turn for worker {agent}, turn {turn}, is active; this does not mean a tool actually executed or completed"),
                         })),
                         WorkerTurnObservation::Interrupted(evidence) => evidence,
                         WorkerTurnObservation::WaitingOnApproval => {
@@ -637,7 +637,7 @@ fn recover_one(
                         evidence,
                     )?;
                     return Ok(Some(RecoveryObservation::Recovered(format!(
-                        "담당 turn 중단을 기록했습니다: {id}; 도구 효과는 미확정입니다. 원래 부모 세션에서 기존 효과와 남은 지시를 Continue로 검토하면 같은 담당을 재접속할 수 있습니다"
+                        "Recorded the worker turn interruption: {id}; tool effects remain undetermined. You can reconnect to the same worker by reviewing existing effects and remaining instructions through Continue in the original parent session"
                     ))));
                 }
             }
@@ -651,7 +651,7 @@ fn recover_one(
             let issue = proof.source_issue.clone();
             let id = retain_execution_end(database, root, &records, proof, evidence)?;
             return Ok(Some(RecoveryObservation::Recovered(format!(
-                "원래 실행의 종료 증거를 보관했습니다: {id}; 반환 복구 불가: {issue}; 기존 효과와 남은 작업에 대한 root 검토가 필요합니다"
+                "Retained termination evidence for the original execution: {id}; return recovery unavailable: {issue}; root review of existing effects and remaining work is required"
             ))));
         }
     };
@@ -682,10 +682,10 @@ fn recover_one(
     }
     Ok(Some(RecoveryObservation::Recovered(match incorporate(database, root, &records, selected)? {
         CompletedReturnOutcome::Received(id) => {
-            format!("원래 완료 반환을 canonical에 편입했습니다: {id}")
+            format!("Incorporated the original completed return into canonical: {id}")
         }
         CompletedReturnOutcome::HistoricalProof(id) => {
-            format!("이전 attempt의 완료 증거를 보관했습니다: {id}")
+            format!("Retained completion evidence from a previous attempt: {id}")
         }
     })))
 }
@@ -698,7 +698,7 @@ pub(super) fn approval_wait_notice(rows: &[RawEvidenceRecord], parent: &str, age
             if input.runtime_session_id() != parent || input.runtime_turn_id() != Some(turn)
                 || input.observed_runtime_agent_id() != Some(agent) { continue; }
             if row.content_hash.as_deref() != Some(Sha256Digest::of_payload(row.body.as_bytes()).to_string().as_str()) {
-                return Err("요청 원문 hash 미확인".into());
+                return Err("Original request text hash unverified".into());
             }
             let bytes = input.storage_bytes()?;
             if !inputs.iter().any(|previous| previous.matches_stored(&bytes).unwrap_or(false)) {
@@ -713,35 +713,35 @@ pub(super) fn approval_wait_notice(rows: &[RawEvidenceRecord], parent: &str, age
             if request["tool_name"] == "write_stdin" {
                 let args = &request["tool_input"];
                 let field = |name| args[name].as_str().filter(|value| !value.trim().is_empty())
-                    .ok_or("stdin 요청의 개별 승인/원래 호출 식별자 미확인");
+                    .ok_or("Individual approval/original call identifiers for the stdin request are unverified");
                 let approval = field("approval_id")?;
                 let original = field("parent_call_id")?;
-                let session = args["session_id"].as_u64().ok_or("stdin native session 미확인")?;
-                let chars = args["chars"].as_str().ok_or("stdin 입력 미확인")?;
+                let session = args["session_id"].as_u64().ok_or("stdin native session unverified")?;
+                let chars = args["chars"].as_str().ok_or("stdin input unverified")?;
                 let pres = inputs.iter().filter(|input| input.is_pre_tool_use()
                     && input.tool_activity().is_some_and(|tool| tool.call_id == original && tool.tool_name == "Bash")).count();
-                if pres != 1 { return Err("stdin 요청의 원래 실행 Pre를 유일하게 연결하지 못함".into()); }
+                if pres != 1 { return Err("Could not uniquely correlate the stdin request with the original execution Pre".into()); }
                 if inputs.iter().any(|input| input.is_post_tool_use() && input.tool_activity()
                     .is_some_and(|tool| tool.call_id == original && tool.tool_name == "Bash")) {
-                    return Err("원래 실행의 도구 결과가 이미 있어 현재 대기 요청으로 특정하지 않음".into());
+                    return Err("The original execution already has a tool result, so it is not identified as the currently pending request".into());
                 }
-                return Ok(format!("같은 담당·turn에서 승인 요청 {}건을 관측했습니다. 마지막 수신 요청은 write_stdin: 개별 승인 ID {approval}, 원래 실행 call {original}, native session {session}, 입력 {}바이트입니다. 원래 실행의 prefix 승인이 이 개별 stdin 요청의 승인·표시를 입증하지 않습니다. 이 요청이 현재 미결 UI 항목인지는 확인되지 않았습니다", requests.len(), chars.len()));
+                return Ok(format!("Observed {} approval requests for the same worker and turn. The last received request is write_stdin: individual approval ID {approval}, original execution call {original}, native session {session}, input size {} bytes. Prefix approval for the original execution does not prove approval or display of this individual stdin request. It is unverified whether this request is the currently pending UI item", requests.len(), chars.len()));
             }
         }
-        let [request] = requests.as_slice() else { return Err("같은 turn의 요청을 하나로 특정하지 못함".into()); };
+        let [request] = requests.as_slice() else { return Err("Could not identify a single request in the same turn".into()); };
         let pre = ody_project_system::codex_hook::correlate_permission_request(request, &inputs)?;
-        let tool = pre.tool_activity().ok_or("원래 Pre 도구 미확인")?;
+        let tool = pre.tool_activity().ok_or("Original Pre tool unverified")?;
         if inputs.iter().any(|input| input.is_post_tool_use() && input.tool_activity()
             .is_some_and(|post| post.tool_name == tool.tool_name && post.call_id == tool.call_id)) {
-            return Err("기록된 요청의 도구 결과가 이미 있어 현재 대기 요청으로 특정하지 않음".into());
+            return Err("The recorded request already has a tool result, so it is not identified as the currently pending request".into());
         }
         let request: serde_json::Value = serde_json::from_slice(request.raw())?;
-        Ok(format!("기록된 요청: {} / call {} / command {} / 설명 {}. 호스트 request ID와의 직접 연결은 미확인입니다",
+        Ok(format!("Recorded request: {} / call {} / command {} / description {}. Direct correlation with the host request ID is unverified",
             tool.tool_name, tool.call_id,
-            request["tool_input"]["command"].as_str().unwrap_or("미확인"),
-            request["tool_input"]["description"].as_str().unwrap_or("미확인")))
-    })().unwrap_or_else(|error| format!("요청 상세 연결 미확인: {error}"));
-    format!("호스트가 담당 {agent}, turn {turn}의 승인 응답 대기(waitingOnApproval)를 확인했습니다. {detail}. 사용자 화면 전달·승인/거부·취소는 확인되지 않았으며 실제 검사 진행이나 중단/완료 증거가 아닙니다. 요청 내용을 사용자에게 알리고 정식 호스트 응답 경로를 확인하세요. 자동 승인·동일 요청 재발행·담당 재실행을 하지 마세요")
+            request["tool_input"]["command"].as_str().unwrap_or("Unverified"),
+            request["tool_input"]["description"].as_str().unwrap_or("Unverified")))
+    })().unwrap_or_else(|error| format!("Request detail correlation unverified: {error}"));
+    format!("The host confirmed that worker {agent}, turn {turn}, is awaiting an approval response (waitingOnApproval). {detail}. Delivery to the user's screen, approval/denial, and cancellation are unverified; this is not evidence of actual check progress, interruption, or completion. Inform the user of the request contents and verify the formal host response path. Do not automatically approve, reissue the same request, or rerun the worker")
 }
 
 fn incorporate(
@@ -779,7 +779,7 @@ fn incorporate(
     writer.record(&RawEvidenceInput {
         event_id: event_id.clone(), cycle_id: root.cycle_id.to_owned(), user_turn_id: Some(selected.proof.child_turn_id.clone()),
         kind: "CompletedNativeReturn".to_owned(), role_name: format!("{:?}", injection.target_role()),
-        summary: "원래 완료 실행에서 선택한 최종 반환 증거".to_owned(),
+        summary: "Final return evidence selected from the original completed execution".to_owned(),
         body: std::str::from_utf8(retained_body)?.to_owned(),
         metadata_json: json!({"injection_id":selected.proof.injection_id,"pre_id":selected.proof.pre_id,
             "post_id":selected.proof.post_id,"agent_id":selected.proof.child_agent_id,
@@ -830,7 +830,7 @@ fn incorporate(
                 &error.to_string(),
             ) {
                 return Err(
-                    format!("{error}; 편입 실패 관측 저장도 실패했습니다: {retain_error}").into()
+                    format!("{error}; saving the incorporation-failure observation also failed: {retain_error}").into()
                 );
             }
             Err(error.into())
@@ -848,7 +848,7 @@ fn retain_non_execution(
     let hash = Sha256Digest::of_payload(&evidence);
     let id = format!("{}-runtime-non-execution-{hash}", root.cycle_id);
     let notice =
-        format!("실행 전 생성 거부 증거를 저장했습니다. 재시도에는 root 검토가 필요합니다: {id}");
+        format!("Saved evidence of creation rejection before execution. Retrying requires root review: {id}");
     if records.iter().any(|r| r.source().record_id() == id) {
         return Ok(notice);
     }
@@ -877,7 +877,7 @@ fn retain_non_execution(
         user_turn_id: Some(proof.parent_turn_id.clone()),
         kind: "NativeCreationRejected".to_owned(),
         role_name: "Orchestra".to_owned(),
-        summary: "원래 생성 호출의 실행 전 거부 증거".to_owned(),
+        summary: "Evidence of rejection before execution of the original creation call".to_owned(),
         body: std::str::from_utf8(retained_body)?.to_owned(),
         metadata_json: json!({"injection_id":proof.injection_id,"pre_id":proof.pre_id}).to_string(),
         received_at: received_at.clone(),
@@ -963,7 +963,7 @@ fn retain_execution_end(
     writer
         .record(&RawEvidenceInput { event_id: receipt_id.clone(), cycle_id: root.cycle_id.to_owned(),
             user_turn_id: Some(proof.child_turn_id.clone()), kind: "NativeExecutionCompleted".to_owned(),
-            role_name: format!("{:?}", injection.target_role()), summary: "반환 회수 불가인 원래 실행의 실제 종료".to_owned(),
+            role_name: format!("{:?}", injection.target_role()), summary: "Actual termination of the original execution whose return could not be retrieved".to_owned(),
             body: std::str::from_utf8(retained_body)?.to_owned(), metadata_json: json!({"injection_id":proof.injection_id,
                 "agent_id":proof.child_session_id,"turn_id":proof.child_turn_id,"source_issue":proof.source_issue}).to_string(), received_at: received_at.clone() })?;
     let head = records.last().ok_or("execution proof lacks canonical head")?;
@@ -1076,7 +1076,7 @@ pub(super) fn prepare_recovery(database: &Path, root: &RootContext<'_>) -> Entry
             }
         }
         let [(post, received_at)] = selected.as_slice() else {
-            return Err("복구 전 PostCompact 원문이 없거나 모호합니다. 실제 기존 PostCompact 연속 증거가 필요합니다".into());
+            return Err("The original PostCompact text before recovery is missing or ambiguous. Actual existing PostCompact continuity evidence is required".into());
         };
         let context = active_cycle_context(database, root.cycle_id)?;
         route_compact(post, context.as_ref(), received_at, &open_control(database)?)?;
@@ -1086,7 +1086,7 @@ pub(super) fn prepare_recovery(database: &Path, root: &RootContext<'_>) -> Entry
         &records,
     )
     .map_err(|error| {
-        format!("복구 전에 미해결 compact·권한·중단 경계를 처리해야 합니다: {error}")
+        format!("Resolve outstanding compaction, permission, and interruption boundaries before recovery: {error}")
     })?;
     run(database, root, true)
 }

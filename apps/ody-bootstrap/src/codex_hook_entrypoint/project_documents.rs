@@ -263,14 +263,7 @@ fn has_work(root: &RootContext<'_>, records: &[StoredCanonicalSource]) -> EntryR
 }
 
 pub(super) fn observed_project_tool_work(input: &CodexHookInput, project_root: &str) -> bool {
-    let Some(tool) = input.tool_activity() else { return false };
-    if tool.failure_notice().is_some() { return false; }
-    let text = tool.input.to_string();
-    text.contains(project_root) || text.contains("project/")
-        || input.received_shell_working_directory().ok().flatten()
-            .is_some_and(|cwd| cwd.starts_with(project_root))
-        || input.shell_working_directory().ok().flatten()
-            .is_some_and(|cwd| cwd.starts_with(project_root))
+    ody_project_system::codex_hook::workspace_scope::observed_project_access(input, Path::new(project_root))
 }
 
 fn pending_id(
@@ -636,11 +629,16 @@ fn closeout_context_with_body(
 ) -> EntryResult<String> {
     let command = closeout_command(root, pending, "finish")?;
     let status = closeout_command(root, pending, "status")?;
+    let review_state = if completed(root, pending)? {
+        "Closeout documents complete · awaiting termination notice delivery and actual termination confirmation"
+    } else {
+        "Per-document review and actual updates require confirmation"
+    };
     let ender = match entry(root, "ender.md") {
         Ok(ender) => ender,
         Err(error) => {
             return Ok(format!(
-                "Project documentation closeout incomplete: cannot read the actual project/doc/ender.md: {error}. The original termination reason ({}) is preserved and FinalClose has not executed. Restore that project document and reread its current contents with this standalone command:\n{status}\nDo not substitute root ender.md. Current document state: {}. Completion command: {command} --input-json '<per-document review JSON>'.",
+                "The job cycle has not ended. Project document closeout is incomplete: cannot actually read project/doc/ender.md: {error}. The original termination reason ({}) has been preserved, and FinalClose has not been executed. Restore the project document and reread its current body using the following standalone command:\n{status}\nDo not substitute the root ender.md. Current document state: {}. Completion command: {command} --input-json '<per-document review JSON>'.",
                 pending["reason"],
                 inventory(root),
             ));
@@ -661,13 +659,13 @@ fn closeout_context_with_body(
     if !force_body && read_event(root, &format!("{}-delivered", delivery["id"].as_str().ok_or("missing context id")?))?.is_some() {
         let request_context = requests::review_context(root, pending, false)?;
         return Ok(format!(
-            "Automatic project documentation closeout pending. The current ender body for this session/head has already been output. Reuse it, or reread it with status if it is no longer in context or is needed after compaction. FinalClose is not yet committed.\nBody reference: {}\nTermination reason: {}\nCurrent review state: {}\n{request_context}\nReread the body:\n{status}\nComplete document review:\n{command} --input-json '<existing per-document review JSON and requests judgments>'",
-            delivery["id"], pending["reason"], if completed(root, pending)? { "Documents complete; original termination delivery required" } else { "Per-document review and actual updates need verification" },
+            "The job cycle has not ended. For the same session/head/, the current ender body has already been output. Reuse that body, but reread it through status if you no longer remember it or need it after compaction. FinalClose has not yet been finalized.\nBody reference: {}\nTermination reason: {}\nCurrent review state: {review_state}\n{request_context}\nReread the body:\n{status}\nComplete document review or redeliver the existing completion:\n{command} --input-json '<existing per-document review JSON and requests judgments>'",
+            delivery["id"], pending["reason"],
         ));
     }
     let request_context = requests::review_context(root, pending, true)?;
     Ok(format!(
-        "Automatic project document closeout is pending. FinalClose has not yet been confirmed.\nTermination reason: {}\n{}/doc/ender.md actual contents:\n<project-ender>\n{ender}\n</project-ender>\nCurrent document inventory: {}\nDocument only this job cycle's actual product changes, check results, FAIL/UNRUN and remaining work according to each document's role. You must update 02_recent_changes.md with this final outcome. Product source edits, additional checks, delegation and retries are not included in this closeout authority. Do not execute the Ody root ender.md or automatically close out ody_doc/.\nModify documents only through apply_patch targeting the nine paths above. If you edited or restored ender.md itself, reread its current contents with the following standalone command before confirmation:\n{status}\nThen confirm by appending --input-json '<JSON>' to the following standalone command:\n{command}\nJSON format: {{\"summary\":\"실제 제품 작업 요약\",\"documents\":[{{\"path\":\"파일명\",\"disposition\":\"updated 또는 unchanged\",\"reason\":\"변경 또는 NO CHANGE의 실제 이유\"}}]}}. Review each of the nine files exactly once; update status is determined against the hashes at the start of closeout. After confirmation, execute the original normal termination command as a new input, or continue the actual Stop for error/user termination.",
+        "Job cycle not ended. FinalClose has not yet been finalized.\nCurrent review status: {review_state}\nReason for termination: {}\n{}/doc/ender.md actual body:\n<project-ender>\n{ender}\n</project-ender>\nCurrent document inventory: {}\nOrganize only this job cycle's actual product changes, check results, FAIL/UNRUN, and remaining work according to each document's role. You must update 02_recent_changes.md with this job cycle's final results. Modifying product sources, additional checks, delegation, and retries are not included in this closeout authority. Do not execute the Ody root ender.md or automatically close out ody_doc/.\nModify documents only with apply_patch targeting the nine paths above. If you modified or restored ender.md itself, reread its current body using the following standalone command before confirming:\n{status}\nThen confirm by adding --input-json '<JSON>' to the following standalone command:\n{command}\nJSON format: {{\"summary\":\"Actual product work summary\",\"documents\":[{{\"path\":\"filename\",\"disposition\":\"updated or unchanged\",\"reason\":\"Actual reason for a change or NO CHANGE\"}}]}}. Review each of the nine files once; determine whether it was updated by comparing against its hash at the start of closeout. After confirmation, execute the original normal termination command as new input, or continue the actual Stop for error/user termination.",
         pending["reason"].as_str().unwrap_or("job cycle completion"),
         root.project_root,
         inventory(root),
@@ -864,6 +862,26 @@ pub(super) fn delivery_result(
     root: &RootContext<'_>,
     database: &Path,
     pending: &Value,
+    result: Value,
+) -> EntryResult<Value> {
+    let receipt = result["receipt"].as_str().ok_or("document delivery lacks its completion receipt")?.to_owned();
+    prepare_delivery_result(root, database, pending, result).map_err(|error| {
+        let cycle_status = match ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, root.cycle_id) {
+            Ok(snapshot) if !snapshot.state().is_terminal() => "The job cycle has not ended.",
+            Ok(_) => "A terminal state has been observed. Termination history and disconnection require separate verification.",
+            Err(_) => "Job cycle termination status is unverified: the current canonical lookup also failed.",
+        };
+        format!(
+            "{cycle_status} The document review completion record has been saved (receipt: {receipt}, pending: {}). Failed to generate the termination notice: {error}. Do not treat this response as completion of the entire termination and disconnection. Verify the current evidence through the official status lookup, and use project-docs status if the job cycle has not ended. Reuse the completion record for the same pending/document hashes when redelivering; if the head, owner, or files changed, review the changed evidence.",
+            pending["id"],
+        ).into()
+    })
+}
+
+fn prepare_delivery_result(
+    root: &RootContext<'_>,
+    database: &Path,
+    pending: &Value,
     mut result: Value,
 ) -> EntryResult<Value> {
     if pending["kind"] == "normal" {
@@ -1027,8 +1045,16 @@ pub(super) fn resume_stop(
 
     let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory
         .load_snapshot(context.database_path(), root.cycle_id)?;
-    if let Some(outcome) = super::operational_failure::route(input, context.database_path(), root, &snapshot)? {
-        return Ok(Some(outcome));
+    // An explicit user closeout has its own exact End/owner/document proof below.
+    // A prior failure review belongs to the older formal root and cannot replace it.
+    // Read-only selection grants no authority; unreadable trace keeps the established
+    // failure route (including its unavailable-document handling) before pending fails closed.
+    let user_closeout = matches!(latest_pending(root, snapshot.records()),
+        Ok(Some(value)) if value["kind"] == "user");
+    if !user_closeout {
+        if let Some(outcome) = super::operational_failure::route(input, context.database_path(), root, &snapshot)? {
+            return Ok(Some(outcome));
+        }
     }
     let Some(pending) = pending(root, snapshot.records(), input)? else { return Ok(None) };
     if !completed(root, &pending)? {

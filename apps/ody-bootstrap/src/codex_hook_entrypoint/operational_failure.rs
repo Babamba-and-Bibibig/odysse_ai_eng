@@ -76,10 +76,11 @@ pub(super) fn route(
                 &error.to_string(),
                 FailureEffect::Unknown,
             );
-            Ok(Some(terminal::StopBoundaryOutcome::new(
-                CodexHookResponse::Continue.with_notice(notice),
-                None,
-            )))
+            let mut outcome = super::operational_exit::after_failed_stop(
+                root, input, snapshot, "operational-failure-close", &error.to_string(),
+            );
+            outcome.append_notice(notice);
+            Ok(Some(outcome))
         }
     }
 }
@@ -94,14 +95,19 @@ fn close(
     };
     let stop = input.stop().ok_or("operational failure requires actual Stop")?;
     let store = BashAdmissionStore::new(root.bootstrap_root, root.cycle_id)?;
-    let guard = store.try_cycle_control_lock()?;
+    let guard = match store.try_cycle_control_lock() {
+        Ok(guard) => guard,
+        Err(ody_project_system::codex_hook::BashAdmissionError::ControlBusy) =>
+            return Ok(no_close("A control operation currently running holds the lock. Waiting for the existing operation to return.".into())),
+        Err(error) => return Err(error.into()),
+    };
     let snapshot =
         ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, root.cycle_id)?;
     if snapshot.records().last().map(|r| r.source().envelope_hash())
         != initial.records().last().map(|r| r.source().envelope_hash())
     {
         return Ok(no_close(
-            "실패 종료 검토 중 head가 변경됐습니다. 최신 근거를 다시 검토합니다.".into(),
+            "The head changed during failure-termination review. Reviewing the latest evidence again.".into(),
         ));
     }
     let records = snapshot.records();
@@ -111,11 +117,11 @@ fn close(
         || root_formal_turn_status_in_records(input, records) != RootFormalTurnStatus::Current
         || input.runtime_session_id() != authority.runtime_session_id()
     {
-        return Ok(no_close("실패 종료는 현재 정식 root의 실제 Stop에만 결속합니다.".into()));
+        return Ok(no_close("Failure termination is bound only to the actual Stop of the current formal root.".into()));
     }
     let (review, data) = match failure::current(records, snapshot.state()) {
         Ok(Some(value)) => value,
-        Ok(None) => return Ok(no_close("현재 Ody 장애 검토가 없습니다.".into())),
+        Ok(None) => return Ok(no_close("There is no current Ody failure review.".into())),
         Err(reason) => return Ok(no_close(reason)),
     };
     if let Some(reason) =
@@ -130,7 +136,7 @@ fn close(
         .collect::<Vec<_>>();
     let facts = store.unresolved_facts_at_heads_except(&heads, None)?;
     if facts.iter().any(|f| f.state != FailureExecutionState::Unknown) {
-        return Ok(no_close("실제 실행·승인 대기가 남아 있습니다. 원래 실행 결과를 보존하며 종료·취소·재실행하지 않습니다.".into()));
+        return Ok(no_close("Actual execution or approval waits remain. The original execution results are preserved; no termination, cancellation, or reexecution is performed.".into()));
     }
     let documents = match project_documents::prepare_operational_failure(
         root,
@@ -145,13 +151,15 @@ fn close(
             match observe(Path::new(root.bootstrap_root), &snapshot, FailurePoint::DocumentCloseout,
                 "project-documents-closeout", &review.source().record_id(), &error.to_string(), FailureEffect::Unknown) {
                 Ok((observation_id, observation_sha256)) => FailureDocumentOutcome::Unavailable { observation_id, observation_sha256 },
-                Err(record_error) => return Ok(terminal::StopBoundaryOutcome::new(CodexHookResponse::Continue.with_notice(format!(
-                    "원래 장애: {}. 문서 마감 실패: {error}. 마감 실패 관측 미저장/미확정: {record_error}. canonical 실패 종료·해제는 하지 않았습니다.", data.reason)), None)),
+                Err(record_error) => return Ok(super::operational_exit::after_failed_stop(
+                    root, input, &snapshot, "document-closeout-observation",
+                    &format!("Original failure: {}. Document closeout failed: {error}. Saving the closeout-failure observation failed: {record_error}", data.reason),
+                )),
             }
         }
     };
     let summary = format!(
-        "Ody 작업싸이클 실패 / Stage {} 수행 미완료. {}\n남은 작업: {}\n문서 마감: {:?}. 원래 실행·FAIL/UNRUN을 보존했습니다.",
+        "Ody job cycle failed / Stage {} execution incomplete. {}\nRemaining work: {}\nDocument closeout: {:?}. The original execution and FAIL/UNRUN were preserved.",
         data.observation.stage, data.reason, data.unfinished, documents
     );
     let attempt = snapshot.state().attempt().ok_or("failure attempt absent")?;

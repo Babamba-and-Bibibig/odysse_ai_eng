@@ -89,11 +89,11 @@ pub(super) fn observe(
         "wait_record_id": wait_id,
         "waiting_question": rationale,
         "candidate_sha256": digest,
-        "selection_rule": "현재 사용자 입력이 저장된 질문에 대한 실제 답변인지 오케스트라가 판단하세요. 상태 문의·무관한 대화·다른 작업 지시는 채택하지 말고 대기를 유지하세요. 답변으로 채택하면 새 키워드를 요청하지 말고 아래 clarify 명령을 현재 턴에서 실행한 뒤 같은 Stage의 다음 동작을 이어가세요. 부분 답변이면 받은 정보를 보존하고 부족한 항목만 다시 ClarificationRequired로 질문하세요. 후보 관측은 계획 승인이나 Stage 전진이 아닙니다.",
+        "selection_rule": "The Orchestra must judge whether the current user input is an actual answer to the stored question. Do not accept status inquiries, unrelated conversation, or instructions for other work; keep waiting. If accepting it as an answer, do not request a new keyword: execute the clarify command below in the current turn, then continue the next operation in the same Stage. For a partial answer, preserve the information received and ask again through ClarificationRequired only for the missing items. Observing a candidate is neither plan approval nor Stage advancement.",
         "next_operation": serde_json::from_str::<serde_json::Value>(&next)?,
     });
     Ok(CodexHookResponse::AddUserPromptContext { context: guidance.to_string() }
-        .with_notice("답변 후보 보관; 오케스트라의 채택 판단 대기"))
+        .with_notice("Answer candidate retained; awaiting the Orchestra's acceptance judgment"))
 }
 
 /// Reads provider bytes observed by the hook, or the exact already-accepted response on replay.
@@ -126,7 +126,7 @@ pub(crate) fn selected_source(
             != Some(contract.snapshot_head_hash().to_string().as_str())
         || candidate["wait_record_id"] != wait_id
     {
-        return Err("clarification candidate differs from the current cycle, head or wait".into());
+        return Err("clarification candidate differs from the current job cycle, head or wait".into());
     }
     let raw = candidate["raw"].as_str().ok_or("clarification candidate has no provider bytes")?;
     if Sha256Digest::of_payload(raw.as_bytes()).to_string() != candidate_sha256 {
