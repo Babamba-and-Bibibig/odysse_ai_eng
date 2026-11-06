@@ -38,7 +38,7 @@ When transferring to history, briefly consolidate symptoms, causes or observatio
 
 
 
-For Git checks of official documents, explicitly specify the execution location with `git -C <BootstrapRoot>` and place exact files after `--`. Check whitespace with `diff --check -- <문서>` and content with `diff --no-ext-diff --no-textconv -- <문서>`. Read documents using exact absolute paths; do not redirect targets through a project-specific shell prefix.
+For Git checks of official Ody documents managed by this skill, explicitly specify the execution location with `git -C <BootstrapRoot>` and place the exact files after `--`. This skill does not grant authority to manage or close out product documents. For approved product-document queries, identify the repository that actually tracks the files and use `project/doc/<파일>` under BootstrapRoot or `doc/<파일>` under an independent ProjectRoot. Verify tracking of the nine standard files with `git -C <저장소> ls-files --error-unmatch -- <정확한 파일>`; do not count an empty diff in a failed or unverified state as a check PASS. If both repositories track the files, state each baseline. Check whitespace with `diff --check -- <문서>` and content with `diff --no-ext-diff --no-textconv -- <문서>`. Read documents using exact absolute paths, and do not change the target with a project shell prefix.
 
 Cross-check modified paragraphs, directly connected references, local links/anchors, and old links to deleted plans. Verify that statuses in 02, current Cases, history, and 04 do not conflict, that 05 protections remain, and that the same closed incident is not still actively managed across multiple documents. Correct omissions and contradictions introduced by this update without expanding scope to unrelated existing problems.
 
