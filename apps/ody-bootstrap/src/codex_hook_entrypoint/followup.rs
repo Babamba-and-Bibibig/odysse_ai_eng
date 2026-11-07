@@ -205,8 +205,19 @@ pub(super) fn pre(
     database: &Path,
     root: &RootContext<'_>,
 ) -> EntryResult<CodexHookResponse> {
-    pre_with_observer(input, database, root, &|agent, parent, turn| {
-        ody_project_system::codex_app_server::read_interrupted_turn(agent, parent, turn)
+    pre_with_observer(input, database, root, &recover_returns::codex_sessions_root, &|agent, parent, turn| {
+        let (records,state)=read_cycle_snapshot(database,root.cycle_id)?;
+        let pending=pending(&records,state)?;
+        let scope=Sha256Digest::of_payload(serde_json::json!([
+            pending.bound().binding_record_id(),pending.predecessor_record_id(),pending.pre().map(|p|p.record_id())
+        ]).to_string().as_bytes()).to_string();
+        let evidence=root.observations.for_root(root,host_observation::ObservationPurpose::ResumeCheck,
+            agent,Some(parent),turn,&scope,&records).current_evidence()?;
+        match evidence["kind"].as_str() {
+            Some("interrupted")=>Ok(Some(serde_json::from_value::<Vec<u8>>(evidence["proof"].clone())?)),
+            Some("running"|"waiting_on_approval")=>Ok(None),
+            _=>Err("resume observation has an invalid selected result".into()),
+        }
     })
 }
 
@@ -214,13 +225,14 @@ pub(super) fn pre_with_observer(
     input: &CodexHookInput,
     database: &Path,
     root: &RootContext<'_>,
+    resolve_sessions:&dyn Fn()->EntryResult<PathBuf>,
     observer: &dyn Fn(&str, &str, &str) -> EntryResult<Option<Vec<u8>>>,
 ) -> EntryResult<CodexHookResponse> {
     let result = (|| -> EntryResult<Option<&'static str>> {
         let tool = input.tool_activity().ok_or("followup Pre requires its actual tool call")?;
         if tool.kind != ToolActivityKind::TriggerTurn {
             return Err(
-                "After reviewing the latest final return, follow-up work must start through followup_task".into(),
+                "After reviewing the latest final return, subsequent work must be started with followup_task".into(),
             );
         }
         let (records, state) = read_cycle_snapshot(database, root.cycle_id)?;
@@ -238,6 +250,8 @@ pub(super) fn pre_with_observer(
             }
             return Err("followup replay changed the original call input".into());
         }
+        ProjectCodexHookManager::new(Path::new(root.bootstrap_root))?
+            .require_no_user_stop_request(root.cycle_id)?;
         if withdrawal::notice(input, &records, state)? || input_review_notice(input, &records, state)? { return Ok(None); }
         let pending = pending(&records, state)?;
         if pending.pre().is_none()
@@ -290,7 +304,7 @@ pub(super) fn pre_with_observer(
                     user_turn_id: input.runtime_turn_id().map(str::to_owned),
                     kind: "InterruptedTurnResumeObservation".into(),
                     role_name: "Orchestra".into(),
-                    summary: "Actual interrupted state verified immediately before reconnecting to the same worker".into(),
+                    summary: "Verification of the actual interrupted state immediately before reconnecting the same worker".into(),
                     body: String::from_utf8(body)?,
                     metadata_json: serde_json::json!({"observation_id":observation_id,
                     "review_id":pending.review().record_id(),"call_id":tool.call_id})
@@ -298,6 +312,20 @@ pub(super) fn pre_with_observer(
                     received_at: prior.map_or_else(captured_at, |row| row.created_at),
                 },
             )?;
+            // Only native/retained evidence here. Reuse the common observation
+            // already obtained above; do not open a second host read.
+            let sessions=resolve_sessions()?;
+            let recovered=recover_returns::inspect_with_observation(database,root,true,&sessions,None)?;
+            if let Some(error)=recovered.recovery_failure_basis {return Err(error.into());}
+        }
+        // The read above may have yielded to a user input, End, or a late return.
+        // Take only the short append lock and revalidate before granting a Pre.
+        let store=BashAdmissionStore::new(root.bootstrap_root,root.cycle_id)?;
+        let _guard=store.try_cycle_control_lock()?;
+        ProjectCodexHookManager::new(root.bootstrap_root)?.require_no_user_stop_request(root.cycle_id)?;
+        let current=ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database,root.cycle_id)?;
+        if current.records()!=records.as_slice() {
+            return Err("followup authority or original execution changed during observation".into());
         }
         let source = source(
             input,
@@ -323,9 +351,9 @@ pub(super) fn pre_with_observer(
         );
         open_delegated(database)?.append_followup(state, records.len() as u64, source, data)?;
         Ok(Some(if pending.interruption_id().is_some() {
-            "Follow-up instruction execution allowed for the reviewed interrupted state"
+            "Followup instruction execution allowed for the reviewed interrupted state"
         } else {
-            "Follow-up instruction execution allowed for the reviewed result"
+            "Followup instruction execution allowed for the reviewed result"
         }))
     })();
     Ok(match result {

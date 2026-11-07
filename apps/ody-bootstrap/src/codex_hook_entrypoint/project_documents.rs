@@ -1126,7 +1126,7 @@ pub(crate) fn run(args: &[String]) -> EntryResult<()> {
     {
         return Err("project documents require the actual bound root session/cycle".into());
     }
-    let root = RootContext {
+    let root = RootContext { observations: Default::default(),
         bootstrap_root: path_text(bootstrap, "bootstrap")?,
         project_root: path_text(roots.project_root().as_path(), "project")?,
         cycle_id: context.cycle_id(),
@@ -1174,7 +1174,7 @@ pub(crate) fn require_normal_closeout(
     session: &str,
     turn: &str,
 ) -> EntryResult<()> {
-    let root = RootContext {
+    let root = RootContext { observations: Default::default(),
         bootstrap_root: path_text(bootstrap, "bootstrap")?,
         project_root: path_text(project, "project")?,
         cycle_id: cycle,

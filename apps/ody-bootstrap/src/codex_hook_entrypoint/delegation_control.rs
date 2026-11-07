@@ -127,7 +127,12 @@ fn wait_input_checked(
     }
     let view = DelegatedLifecycleService::project_snapshot(snapshot.records(), snapshot.state())?;
     if !view.awaiting_final_return() || view.injection().is_none() { return Ok(None); }
-    if let Some(reason) = recover_returns::wait_denial(snapshot, bootstrap_root, cycle_id)? {
+    let observation_denial = recover_returns::wait_denial(snapshot, bootstrap_root, cycle_id)
+        .unwrap_or_else(|error| {
+            eprintln!("Ody could not verify the worker-state observation record; the original wait-authority checks remain in effect: {error}");
+            None
+        });
+    if let Some(reason) = observation_denial {
         return Ok(Some(CodexHookResponse::DenyPreTool { reason }));
     }
     let Some(window) = receive_window(bootstrap_root) else { return Ok(None) };
@@ -148,6 +153,27 @@ pub(super) fn target_matches(logical: &str, target: &str) -> bool {
     logical == target
         || validate_logical_task_handle(logical, target).is_ok()
         || logical.strip_prefix("/root/") == Some(target)
+}
+
+pub(super) fn end_interrupt_authorized(
+    snapshot: &ody_application::services::canonical_evidence_service::CanonicalCycleSnapshot,
+    input: &CodexHookInput,
+    request: &ody_project_system::project_codex_hooks::UserCycleStopRequestV1,
+) -> EntryResult<bool> {
+    if input.observed_runtime_agent_id().is_some()
+        || request.session_id != input.runtime_session_id()
+        || Some(request.turn_id.as_str()) != input.runtime_turn_id()
+        || DelegatedAttempt::from_active(snapshot.state()).is_err()
+    { return Ok(false); }
+    let Some(tool) = input.tool_activity() else { return Ok(false) };
+    if tool.kind != ToolActivityKind::InterruptAgent { return Ok(false); }
+    let view = DelegatedLifecycleService::project_snapshot(snapshot.records(), snapshot.state())?;
+    let target = tool.input.get("target").and_then(serde_json::Value::as_str);
+    Ok(view.awaiting_final_return()
+        && !matches!(view, DurableDelegatedLifecycleView::EarlyStopReceivedAwaitingPost(_))
+        && target.is_some() && view.runtime_agent_id() == target
+        && ControlBoundaryService::recovery_authority_from_snapshot(snapshot.records())?.runtime_session_id()
+            == input.runtime_session_id())
 }
 
 pub(super) fn pre(args: &[String], input: &CodexHookInput) -> EntryResult<CodexHookResponse> {
@@ -199,7 +225,12 @@ pub(super) fn pre(args: &[String], input: &CodexHookInput) -> EntryResult<CodexH
         return Ok(pass);
     }
     let waiting = view.awaiting_final_return();
-    if owner != RootFormalTurnStatus::Current {
+    let end = manager.user_stop_requests(installation)?.into_iter().find(|request|
+        request.contains_cycle(context.cycle_id()) && request.session_id == input.runtime_session_id()
+            && Some(request.turn_id.as_str()) == input.runtime_turn_id());
+    let end_owner = end.is_some() && input.observed_runtime_agent_id().is_none()
+        && ControlBoundaryService::recovery_authority_from_snapshot(records)?.runtime_session_id() == input.runtime_session_id();
+    if owner != RootFormalTurnStatus::Current && !end_owner {
         return Ok(CodexHookResponse::DenyPreTool {
             reason:
                 "Ody worker control denied: a previous root cannot request new instructions or interruption for the current worker"
@@ -210,8 +241,8 @@ pub(super) fn pre(args: &[String], input: &CodexHookInput) -> EntryResult<CodexH
         if input.observed_runtime_agent_id().is_none()
             && !matches!(view, DurableDelegatedLifecycleView::EarlyStopReceivedAwaitingPost(_))
             && view.runtime_agent_id() == Some(target)
-            && ody_application::services::delegated_restriction_service::active(records, injection)?.interrupt_requested {
-            return Ok(CodexHookResponse::Continue.with_notice("Requesting interruption of the same worker based on the stored user withdrawal. The tool response is not evidence of process cancellation, execution termination, or a final return; check the actual observations and return of the original execution"));
+            && (end_owner || ody_application::services::delegated_restriction_service::active(records, injection)?.interrupt_requested) {
+            return Ok(CodexHookResponse::Continue.with_notice("Requesting interruption of the same worker based on the stored user termination request or withdrawal. The tool response is not evidence of process cancellation, execution termination, or a final return; check actual observations and the return from the original execution"));
         }
         return Ok(CodexHookResponse::DenyPreTool {
             reason: "Ody worker control denied: wait for the actual final return. Record omissions separately, and use follow-up instructions after reviewing the return".into(),

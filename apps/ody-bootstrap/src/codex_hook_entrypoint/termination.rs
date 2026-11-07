@@ -46,6 +46,218 @@ use super::{
     stored_source_is_formal_turn, validate_resolved_context_roots,
 };
 
+/// Runs before activity/context reads. Installed-process provenance is checked at
+/// the command entrypoint; acceptance itself needs neither a cycle lock nor DB.
+pub(super) fn accept_end_before_observation(
+    args: &[String], input: &CodexHookInput,
+) -> EntryResult<Option<CodexHookResponse>> {
+    if !input.user_prompt().is_some_and(|prompt| is_user_termination_prompt(prompt.prompt())) {
+        return Ok(None);
+    }
+    let options = crate::CliOptions::parse(args)?;
+    let roots = super::resolve_hook_project_roots(options.required_non_blank("repo-root")?)?;
+    let bootstrap = roots.bootstrap_root().as_path();
+    let installation = options.required_non_blank("installation-id")?;
+    let manager = ProjectCodexHookManager::new(bootstrap)?;
+    if manager.cached_command_is_exactly_disabled(installation)? { return Ok(None); }
+    let association = manager.resolve_installed_association(installation)?;
+    let accepted = match manager.accept_user_stop_request(installation, &association, input, &captured_at()) {
+        Ok(value) => value,
+        Err(error) => return Ok(Some(CodexHookResponse::AddUserPromptContext { context: format!(
+            "Ody failed to save the termination request: {error}. Termination acceptance, cancellation of the existing program, and formal termination are unconfirmed. Do not start new work; check the original input and storage error."
+        ) })),
+    };
+    let Some(request) = accepted else {
+        return Ok(Some(CodexHookResponse::AddUserPromptContext { context: no_admitted_cycle_context() }));
+    };
+    let db = record_stop_request(bootstrap, &request);
+    // The independent receipt precedes the existing idle-preparation exit.
+    // Its kernel lease still decides whether a reservation can be retired.
+    if matches!(association,ProjectHookAssociation::Pending(_)|ProjectHookAssociation::TerminalPending{..}) {
+        let response=super::operational_exit::pending_conversation_boundary(args,input,
+            "actual End accepted during original admission preparation");
+        let detail=match response {
+            Some(response)=>response,
+            None=>CodexHookResponse::AddUserPromptContext{context:
+                "Ody accepted the termination request. Closeout of the original startup reservation is unconfirmed, and no new work will be started.".into()},
+        };
+        return Ok(Some(with_stop_receipt(detail,format!(
+            "Ody termination request accepted: {}. Existing preparation ownership and partial records are preserved. Formal termination, History storage, and execution cancellation require separate verification.{}",
+            request.request_id,db.err().map(|error|format!(" The termination request file was saved, but DB recording is incomplete: {error}")).unwrap_or_default()))));
+    }
+    let mut reads = super::HookReadPhase::for_hook(args);
+    let response = route_cycle_end_request(&manager, bootstrap, roots.project_root().as_path(),
+        installation, &association, input, &mut reads);
+    let receipt = format!(
+        "Ody termination request accepted: {}. New work is blocked. Request acceptance does not mean confirmed cancellation of existing execution, formal termination, History storage, or completed disconnection.{}",
+        request.request_id,
+        db.err().map(|error| format!(" The termination request file was saved, but DB recording is incomplete: {error}")).unwrap_or_default(),
+    );
+    Ok(Some(match response {
+        Ok(response) => with_stop_receipt(response,receipt),
+        Err(error) => super::operational_exit::unreadable_conversation_boundary(args, input, &error.to_string())
+            .map(|response| with_stop_receipt(response,receipt.clone()))
+            .unwrap_or_else(|| CodexHookResponse::AddUserPromptContext { context: format!(
+                "{receipt}\nTermination closeout pending: {error}. Preserve existing execution and unconfirmed effects, and continue checking the original termination closeout without new work."
+            ) }),
+    }))
+}
+
+fn with_stop_receipt(response:CodexHookResponse,receipt:String)->CodexHookResponse {
+    let combined=match &response {
+        CodexHookResponse::WithNotice{notice:Some(prior),..}=>format!("{prior}\n{receipt}"),
+        _=>receipt,
+    };
+    response.with_notice(combined)
+}
+
+fn record_stop_request(
+    bootstrap: &Path,
+    request: &ody_project_system::project_codex_hooks::UserCycleStopRequestV1,
+) -> EntryResult<()> {
+    let event = RawEvidenceInput {
+        event_id: format!("user-stop-{}", request.request_id),
+        cycle_id: request.active_cycle_id.as_ref().or(request.pending_cycle_id.as_ref())
+            .ok_or("stop request has no original cycle")?.clone(),
+        user_turn_id: Some(request.turn_id.clone()), kind: request.schema.clone(),
+        role_name: "User".into(), summary: "Independent acceptance of a user termination request".into(),
+        body: serde_json::to_string(request)?,
+        metadata_json: json!({"producer":"codex_hook", "installation_id":request.installation_id,
+            "request_id":request.request_id, "source_sha256":request.sha256()?,
+            "session_id":request.session_id, "turn_id":request.turn_id}).to_string(),
+        received_at: request.received_at.clone(),
+    };
+    RawEvidenceWriteService::new(SqliteRawEvidenceWriter::open(bootstrap.join(".xavi/development_trace.sqlite3"))?)
+        .record(&event)?;
+    super::activity_trace::record_accepted_end_input(bootstrap,request)?;
+    Ok(())
+}
+
+/// A later real root boundary may finish an already accepted request. Reuse the
+/// original input bytes; never manufacture an End in the new session/turn.
+pub(super) fn resume_accepted_stop(
+    args: &[String], input: &CodexHookInput, reads: &mut super::HookReadPhase,
+) -> EntryResult<Option<CodexHookResponse>> {
+    if args.is_empty() || input.observed_runtime_agent_id().is_some()
+        || (input.stop().is_none() && input.user_prompt().is_none())
+        || input.user_prompt().is_some_and(|prompt| prompt.has_subagent_context())
+    { return Ok(None); }
+    let options = crate::CliOptions::parse(args)?;
+    let bootstrap = super::resolve_installed_bootstrap_root(options.required_non_blank("repo-root")?)?;
+    let root = bootstrap.as_path();
+    match std::fs::symlink_metadata(root.join(".xavi/cycle-stop-requests")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+        Ok(_) => {}
+    }
+    let installation = options.required_non_blank("installation-id")?;
+    let manager = ProjectCodexHookManager::new(root)?;
+    if manager.cached_command_is_exactly_disabled(installation)? { return Ok(None); }
+    // Durable acceptance survives terminal/unbound and document-closeout states.
+    // Copy only the original record; this repair supplies no current End authority.
+    let mut copy_errors=Vec::new();
+    for request in manager.user_stop_requests(installation)? {
+        if request.session_id==input.runtime_session_id() {
+            if let Err(error)=record_stop_request(root,&request){copy_errors.push(error.to_string());}
+        }
+    }
+    if !copy_errors.is_empty(){
+        eprintln!("Ody preserved the termination request file, but copying it to the DB is still incomplete: {}. Checking of the original termination closeout continues.",copy_errors.join("; "));
+    }
+    let association = manager.resolve_installed_association(installation)?;
+    let ProjectHookAssociation::Bound(cycle) = &association else { return Ok(None); };
+    let Some(request) = manager.user_stop_request_for_cycle(installation, cycle)? else { return Ok(None); };
+    let original = CodexHookInput::parse(request.input.clone())?;
+    let context = reads.context_for_cycle(root, installation, cycle)?;
+    if context.cycle_state().is_terminal() { return Ok(None); }
+    let project = root.join("project");
+    let scoped = RootContext { observations: Default::default(), cycle_id: cycle, bootstrap_root: path_text(root, "BootstrapRoot")?,
+        project_root: path_text(&project, "ProjectRoot")?, logical_id: context.root_logical_agent_id() };
+    if super::project_documents::has_pending_closeout(&scoped, context.snapshot().records())? {
+        return Ok(None);
+    }
+    if request.session_id != input.runtime_session_id()
+        || input.stop().is_some() && original.runtime_turn_id() != input.runtime_turn_id()
+    {
+        return Ok(Some(CodexHookResponse::Continue.with_notice(
+            "Ody preserved the previous termination request and blocked new work. Use an actual termination input in the current session to continue the original unfinished closeout. The previous input is not converted into current termination authority."
+        )));
+    }
+    let result = route_cycle_end_request(&manager, root, &project, installation, &association, &original, reads);
+    reads.clear();
+    match result {
+        Ok(_) => Ok(None),
+        Err(error) => Ok(Some(CodexHookResponse::Continue.with_notice(format!(
+            "Ody termination request {} has been accepted. New work is blocked, and termination closeout is incomplete: {error}", request.request_id
+        )))),
+    }
+}
+
+/// Restricts new effects only. Callers must still enforce the ordinary actor,
+/// document and command contracts when this returns no denial.
+pub(super) fn stop_request_gate(
+    manager: &ProjectCodexHookManager, installation: &str, cycle: &str,
+    bootstrap: &Path, input: &CodexHookInput,
+) -> EntryResult<Option<CodexHookResponse>> {
+    if !input.is_pre_tool_use() && input.event_name() != "PermissionRequest" { return Ok(None); }
+    let Some(request) = manager.user_stop_request_for_cycle(installation, cycle)? else { return Ok(None); };
+    let exact_end_interrupt = if input.tool_activity().is_some_and(|tool|
+        tool.kind == ody_project_system::codex_hook::activity::ToolActivityKind::InterruptAgent) {
+        let context = manager.resolve_installed_context(installation)?;
+        let exact_request = manager.user_stop_requests(installation)?.into_iter().find(|value|
+            value.contains_cycle(cycle) && value.session_id == input.runtime_session_id()
+                && Some(value.turn_id.as_str()) == input.runtime_turn_id());
+        context.cycle_id() == cycle && match exact_request {
+            Some(value) => super::delegation_control::end_interrupt_authorized(context.snapshot(), input, &value)?,
+            None => false,
+        }
+    } else { false };
+    let allowed_to_check_normally = input.tool_activity().is_some_and(|tool| {
+        use ody_project_system::codex_hook::activity::ToolActivityKind;
+        tool.delegated_wait_outcome().is_some()
+            || matches!(tool.tool_name, "request_user_input" | "request_user_input_async" | "clock.sleep" | "clocksleep")
+            || tool.tool_name == "write_stdin" && tool.input.get("chars").is_none_or(|v| v.as_str() == Some(""))
+            || tool.kind == ToolActivityKind::InterruptAgent && exact_end_interrupt
+    }) || ody_project_system::codex_hook::workspace_scope::managed_read_only(input, bootstrap)
+        || input.observed_runtime_agent_id().is_none()
+            && ody_project_system::codex_hook::product_effect::is_case_document_addition(input, bootstrap)
+        || input.bash_pre_tool().is_some_and(|bash| {
+            super::parse_single_shell_command(bash.command()).ok().is_some_and(|argv| {
+                super::current_hook_executable().ok().is_some_and(|executable|
+                    argv.first().map(String::as_str) == executable.to_str())
+                    && super::project_documents::is_command(&argv)
+            })
+        });
+    let sends_stdin = input.tool_activity().is_some_and(|tool|
+        tool.tool_name == "write_stdin" && !tool.input.get("chars").is_none_or(|v| v.as_str() == Some("")));
+    if allowed_to_check_normally && !sends_stdin { return Ok(None); }
+    if input.observed_runtime_agent_id().is_none()
+        && ody_project_system::codex_hook::product_effect::is_project_document_patch(input, &bootstrap.join("project"))
+    {
+        let context = manager.resolve_installed_context(installation)?;
+        if context.cycle_id() != cycle { return Err("stop closeout cycle changed".into()); }
+        let project = bootstrap.join("project");
+        let root = RootContext { observations: Default::default(), cycle_id: cycle, bootstrap_root: path_text(bootstrap, "BootstrapRoot")?,
+            project_root: path_text(&project, "ProjectRoot")?, logical_id: context.root_logical_agent_id() };
+        if matches!(super::project_documents::pre(&root, context.snapshot().records(), input, None)?, Some(CodexHookResponse::Continue)) {
+            return Ok(None);
+        }
+    }
+    let reason = format!("Ody blocked new execution, product changes, and delegation under termination request {}. Continue only receipt of existing results and formal termination closeout within current authority.", request.request_id);
+    Ok(Some(if input.event_name() == "PermissionRequest" {
+        CodexHookResponse::DenyPermission { message: reason }
+    } else { CodexHookResponse::DenyPreTool { reason } }))
+}
+
+pub(super) fn require_no_stop_request(
+    manager: &ProjectCodexHookManager, installation: &str, cycle: &str,
+) -> EntryResult<()> {
+    if let Some(request) = manager.user_stop_request_for_cycle(installation, cycle)? {
+        return Err(format!("Ody will not start new effects under termination request {}", request.request_id).into());
+    }
+    Ok(())
+}
+
 pub(super) fn route_cycle_end_request(
     manager: &ProjectCodexHookManager,
     bootstrap_root: &Path,
@@ -72,7 +284,7 @@ pub(super) fn route_cycle_end_request(
             "Ody found that first admission is only pending for {cycle_id:?}; no admitted bound job cycle was ended. Do not create, bind, or mutate a job cycle."
         ),
         ProjectHookAssociation::TerminalPending { active_cycle_id, pending_cycle_id } => format!(
-            "Ody did not choose between terminal predecessor {active_cycle_id:?} and reserved successor {pending_cycle_id:?}. Tell the user briefly that the job cycle end request is blocked by this exact intermediate association; do not mutate either job cycle."
+            "Ody retained terminal predecessor {active_cycle_id:?} and reserved successor {pending_cycle_id:?}. End acceptance and reservation cleanup are separate; do not claim either cycle completed or any running preparation was cancelled."
         ),
     };
     Ok(CodexHookResponse::AddUserPromptContext { context })
@@ -97,7 +309,7 @@ fn bound_cycle_end_context(
     if records.is_empty() {
         return Ok(no_admitted_cycle_context());
     }
-    let root = RootContext {
+    let root = RootContext { observations: Default::default(),
         cycle_id: context.cycle_id(),
         bootstrap_root: path_text(bootstrap_root, "BootstrapRoot")?,
         project_root: path_text(project_root, "ProjectRoot")?,

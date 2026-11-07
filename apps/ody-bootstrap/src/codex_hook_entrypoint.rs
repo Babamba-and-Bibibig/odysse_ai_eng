@@ -94,6 +94,7 @@ pub(crate) const FORMAL_CYCLE_END_MARKER: &str =
 mod activity_trace;
 mod stage_notice;
 mod read_phase;
+mod host_observation;
 mod local_tool_notice;
 mod document_sources;
 use read_phase::HookReadPhase;
@@ -1334,6 +1335,9 @@ fn validate_case4_protected_live(
     bootstrap_root: &Path,
     project_root: &Path,
 ) -> EntryResult<()> {
+    if admission.execution_kind() == BashAdmissionExecutionKind::FreshExecution {
+        termination::require_no_stop_request(manager, installation_id, admission.cycle_id())?;
+    }
     let context = manager.resolve_installed_context(installation_id)?;
     validate_resolved_context_roots(&context, bootstrap_root, project_root)?;
     if context.cycle_id() != admission.cycle_id()
@@ -1343,7 +1347,7 @@ fn validate_case4_protected_live(
     {
         return Err("protected admission paths or cycle differ from the live context".into());
     }
-    let root = RootContext {
+    let root = RootContext { observations: Default::default(),
         cycle_id: context.cycle_id(),
         bootstrap_root: path_text(bootstrap_root, "BootstrapRoot")?,
         project_root: path_text(project_root, "ProjectRoot")?,
@@ -1406,6 +1410,12 @@ fn validate_case4_execution_environment(
 }
 
 fn run_protected_cycle_with_io(args: &[String], stdin: &mut impl Read) -> EntryResult<()> {
+    run_protected_cycle_with_preparer(args,stdin,crate::canonical_cycle_entrypoint::prepare_recovery_observation)
+}
+
+fn run_protected_cycle_with_preparer(args:&[String],stdin:&mut impl Read,
+    mut prepare_observation:impl FnMut(&[String],&[u8],&str,&str)->EntryResult<Option<PreparedRecoveryObservation>>,
+)->EntryResult<()> {
     let options = CliOptions::parse(args)?;
     options.ensure_only(&[
         "repo-root",
@@ -1438,7 +1448,7 @@ fn run_protected_cycle_with_io(args: &[String], stdin: &mut impl Read) -> EntryR
     actual_argv.extend_from_slice(args);
     let admission = store.authenticate_pending(admission_id, raw_token)?;
 
-    let prepared = (|| -> EntryResult<(Vec<String>, Vec<u8>)> {
+    let prepared = (|| -> EntryResult<(Vec<String>, Vec<u8>,Option<PreparedRecoveryObservation>)> {
         admission.verify_materialized_protected_argv(admission_id, raw_token, &actual_argv)?;
         if admission.installation_id() != installation_id
             || admission.cycle_id() != cycle_id
@@ -1483,9 +1493,11 @@ fn run_protected_cycle_with_io(args: &[String], stdin: &mut impl Read) -> EntryR
             read_case4_stdin(stdin, admission.stdin())?
         };
         crate::canonical_cycle_entrypoint::validate_protected_input(&mutation_args, &exact_input)?;
-        Ok((mutation_args, exact_input))
+        let recovery=prepare_observation(&mutation_args,&exact_input,
+            admission_id,admission.runtime_session_id())?;
+        Ok((mutation_args, exact_input,recovery))
     })();
-    let (mutation_args, exact_input) = match prepared {
+    let (mutation_args, exact_input,prepared_recovery) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
             let rejection = store.reject_pending(admission_id, raw_token);
@@ -1519,6 +1531,13 @@ fn run_protected_cycle_with_io(args: &[String], stdin: &mut impl Read) -> EntryR
         return Err(format!("Ody protected mutation PreEffectRejected: {error}").into());
     }
 
+    if let Some(prepared)=&prepared_recovery {
+        if let Err(error)=prepared.validate_before_effect(admission.canonical_database_path(),cycle_id,&exact_input)
+            .and_then(|()|crate::canonical_cycle_entrypoint::validate_protected_input(&mutation_args,&exact_input)) {
+            let _=store.reject_pending(admission_id,raw_token);
+            return Err(format!("Ody protected recovery PreEffectRejected: {error}").into());
+        }
+    }
     if let Err(error) = store.begin_execution(admission_id, raw_token) {
         return Err(match store.reject_pending(admission_id, raw_token) {
             Ok(_) => format!(
@@ -1531,7 +1550,12 @@ fn run_protected_cycle_with_io(args: &[String], stdin: &mut impl Read) -> EntryR
             .into(),
         });
     }
-    let result = if admission.operation() == "RecordDelegationOmission" {
+    let mut recovery_output=None;
+    let result = if let Some(prepared)=&prepared_recovery {
+        crate::canonical_cycle_entrypoint::run_prepared_recovery(&mutation_args,exact_input,prepared).map(|output|{
+            let outcome=output.outcome;recovery_output=Some(output);outcome
+        })
+    }else if admission.operation() == "RecordDelegationOmission" {
         crate::canonical_cycle_entrypoint::omission_report::record(&admission, exact_input)
     } else {
         crate::canonical_cycle_entrypoint::run_protected(&mutation_args, exact_input)
@@ -1582,7 +1606,7 @@ fn run_protected_cycle_with_io(args: &[String], stdin: &mut impl Read) -> EntryR
             .into());
         }
     };
-    match store.complete_execution(admission_id, outcome) {
+    let completion:EntryResult<()>=match store.complete_execution(admission_id, outcome) {
         Ok(BashAdmissionPostOutcome::FreshExecution { .. }
         | BashAdmissionPostOutcome::ExactStoredReplay { .. }) => Ok(()),
         Ok(BashAdmissionPostOutcome::PartialOrUnknownEffect { .. }) => Err(
@@ -1607,14 +1631,27 @@ fn run_protected_cycle_with_io(args: &[String], stdin: &mut impl Read) -> EntryR
             )
             .into())
         }
+    };
+    completion?;
+    drop(_control_lock);
+    if let Some(output)=recovery_output {
+        let notice=host_observation::prepare_notice(bootstrap_root,installation_id,
+            admission.runtime_session_id(),&Sha256Digest::of_payload(admission_id.as_bytes()).to_string())
+            .unwrap_or_else(|error|{eprintln!("Ody could not prepare the observation result notice; the original control response is preserved: {error}");None});
+        let encoded=output.emit(&mut io::stdout().lock(),notice.as_ref().map(|notice|notice.text.as_str()))
+            .map_err(|error|format!("RecoverReturn receipt is committed and classified, but output failed: {error}"))?;
+        if let Some(notice)=notice && let Err(error)=notice.acknowledge(&encoded) {
+            eprintln!("Ody output the observation notice, but failed to save its delivery receipt: {error}");
+        }
     }
+    Ok(())
 }
 
 pub(crate) fn run(args: &[String], invoked_as: &Path) -> EntryResult<()> {
     if args.first().is_some_and(|command| command == "dispatch-project") {
         return dispatch_project(&args[1..], invoked_as);
     }
-    if args.first().is_some_and(|command| command == "handle-project") {
+    if args.first().is_some_and(|command| matches!(command.as_str(),"handle-project"|"observe-project")) {
         validate_handle_project_process(&args[1..], invoked_as)?;
         if dispatch_check_only(&CliOptions::parse(&args[1..])?)? {
             writeln!(io::stdout().lock(), "{{\"hook_entry\":\"ready\",\"mutated\":false}}")?;
@@ -1650,7 +1687,7 @@ fn run_with_io(args: &[String], stdin: &mut impl Read, stdout: &mut impl Write) 
         args,
         stdin,
         stdout,
-        &mut ody_project_system::codex_app_server::read_turn,
+        &mut |_,_|Err("control hook cannot perform supplementary host IO".into()),
     )
 }
 
@@ -1673,13 +1710,19 @@ fn run_with_activity_reader(
         "disable" => restore_project(&args[1..], stdout, false),
         "rollback" => restore_project(&args[1..], stdout, true),
         "handle-project" => handle_project(&args[1..], stdin, stdout, read_activity),
+        "observe-project" => host_observation::drain_collection(&args[1..],stdin),
         _ => Err(format!("unsupported hook command: {command:?}").into()),
     }
 }
 
 fn dispatch_project(args: &[String], invoked_as: &Path) -> EntryResult<()> {
     let options = CliOptions::parse(args)?;
-    options.ensure_only(&["repo-root", "check-only"])?;
+    options.ensure_only(&["repo-root", "check-only","channel"])?;
+    let handler=match options.value("channel") {
+        None|Some("control")=>"handle-project",
+        Some("observation")=>"observe-project",
+        Some(_)=>return Err("hook dispatch channel must be control or observation".into()),
+    };
     let check_only = dispatch_check_only(&options)?;
     let verified_bootstrap_root = resolve_installed_bootstrap_root(options.required_non_blank("repo-root")?)?;
     let bootstrap_root = verified_bootstrap_root.as_path();
@@ -1688,7 +1731,7 @@ fn dispatch_project(args: &[String], invoked_as: &Path) -> EntryResult<()> {
     #[cfg(unix)]
     {
         let mut command = Command::new(target.executable_path());
-        command.args(["hook", "handle-project", "--repo-root"])
+        command.args(["hook", handler, "--repo-root"])
             .arg(bootstrap_root)
             .args(["--installation-id", target.installation_id()]);
         if check_only {
@@ -1787,14 +1830,16 @@ fn setup_project(args: &[String], stdout: &mut impl Write) -> EntryResult<()> {
     #[cfg(unix)]
     {
         let gate = receipt.stable_gate_path().ok_or("setup lacks a stable hook gate")?;
+        for channel in ["control","observation"] {
         let check = Command::new(gate)
             .args(["hook", "dispatch-project", "--repo-root"])
-            .arg(bootstrap_root).args(["--check-only", "true"]).output()?;
+            .arg(bootstrap_root).args(["--channel",channel,"--check-only", "true"]).output()?;
         let ready = serde_json::from_slice::<serde_json::Value>(&check.stdout).ok()
             .is_some_and(|value| value["hook_entry"] == "ready" && value["mutated"] == false);
         if !check.status.success() || !ready {
             return Err(format!("installed hook entry check failed: {}",
                 String::from_utf8_lossy(&check.stderr).trim_end()).into());
+        }
         }
     }
     writeln!(
@@ -1919,11 +1964,19 @@ fn handle_project(
     args: &[String],
     stdin: &mut impl Read,
     stdout: &mut impl Write,
-    read_activity: &mut impl FnMut(&str, &str) -> EntryResult<Vec<serde_json::Value>>,
+    _read_activity: &mut impl FnMut(&str, &str) -> EntryResult<Vec<serde_json::Value>>,
 ) -> EntryResult<()> {
     let mut raw = Vec::new();
     stdin.read_to_end(&mut raw)?;
     let input = CodexHookInput::parse(raw)?;
+    if let Some(response) = termination::accept_end_before_observation(args, &input)? {
+        stdout.write_all(&response.encode(&input)?)?;
+        stdout.flush()?;
+        if let Err(error)=project_documents::acknowledge_output(args,&response) {
+            eprintln!("Ody output the project context, but failed to save its delivery receipt: {error}");
+        }
+        return Ok(());
+    }
     let mut trace_errors = Vec::new();
     let mut reads = HookReadPhase::for_hook(args);
     let queue_only = input.is_pre_tool_use()
@@ -2016,12 +2069,10 @@ fn handle_project(
             Ok(None) => {}
             Err(error) => trace_errors.push(error.to_string()),
         }
-        match trace.observe_app_server(&input, read_activity) {
-            Ok(Some(items_replayed)) => {
-                replayed = Some(replayed.unwrap_or(true) && items_replayed);
-            }
-            Ok(None) => {}
-            Err(error) => trace_errors.push(format!("Codex conversation and web activity collection: {error}")),
+        // A supplementary request receipt says nothing about delivery of the
+        // control response (for example a necessary reconnect/Stop notice).
+        if let Err(error)=trace.request_collection(args,&input) {
+            trace_errors.push(format!("Codex conversation and web activity collection: {error}"));
         }
         if let Ok(response) = &response {
             match trace.observe_decision_in_phase(&input, response, &mut reads) {
@@ -2074,7 +2125,7 @@ fn handle_project(
         Err(error) => {
             let notice = crate::operational_failure_entrypoint::hook_diagnostic(args,
                 &Sha256Digest::of_payload(input.raw()).to_string(), &error.to_string());
-            return Err(format!("{notice}\nActivity record check: {}", trace_errors.join("; ")).into());
+            return Err(format!("{notice}\nActivity recording check: {}", trace_errors.join("; ")).into());
         }
     };
     // All notices for this delivery share the post-routing closeout projection.
@@ -2105,7 +2156,7 @@ fn handle_project(
         {
             response = CodexHookResponse::AddPostToolContext {
                 context: format!(
-                    "Ody: Activity logging failed. Original tool results are preserved: {}",
+                    "Ody activity recording failed. The original tool result is preserved: {}",
                     trace_errors.join("; ")
                 ),
             };
@@ -2115,7 +2166,7 @@ fn handle_project(
             .and_then(|tool| tool.failure_notice())
             .map_or_else(String::new, |notice| format!("{notice}; "));
         response =
-            response.with_notice(format!("{failure}Activity logging failed: {}", trace_errors.join("; ")));
+            response.with_notice(format!("{failure}Activity recording failed: {}", trace_errors.join("; ")));
     }
     if let Some(notice) = activity_trace::tool_notice_with_closeout(&input, &response, trace.as_ref(), closeout) {
         response = response.with_notice(notice);
@@ -2123,13 +2174,18 @@ fn handle_project(
     let response = project_documents::recover_output(args, &input, response);
     let response = document_sources::after_hook(args, &input, response);
     let response = crate::short_term_memory_entrypoint::after_hook(args, &input, response);
+    let observation_notice = host_observation::prepare_hook_notice(args, &input)
+        .unwrap_or_else(|error| {
+            eprintln!("Ody could not prepare the observation result notice; the original control response is preserved: {error}");
+            None
+        });
     let encoded = stage_notice::encode_in_phase(args, &input, &response, display.as_ref(), &mut reads)?;
     let progress = trace.as_ref().and_then(|trace| {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
         match trace.prepare_report_in_phase(&input, &response, replayed, now, &mut reads) {
             Ok(progress) => progress,
             Err(error) => {
-                eprintln!("Ody progress-report context preparation failed; original control and tool results are preserved: {error}");
+                eprintln!("Ody could not prepare the progress-report context; the original control and tool results are preserved: {error}");
                 None
             }
         }
@@ -2138,31 +2194,43 @@ fn handle_project(
         Some(progress) => match progress.decorate(&encoded) {
             Ok(decorated) => (decorated, Some(progress)),
             Err(error) => {
-                eprintln!("Failed to compose Ody progress-report context; the original response is preserved: {error}");
+                eprintln!("Ody could not compose the progress-report context; the original response is preserved: {error}");
                 (encoded, None)
             }
         },
         None => (encoded, None),
     };
     let encoded = local_tool_notice::decorate(args, &input, encoded);
+    let (encoded, observation_notice) = if let Some(notice) = observation_notice {
+        match notice.decorate(&encoded) {
+            Ok(decorated)=>(decorated,Some(notice)),
+            Err(error)=>{
+                eprintln!("Ody could not prepare the observation result notice; the original control response is preserved: {error}");
+                (encoded,None)
+            }
+        }
+    } else { (encoded,None) };
     let encoded = if encoded.len() < 8192 { encoded } else { (|| -> EntryResult<Vec<u8>> {
         let options = CliOptions::parse(args)?;
         let root = Path::new(options.required_non_blank("repo-root")?);
         crate::retained_output::decorate(root, &input, &encoded, &current_hook_executable()?)
     })().unwrap_or_else(|error| {
-        eprintln!("Could not retain the exact Ody output reference; the original response is preserved: {error}");
+        eprintln!("Ody could not retain the reference to the original output; the original response is preserved: {error}");
         encoded
     }) };
     stdout.write_all(&encoded)?;
     stdout.flush()?;
+    if let Some(notice) = &observation_notice && let Err(error) = notice.acknowledge(&encoded) {
+        eprintln!("Ody output the observation notice, but failed to save its delivery receipt: {error}");
+    }
     if let Err(error) = document_sources::acknowledge_output(args, &input, &response) {
-        eprintln!("Ody document synchronization notification receipt could not be saved: {error}");
+        eprintln!("Ody failed to save the document synchronization notice receipt: {error}");
     }
     if let Err(error) = project_documents::acknowledge_output(args, &response) {
-        eprintln!("Ody project context was output, but saving the delivery receipt failed: {error}");
+        eprintln!("Ody output the project context, but failed to save its delivery receipt: {error}");
     }
     if let Some(progress) = &progress && let Err(error) = progress.acknowledge() {
-        eprintln!("Ody progress-report context was output, but saving its receipt failed: {error}");
+        eprintln!("Ody output the progress-report context, but failed to save its receipt: {error}");
     }
     if let Err(error) = crate::short_term_memory_entrypoint::acknowledge_output(args, &input, &response) {
         eprintln!("Ody memory restore output was written, but its receipt could not be saved: {error}");
@@ -2177,6 +2245,13 @@ fn handle_project_response_in_phase(
     observations_replayed: &mut Option<bool>,
     reads: &mut HookReadPhase,
 ) -> EntryResult<CodexHookResponse> {
+    reads.observations.set_hook_trigger(input)?;
+    if let Some(response) = termination::accept_end_before_observation(args, input)? {
+        return Ok(response);
+    }
+    if let Some(response) = termination::resume_accepted_stop(args, input, reads)? {
+        return Ok(response);
+    }
     if let Some(response) = operational_exit::pending_conversation_boundary(
         args, input, "cycle preparation reservation survived without a live preparation owner",
     ) {
@@ -2313,6 +2388,19 @@ fn handle_project_response_in_phase(
                 );
             }
         };
+        let stop_cycles: Vec<&str> = match &association {
+            ProjectHookAssociation::Bound(cycle) | ProjectHookAssociation::Pending(cycle) => vec![cycle],
+            ProjectHookAssociation::TerminalPending { active_cycle_id, pending_cycle_id } => vec![active_cycle_id, pending_cycle_id],
+            ProjectHookAssociation::Unbound => vec![],
+        };
+        for cycle in stop_cycles {
+            if user_prompt_intent == Some(UserPromptIntent::Start) {
+                termination::require_no_stop_request(&manager, installation_id, cycle)?;
+            }
+            if let Some(denial) = termination::stop_request_gate(&manager, installation_id, cycle, bootstrap_root, input)? {
+                return Ok(denial);
+            }
+        }
         if static_help {
             // Help needs no successful cycle/delegation replay, but must preserve an
             // already proven frozen FinalClose turn just like every other Pre tool.
@@ -2549,7 +2637,7 @@ fn handle_project_response_in_phase(
                     });
                 }
                 validate_resolved_context_roots(&context, bootstrap_root, project_root)?;
-                let document_root = RootContext {
+                let document_root = RootContext { observations: std::rc::Rc::clone(&reads.observations),
                     cycle_id: context.cycle_id(), bootstrap_root: path_text(bootstrap_root, "BootstrapRoot")?,
                     project_root: path_text(project_root, "ProjectRoot")?, logical_id: context.root_logical_agent_id(),
                 };
@@ -2565,7 +2653,7 @@ fn handle_project_response_in_phase(
                     && root_formal_turn_status_in_records(&input, initial_snapshot.records())
                         == RootFormalTurnStatus::Casual;
                 if needs_root_attachment {
-                    let attach_root = RootContext {
+                    let attach_root = RootContext { observations: std::rc::Rc::clone(&reads.observations),
                         cycle_id: context.cycle_id(),
                         bootstrap_root: path_text(bootstrap_root, "BootstrapRoot")?,
                         project_root: path_text(project_root, "ProjectRoot")?,
@@ -2626,7 +2714,7 @@ fn handle_project_response_in_phase(
                 ) {
                     return Ok(final_close_pre_tool_denial());
                 }
-                let bound_root = RootContext {
+                let bound_root = RootContext { observations: std::rc::Rc::clone(&reads.observations),
                     cycle_id: context.cycle_id(),
                     bootstrap_root: path_text(bootstrap_root, "BootstrapRoot")?,
                     project_root: path_text(project_root, "ProjectRoot")?,
@@ -2955,7 +3043,7 @@ fn handle_project_response_in_phase(
                 }
                 let prior = manager.resolve_installed_context(installation_id)?;
                 validate_resolved_context_roots(&prior, bootstrap_root, project_root)?;
-                let prior_root = RootContext {
+                let prior_root = RootContext { observations: std::rc::Rc::clone(&reads.observations),
                     cycle_id: prior.cycle_id(),
                     bootstrap_root: path_text(bootstrap_root, "BootstrapRoot")?,
                     project_root: path_text(project_root, "ProjectRoot")?,
@@ -2979,7 +3067,7 @@ fn handle_project_response_in_phase(
             ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(context.database_path(), context.cycle_id())?;
         let state = stop_snapshot.state();
         if input.user_prompt().is_some() && state.is_terminal() {
-            let replay_root = RootContext {
+            let replay_root = RootContext { observations: std::rc::Rc::clone(&reads.observations),
                 cycle_id: context.cycle_id(),
                 bootstrap_root: path_text(bootstrap_root, "BootstrapRoot")?,
                 project_root: path_text(project_root, "ProjectRoot")?,
@@ -3008,7 +3096,7 @@ fn handle_project_response_in_phase(
         if context.is_prepared() {
             require_prepared_formal_cycle_identity(context.cycle_id(), project_root, &input)?;
         }
-        let root = RootContext {
+        let root = RootContext { observations: std::rc::Rc::clone(&reads.observations),
             cycle_id: context.cycle_id(),
             bootstrap_root: path_text(bootstrap_root, "BootstrapRoot")?,
             project_root: path_text(project_root, "ProjectRoot")?,
@@ -3076,7 +3164,7 @@ fn handle_project_response_in_phase(
         if input.stop().is_some() {
             let recovered = recover_returns::inspect(context.database_path(), &root, true)
                 .unwrap_or_else(|error| recover_returns::RecoveryInspection {
-                    notice: format!("Return-source recovery inspection failed: {error}"), failed: true,
+                    notice: format!("Original return recovery inspection failed: {error}"), recovery_failure_basis: Some(error.to_string()), observation_status: None,
                     approval_wait_head: None,
                 });
             let outcome = terminal::route_stop_after_recovery(
@@ -3327,7 +3415,7 @@ fn active_session_notice_in_phase(args: &[String], reads: &mut HookReadPhase) ->
     {
         return Err("session startup requires exact recovery and compact continuity".into());
     }
-    let display = stage_notice::for_cycle(&RootContext {
+    let display = stage_notice::for_cycle(&RootContext { observations: Default::default(),
         cycle_id: context.cycle_id(),
         bootstrap_root: path_text(roots.bootstrap_root().as_path(), "BootstrapRoot")?,
         project_root: path_text(roots.project_root().as_path(), "ProjectRoot")?,
@@ -3338,7 +3426,7 @@ fn active_session_notice_in_phase(args: &[String], reads: &mut HookReadPhase) ->
     } else if let Some(notice) = suspended_cycle_notice(&cycle, state) {
         notice
     } else if state.is_terminal() {
-        terminal_cycle_notice(context.database_path(), &RootContext {
+        terminal_cycle_notice(context.database_path(), &RootContext { observations: Default::default(),
             cycle_id: context.cycle_id(),
             bootstrap_root: path_text(roots.bootstrap_root().as_path(), "BootstrapRoot")?,
             project_root: path_text(roots.project_root().as_path(), "ProjectRoot")?,
@@ -3451,7 +3539,7 @@ fn casual_recovery_notice_in_phase(
         return Ok(CodexHookResponse::Continue);
     }
     validate_resolved_context_roots(&context, bootstrap_root, project_root)?;
-    let root = RootContext {
+    let root = RootContext { observations: std::rc::Rc::clone(&reads.observations),
         cycle_id: context.cycle_id(),
         bootstrap_root: path_text(bootstrap_root, "BootstrapRoot")?,
         project_root: path_text(project_root, "ProjectRoot")?,
@@ -4973,6 +5061,8 @@ fn route_delegated_dispatch(
         )? {
             return Ok(None);
         }
+        ProjectCodexHookManager::new(Path::new(root.bootstrap_root))?
+            .require_no_user_stop_request(root.cycle_id)?;
         let delegated = open_delegated(database)?;
         let view = delegated.project(root.cycle_id, state)?;
         let (injection, injection_record_id) = reserved_dispatch(&view)?;
@@ -6400,10 +6490,25 @@ fn route_compact_boundary(
     })
 }
 
+pub(crate) use recover_returns::PreparedRecoveryObservation;
+
+pub(crate) fn prepare_runtime_return_observation(database:&Path,cycle:&str,bootstrap_root:&str,
+    review_id:&str,input:&[u8],origin:&str,session:&str)->EntryResult<PreparedRecoveryObservation> {
+    let roots=resolve_hook_project_roots(bootstrap_root)?;
+    let authority=open_control_read_only(database)?.recovery_authority(cycle)?;
+    let project_root=path_text(roots.project_root().as_path(),"ProjectRoot")?;
+    if authority.repository_root()!=project_root{return Err("recovery root differs from canonical authority".into());}
+    let observations=std::rc::Rc::new(host_observation::ObservationContext::default());
+    observations.set_trigger(origin.into(),session.into())?;
+    let root=RootContext{observations,cycle_id:cycle,bootstrap_root,project_root,logical_id:authority.root_logical_agent_id()};
+    PreparedRecoveryObservation::prepare(database,&root,review_id,input,recover_returns::codex_sessions_root()?)
+}
+
 pub(crate) fn recover_runtime_returns(
     database: &Path,
     cycle: &str,
     bootstrap_root: &str,
+    prepared:&PreparedRecoveryObservation,
 ) -> EntryResult<String> {
     let roots = resolve_hook_project_roots(bootstrap_root)?;
     let authority = open_control_read_only(database)?.recovery_authority(cycle)?;
@@ -6411,9 +6516,9 @@ pub(crate) fn recover_runtime_returns(
     if authority.repository_root() != project_root {
         return Err("recovery root differs from canonical authority".into());
     }
-    recover_returns::prepare_recovery(
+    prepared.apply(
         database,
-        &RootContext {
+        &RootContext { observations: Default::default(),
             cycle_id: cycle,
             bootstrap_root,
             project_root,
@@ -6616,6 +6721,7 @@ fn known(field: &'static str, value: &str) -> EntryResult<ProvenanceRef> {
 }
 
 struct RootContext<'a> {
+    observations: std::rc::Rc<host_observation::ObservationContext>,
     cycle_id: &'a str,
     bootstrap_root: &'a str,
     project_root: &'a str,

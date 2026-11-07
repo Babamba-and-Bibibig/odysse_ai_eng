@@ -3,7 +3,11 @@ use super::*;
 use ody_application::services::canonical_evidence_service::CanonicalCycleSnapshot;
 
 const KIND: &str = "DelegatedWaitObservation";
+const KIND_V2:&str="DelegatedWaitObservationV2";
 const EVENT_KIND: &str = "DelegatedWaitEventInspected";
+
+#[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
+pub(super) enum WaitStatus {ObservedRunning,ObservedApprovalWait,InterruptedProof,Unknown,InvalidObservation}
 
 fn event_key(root: &RootContext<'_>, input: &CodexHookInput) -> EntryResult<String> {
     Ok(format!(
@@ -62,10 +66,14 @@ pub(super) fn execution_scope(snapshot: &CanonicalCycleSnapshot) -> EntryResult<
         return Ok(None);
     }
     let view = DelegatedLifecycleService::project_snapshot(snapshot.records(), snapshot.state())?;
+    Ok(scope_for_view(&view))
+}
+
+pub(super) fn scope_for_view(view:&DurableDelegatedLifecycleView)->Option<String> {
     if !view.awaiting_final_return() {
-        return Ok(None);
+        return None;
     }
-    let Some(injection) = view.injection() else { return Ok(None) };
+    let injection = view.injection()?;
     let (binding, followup) = match &view {
         DurableDelegatedLifecycleView::RuntimeBound(bound) => {
             (Some(bound.binding_record_id()), None)
@@ -75,24 +83,26 @@ pub(super) fn execution_scope(snapshot: &CanonicalCycleSnapshot) -> EntryResult<
         }
         _ => (None, None),
     };
-    Ok(Some(
+    Some(
         Sha256Digest::of_payload(
             json!([injection.dispatch_id(), binding, followup,]).to_string().as_bytes(),
         )
         .to_string(),
-    ))
+    )
 }
 
 pub(super) fn record(
     database: &Path,
     root: &RootContext<'_>,
     scope: &str,
-    ready: bool,
+    status: WaitStatus,
+    observation:Option<&ObservationReceipt>,
     notice: &str,
 ) -> EntryResult<()> {
     let snapshot = open_evidence_read_only(database)?.read_cycle_snapshot(root.cycle_id)?;
     let head = snapshot.records().last().ok_or("wait observation lacks canonical head")?;
-    let body = json!({"execution_scope":scope, "ready":ready, "notice":notice,
+    let reference=observation.and_then(|o|match &o.recording{ObservationRecording::Stored{request_ref,final_ref}=>Some(json!({"request":request_ref,"final":final_ref})),_=>None});
+    let body = json!({"schema":2,"execution_scope":scope, "status":status, "observation_ref":reference,"notice":notice,
         "head_id":head.source().record_id(), "head_hash":head.source().envelope_hash().to_string()})
     .to_string();
     RawEvidenceWriteService::new(SqliteRawEvidenceWriter::open(
@@ -102,9 +112,9 @@ pub(super) fn record(
         event_id: ody_project_system::codex_hook::activity::new_hook_receipt_id()?,
         cycle_id: root.cycle_id.to_owned(),
         user_turn_id: None,
-        kind: KIND.into(),
+        kind: KIND_V2.into(),
         role_name: "Orchestra".into(),
-        summary: "Assigned-agent status checked for the actual event; this grants no execution, completion, or retry authority".into(),
+        summary: "Worker-state verification for an actual event; not authority to execute, complete, or retry".into(),
         body,
         metadata_json: json!({"producer":"codex_hook", "wait_execution_scope":scope}).to_string(),
         received_at: captured_at(),
@@ -123,8 +133,9 @@ pub(in crate::codex_hook_entrypoint) fn wait_denial(
         return Ok(None);
     }
     let reader = RawEvidenceReadService::new(SqliteRawEvidenceReader::open_read_only(path)?);
-    let Some(row) =
-        reader.latest_cycle_kind_matching(cycle_id, KIND, "wait_execution_scope", &scope)?
+    let legacy=reader.latest_cycle_kind_matching(cycle_id,KIND,"wait_execution_scope",&scope)?;
+    let current=reader.latest_cycle_kind_matching(cycle_id,KIND_V2,"wait_execution_scope",&scope)?;
+    let Some(row) = [legacy,current].into_iter().flatten().max_by_key(|row|row.row_id)
     else {
         return Ok(None);
     };
@@ -141,8 +152,20 @@ pub(in crate::codex_hook_entrypoint) fn wait_denial(
     if body["execution_scope"] != scope {
         return Err("wait observation scope mismatch".into());
     }
-    let ready = body["ready"].as_bool().ok_or("wait observation lacks its result")?;
-    Ok((!ready).then(|| format!(
-        "Ody denied further delegated waiting: the current assigned agent's active or approval-waiting state was not confirmed. {}. Check the original execution evidence and current recovery guidance. Do not assume interruption, re-execution, or approval.",
-        body["notice"].as_str().unwrap_or("Status unconfirmed"))))
+    if row.kind_raw==KIND {
+        // Keep v1 bytes/hash. false is LegacyUnclassified, never synthesized
+        // Running/Failed/Interrupted, and cannot prohibit the existing wait.
+        body["ready"].as_bool().ok_or("legacy wait observation lacks its result")?;
+        return Ok(None);
+    }
+    if body["schema"]!=2 {return Err("wait observation schema differs".into());}
+    let status:WaitStatus=serde_json::from_value(body["status"].clone())?;
+    // A raw status label is supplementary evidence. Only the original validated
+    // canonical interruption for this still-unfinished assignment can deny wait.
+    let original = runtime_recovery_service::interruption::current(snapshot.records(), snapshot.state());
+    let original_head = snapshot.records().iter().any(|record|
+        body["head_id"] == record.source().record_id()
+        && body["head_hash"] == record.source().envelope_hash().to_string());
+    Ok((matches!(status,WaitStatus::InterruptedProof) && original.is_some() && original_head).then(||
+        "Ody additional delegated wait deferred: there is interruption evidence for the original worker turn. First verify the formal return/recovery decision and current execution authority".into()))
 }
