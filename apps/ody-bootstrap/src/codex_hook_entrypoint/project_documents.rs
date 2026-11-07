@@ -622,7 +622,36 @@ fn closeout_context(root: &RootContext<'_>, pending: &Value) -> EntryResult<Stri
     closeout_context_with_body(root, pending, false)
 }
 
-fn closeout_context_with_body(
+/// Stop reasons and PreTool denials are visible in the host UI. The full model
+/// instructions remain available through the authenticated status command.
+fn closeout_visible_context(root: &RootContext<'_>, pending: &Value) -> EntryResult<String> {
+    let state = if completed(root, pending)? {
+        "Document review complete · awaiting confirmation of actual termination"
+    } else if entry(root, "ender.md").is_err() {
+        "project/doc/ender.md cannot be read; recovery required"
+    } else {
+        "Project closeout document review required"
+    };
+    let kind = match pending["kind"].as_str() {
+        Some("user") => "User termination request",
+        Some("failed") => "Operational error termination",
+        _ => "Normal closeout",
+    };
+    Ok(format!(
+        "Job cycle has not ended. {kind}: {state}.\nRead the full closeout instructions with the following command and continue document review. Do not begin new product work.\n{}",
+        closeout_command(root, pending, "status")?,
+    ))
+}
+
+fn closeout_context_for_input(root: &RootContext<'_>, pending: &Value, input: &CodexHookInput) -> EntryResult<String> {
+    if input.stop().is_some() || input.bash_pre_tool().is_some() {
+        closeout_visible_context(root, pending)
+    } else {
+        closeout_context(root, pending)
+    }
+}
+
+pub(super) fn closeout_context_with_body(
     root: &RootContext<'_>,
     pending: &Value,
     force_body: bool,
@@ -630,15 +659,15 @@ fn closeout_context_with_body(
     let command = closeout_command(root, pending, "finish")?;
     let status = closeout_command(root, pending, "status")?;
     let review_state = if completed(root, pending)? {
-        "Closeout documents complete · awaiting termination notice delivery and actual termination confirmation"
+        "Closeout documents complete · awaiting delivery of termination guidance and confirmation of actual termination"
     } else {
-        "Per-document review and actual updates require confirmation"
+        "Per-document review and verification of actual updates required"
     };
     let ender = match entry(root, "ender.md") {
         Ok(ender) => ender,
         Err(error) => {
             return Ok(format!(
-                "The job cycle has not ended. Project document closeout is incomplete: cannot actually read project/doc/ender.md: {error}. The original termination reason ({}) has been preserved, and FinalClose has not been executed. Restore the project document and reread its current body using the following standalone command:\n{status}\nDo not substitute the root ender.md. Current document state: {}. Completion command: {command} --input-json '<per-document review JSON>'.",
+                "Job cycle has not ended. Project document closeout is incomplete: project/doc/ender.md cannot actually be read: {error}. The original termination reason ({}) has been preserved, and FinalClose has not been executed. Restore that project document and reread its current contents with the following standalone command:\n{status}\nDo not substitute the root ender.md. Current document state: {}. Completion command: {command} --input-json '<per-document review JSON>'.",
                 pending["reason"],
                 inventory(root),
             ));
@@ -659,14 +688,14 @@ fn closeout_context_with_body(
     if !force_body && read_event(root, &format!("{}-delivered", delivery["id"].as_str().ok_or("missing context id")?))?.is_some() {
         let request_context = requests::review_context(root, pending, false)?;
         return Ok(format!(
-            "The job cycle has not ended. For the same session/head/, the current ender body has already been output. Reuse that body, but reread it through status if you no longer remember it or need it after compaction. FinalClose has not yet been finalized.\nBody reference: {}\nTermination reason: {}\nCurrent review state: {review_state}\n{request_context}\nReread the body:\n{status}\nComplete document review or redeliver the existing completion:\n{command} --input-json '<existing per-document review JSON and requests judgments>'",
+            "Job cycle has not ended. The same session/head/current ender body has already been displayed. Reuse the existing body, but reread it with status if you do not remember it or need it after compaction. FinalClose has not yet been confirmed.\nBody reference: {}\nTermination reason: {}\nCurrent review state: {review_state}\n{request_context}\nReread the body:\n{status}\nComplete document review or redeliver the existing completion:\n{command} --input-json '<existing per-document review JSON and requests decisions>'",
             delivery["id"], pending["reason"],
         ));
     }
     let request_context = requests::review_context(root, pending, true)?;
     Ok(format!(
-        "Job cycle not ended. FinalClose has not yet been finalized.\nCurrent review status: {review_state}\nReason for termination: {}\n{}/doc/ender.md actual body:\n<project-ender>\n{ender}\n</project-ender>\nCurrent document inventory: {}\nOrganize only this job cycle's actual product changes, check results, FAIL/UNRUN, and remaining work according to each document's role. You must update 02_recent_changes.md with this job cycle's final results. Modifying product sources, additional checks, delegation, and retries are not included in this closeout authority. Do not execute the Ody root ender.md or automatically close out ody_doc/.\nModify documents only with apply_patch targeting the nine paths above. If you modified or restored ender.md itself, reread its current body using the following standalone command before confirming:\n{status}\nThen confirm by adding --input-json '<JSON>' to the following standalone command:\n{command}\nJSON format: {{\"summary\":\"Actual product work summary\",\"documents\":[{{\"path\":\"filename\",\"disposition\":\"updated or unchanged\",\"reason\":\"Actual reason for a change or NO CHANGE\"}}]}}. Review each of the nine files once; determine whether it was updated by comparing against its hash at the start of closeout. After confirmation, execute the original normal termination command as new input, or continue the actual Stop for error/user termination.",
-        pending["reason"].as_str().unwrap_or("job cycle completion"),
+        "Job cycle has not ended. FinalClose has not yet been confirmed.\nCurrent review state: {review_state}\nTermination reason: {}\n{}/doc/ender.md actual contents:\n<project-ender>\n{ender}\n</project-ender>\nCurrent document inventory: {}\nOrganize only this job cycle's actual product changes, check results, FAIL/UNRUN, and remaining work according to each document's role. You must update 02_recent_changes.md with the final results of this job cycle. This closeout authority does not include product source changes, additional checks, delegation, or retries. Do not execute the Ody root ender.md or automatically close out ody_doc/.\nModify documents only using apply_patch on the nine paths above. If you modified or restored ender.md itself, reread its current contents with the following standalone command before confirming:\n{status}\nThen confirm by appending --input-json '<JSON>' to the following standalone command:\n{command}\nJSON format: {{\"summary\":\"Summary of actual product work\",\"documents\":[{{\"path\":\"filename\",\"disposition\":\"updated or unchanged\",\"reason\":\"Actual reason for the change or NO CHANGE\"}}]}}. Review each of the nine files exactly once; updates are checked against the hashes from the start of closeout. After confirmation, execute the original normal termination command as a new input, or continue the actual Stop for error/user termination.",
+        pending["reason"].as_str().unwrap_or("cycle completion"),
         root.project_root,
         inventory(root),
     ) + &format!("\n{request_context}") + &context_delivery::marker(&delivery))
@@ -715,7 +744,7 @@ pub(super) fn prepare(
             && previous["turn"] == turn;
         if already_received && !same_owner {
             // Replaying an old End must not recover the old turn's document authority.
-            return Ok(Some(closeout_context(root, previous)?));
+            return Ok(Some(closeout_context_for_input(root, previous, input)?));
         }
         if !already_received || previous["kind"] != "user" {
             let prompt = input.user_prompt().ok_or("closeout transfer requires an actual user end")?;
@@ -734,7 +763,7 @@ pub(super) fn prepare(
                 continued["trigger"] = json!(std::str::from_utf8(input.raw())?);
             }
             let continued = transfer_pending(root, records, continued, input)?;
-            return Ok(Some(closeout_context(root, &continued)?));
+            return Ok(Some(closeout_context_for_input(root, &continued, input)?));
         }
     }
     if let Some(previous) = &previous
@@ -742,14 +771,14 @@ pub(super) fn prepare(
         && previous["kind"] == "user"
         && kind != "user"
     {
-        return Ok(Some(closeout_context(root, previous)?));
+        return Ok(Some(closeout_context_for_input(root, previous, input)?));
     }
     let stored = read_pending(root, records, input.runtime_session_id(), turn)?;
     let stored = match stored {
         Some(stored) if stored["kind"] != kind => {
             if stored["kind"] == "user" || (stored["kind"] == "failed" && kind == "normal") {
                 // A normal attempt cannot erase an already authorized termination.
-                return Ok(Some(closeout_context(root, &stored)?));
+                return Ok(Some(closeout_context_for_input(root, &stored, input)?));
             }
             None // A new error or actual user end supersedes normal preparation.
         }
@@ -799,7 +828,7 @@ pub(super) fn prepare(
     if completed(root, &pending)? && kind != "user" {
         return Ok(None);
     }
-    Ok(Some(closeout_context(root, &pending)?))
+    Ok(Some(closeout_context_for_input(root, &pending, input)?))
 }
 
 pub(super) fn finish(root: &RootContext<'_>, pending: &Value, review: Value) -> EntryResult<Value> {
@@ -1059,7 +1088,7 @@ pub(super) fn resume_stop(
     let Some(pending) = pending(root, snapshot.records(), input)? else { return Ok(None) };
     if !completed(root, &pending)? {
         return Ok(Some(terminal::StopBoundaryOutcome::new(
-            CodexHookResponse::Block { reason: closeout_context(root, &pending)? },
+            CodexHookResponse::Block { reason: closeout_visible_context(root, &pending)? },
             None,
         )));
     }
