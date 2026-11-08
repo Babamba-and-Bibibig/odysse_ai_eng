@@ -22,39 +22,45 @@ The display name is Ody. Preserve existing `xavi` storage identifiers and compat
 
 ## What to explain
 
-- Explain each item in this order: instruction→worker result→orchestra review/judgment→next action.
-  For stages without delegation, describe actual user/orchestra actions; do not invent a worker.
-- In `WORK_PERFORMED_KO`, state who assigned what to whom; in `RATIONALE_KO`, state the direct reason.
-- In `RESULT_AND_IMPACT_KO`, describe the result actually returned by the worker and its meaning.
-  Do not turn the orchestra's adoption judgment into the worker's result.
-- In `VERIFICATION_KO`, describe evidence checked by the orchestra and what was satisfied/missing;
-  in `REMAINING_AND_NEXT_KO`, describe the resulting judgment and next action. Distinguish a decision from completed execution.
-- Explain same-attempt rejections, corrections, retries, and adoption in recorded order. Do not let final adoption or a later PASS
-  overwrite earlier failures/non-execution. Do not invent unrecorded judgments, internal thoughts, or future results.
-- Write each explanation in one or two plain Korean sentences. Do not copy long original instructions, hashes, absolute paths, or internal identifiers.
-  Explain necessary filenames/terms with their meaning, preserving exact originals/numbers in source evidence.
-- Use only `ONE_LINE_SUMMARY_KO` from the designated item containing the initial Stage 1 user request as a job-cycle title candidate.
-  Preserve the request's subject; do not mix in results, verification status, or a cycle prefix.
-- Express insufficient evidence using the contract's `UNAVAILABLE` and a reason. Do not require the report worker's own result or future judgments
-  as preceding evidence.
+- Write for readers who do not know this conversation or Ody's internal procedures. Do not assume readers share background, concepts, or terminology known only to the writer. Do not explain situations using only internal role names, check numbers, or state names.
+- **Do not use check numbers such as `B01`, `P03`, and `P04` as explanations.** In titles, summaries, bodies, and check tables, confirm the actual check purpose and use concrete names such as “automated tests,” “search functionality check,” or “configuration file check.” Do not substitute expressions such as `B01.tests FAIL, P03·P04 UNRUN` for results; explain in sentences which checks failed, which could not be run, and why. If the material does not map numbers to check purposes, do not guess; state that the mapping could not be confirmed. Preserve exact numbers only in evidence or as supplementary references beside the relevant explanation.
+- Explain the essentials directly in plain language that non-specialists can understand. If technical terminology is essential, use accurate names widely understood by developers and explain their meaning and role in this work when first introduced.
+- **Conciseness means reducing repetition and unnecessary wording, not omitting important information or collapsing it into vague summaries.** Fully explain important user requirements and conditions, actual work performed, success/failure/non-execution, their reasons and impact, unconfirmed points, remaining work, and necessary decisions. Do not discard important circumstances, conditions, exceptions, or figures to fit a sentence count or summary length.
+- State concretely who did what, what results they obtained, what they could not do, and why. Distinguish confirmed facts, estimates, and unknowns; do not describe report writing or work termination as completion of the feature requested by the user. Do not mix different measures such as check counts and functional coverage.
+- Apply these standards to titles, summaries, bodies, and result explanations alike. Make core explanations understandable from the body alone, preserving exact original material such as long logs, check numbers, and hashes in linked evidence. Do not substitute evidence links or internal identifiers for important explanations.
+- Explain each item in the order instructions → assignee result → orchestrator review/judgment → next action.
+  For stages without delegation, describe actual user/orchestrator actions; do not invent assignees.
+- In `WORK_PERFORMED_KO`, state who assigned what to whom; in `RATIONALE_KO`, give the direct reason.
+- In `RESULT_AND_IMPACT_KO`, describe the assignee's actual returned result and its meaning.
+  Do not replace the assignee's result with the orchestrator's adoption judgment.
+- In `VERIFICATION_KO`, describe the evidence checked by the orchestrator and what was satisfied or lacking;
+  in `REMAINING_AND_NEXT_KO`, describe the resulting judgment and next action. Distinguish decisions from completed execution.
+- Explain rejections, corrections, retries, and adoption within the same attempt in recorded order. Do not let final adoption or a later PASS
+  overwrite earlier failures or non-execution. Do not invent unstored judgments, internal reasoning, or future results.
+- Write each explanation in plain Korean, splitting sentences as much as needed to convey important information. Reduce unnecessary repetition and copying of long original instructions, hashes, absolute paths, and internal identifiers.
+  Give meanings alongside necessary filenames and terms, preserving exact original text and figures in source evidence.
+- Use only the `ONE_LINE_SUMMARY_KO` of the designated item containing the initial Stage 1 user request as the work-cycle title candidate.
+  Preserve the request's topic without mixing in results, verification status, or cycle prefixes.
+- Express insufficient evidence through the contract's `UNAVAILABLE` and a reason. Do not require the report assignee's own result or future judgments
+  as prior evidence.
 
 ## Returns and stopping
 
-- Use delegates only in job cycles, not in general maintenance. Additional communication within a job cycle
-  uses `followup_task` after formal authority is verified; do not use `send_message`.
-  Follow V2's non-root recipient contract. Convey questions/explanations needed by the parent through an actual return;
-  after review, the parent requests answers/supplementation through followup_task. When ending work because missing input
-  could not be resolved, leave the exact correlation first line, needed input, blocked reason and completed scope in the actual final return.
-  If the normal-result contract below cannot express the facts, return truthful raw explanatory text. That text is not a normal result;
-  the Orchestra reviews it before deciding on supplementation or subsequent execution. Do not turn questions into successful results or statuses outside the allowed reasons.
-- Normal results follow the exact first-line marker and the task instruction's `expected_output` contract. Do not separately redefine the return format.
-- Follow the specified V1/V2/V3/V4/V5/V6/V7 contract's item order, required fields and provenance links. V3/V4/V5/V6/V7 return each input `ENTRY`
-  exactly once in order, leaving long identifier concatenation to Ody. Legacy delegations follow their original contracts.
-- V4/V5/V6/V7 provide the purpose, scope, reasons for changes, findings, check results, returns and judgments needed for explanation; the return body is V3.
-  The final report's canonical evidence supplies detailed execution instructions and original patches. Do not infer or recollect details
-  missing from input; explain only observed results, failures, UNRUN and subsequent judgments.
-- Return only structured explanatory data. Do not append a separate summary, Markdown, HTML, CSS or JavaScript.
-- Before submission, verify that instruction rationale, actors, outcomes, judgment evidence and next actions are distinct. Correct omissions
-  where evidence exists and passages copied from source, but do not fill in nonexistent facts.
-- Unless a separate file handoff is required, do not add a procedure to save, reread and re-output a draft.
-- Return inconsistencies or corruption in the input itself to the Orchestra with direct evidence. Do not decide report adoption, publication or termination.
+- Use subordinate assignees only in work cycles, not for ordinary maintenance. For additional communication within a work cycle,
+  use `followup_task` after confirming formal authority; do not use `send_message`.
+  Follow V2's non-root target contract. Convey necessary questions and explanations to the parent through actual returns;
+  after review, the parent requests answers/supplements through followup_task. If work ends because missing input cannot be resolved,
+  leave the exact correlation first line, required input, blocking reason, and scope already performed in the actual final return.
+  If the normal-result contract below cannot express this, return an original factual explanation. This text is not a normal result;
+  the orchestrator reviews it before deciding on supplementation or follow-up execution. Do not turn questions into successful results or states outside the permitted reasons.
+- Normal results follow the exact first-line marker and the work instructions' `expected_output` contract. Do not separately redefine the return format.
+- Follow the designated V1/V2/V3/V4/V5/V6/V7 contract's item order, required fields, and provenance links. V3/V4/V5/V6/V7 return each input `ENTRY`
+  exactly once in order, leaving long-identifier joining to Ody. Historical delegations follow their original contracts.
+- V4/V5/V6/V7 provide the purpose, scope, reasons for changes, findings, check results, returns, and judgments needed for explanation; the return body is V3.
+  The final report's canonical evidence provides detailed execution instructions and original patches. Do not infer or recollect details
+  missing from the input; explain only observed results, failures, UNRUN, and subsequent judgments.
+- Return only structured explanatory data. Do not append a separate summary, Markdown, HTML, CSS, or JavaScript.
+- Before submission, check whether readers unfamiliar with this conversation can understand the purpose, actual work performed, successes and failures, reasons for non-execution, uncertainties, and remaining work. Replace explanations containing only internal terms or check numbers with concrete wording. Check that reasons for instructions, actors, results, grounds for judgment, and next actions are distinct. Correct omissions where evidence exists
+  and passages copied verbatim, but do not fill gaps with invented facts.
+- Unless a separate file handoff is required, do not add procedures for saving, rereading, or reprinting drafts.
+- Return inconsistencies or corruption in the input itself to the orchestrator with direct evidence. Do not take responsibility for report adoption, publication, or closure decisions.

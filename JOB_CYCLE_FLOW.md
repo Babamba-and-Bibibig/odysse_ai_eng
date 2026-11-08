@@ -287,65 +287,66 @@ Initial instruction registration, review, execution, and return receipt for Stag
 
 ### 3.8 Stage 8 — Focused Testing
 
-- **Initial instruction:** Provide the test starter, exact approved check commands, expected results, required items, and stop conditions.
-  Instruct the worker to return execution results without modifying product code, test code, or fixtures. Check scope follows §7.
-- Apply [the new verification code principles in 05](ody_doc/05_read_before_path_that.md#fresh-verification) to new corrections.
-  The orchestrator arranges preparation of verification code within the approved implementation/correction scope and checks actual readiness before Test delegation.
-  For checks requiring Ody evidence, declare all necessary preparation, raw-output, and final baseline/index files before dispatch in the formal work-input JSON's top-level `verification_evidence_files`,
-  and compare them with the effective list in the actual cautions.
-  Prose paths or `verification_evidence_directory` alone do not grant file permissions. Retain free-form input for cycles that have not selected v2.
-  Read explicitly declared individual existing-evidence files with `cat`, `wc`, and `shasum`, processing them through stdin if necessary.
-  Do not expand an individual-file declaration into permission to read an entire evidence directory or Python file arguments.
-- In v2 instructions, specify preparation artifacts, responsible role/stage, completion evidence, and host conditions. Product preparation is performed by the approved Implementation/Correction stage or an explicitly reviewed complete check adapter. Do not instruct the Test worker to perform mkdir/redirect/Add File or preparation outside the runner. Preparation-only exit 0 is not a quality PASS; return missing preparation as UNRUN. Check `dispatch_preflight` and `definition_locked_by` from `verification prepare`; do not interpret successful diagnosis as execution permission. Handle definition changes after delegation Pre as permitted narrow revisions within the current Stage under §3.11. If changes to objectives or acceptance criteria, or product work belonging to an earlier Stage, are needed, report them as unperformed requirements; new work requires separate planning and approval after an actual user Start.
-- Before preparing or selecting checks, the root applies [per-check host conditions and user exclusions](skills/ody_skills/references/verification-selection.md#host-conditions-and-explicit-exclusions). Link actual commands, preparation, and permitted scope to the instruction, and use the injected `run_argv` for managed v2 execution. `environment_sensitive` is a condition for reusing PASS, not host permission. Do not create new wrappers for simple checks or expand the approved scope on preparation grounds.
-- **Only when approved checks include browser verification**, the preparation, review, correction, and execution workers read [the browser verification details](skills/ody_skills/references/browser-verification.md) before execution. That document owns the driver and invocation method, actual pages, key input, focus, screenshots, and connection cleanup. Link the actual URL, verification session, approved semantic conditions, and observational evidence; this reference does not create authority for new checks, product modifications, or installation.
-- Even when executions are batched, the requirements to stop at the first actual required failure, conduct required live review, return results by item, and preserve original evidence remain unchanged. For checks requiring review input, use a native session with stdin open and the necessary TTY; treat EOF before/during the wait as absent input and carry it into the ongoing/follow-up review wait. Do not turn absent input into PASS or add expiration limits to waits for execution authority, approval, or review. Close raw capture only after the actual process has terminated and output consumption is complete.
-- **Return review:** Check execution commands, exit codes, diagnostic output, semantic results, and `PASS/FAIL/UNRUN` for each required item.
-  Use Ody's designated typed matrix, and compare planned and returned items for omissions, arbitrary additions, and duplicates.
-  Do not create a failure solely from warning or diagnostic output of a command with exit code 0; assess actual result mismatches separately.
-- Accept all required items passing, or `RequiredSetSatisfied` verified to satisfy currently applicable items and exact user exclusions, through the existing `AcceptedForReport`. A valid FAIL/UNRUN with actual approval and a Stage 8 return/check matrix may enter Stage 9 reporting through `AcceptedIncompleteForReport` after review of the original text, reasons for non-execution, and remaining work. Do not bypass unreviewed input, actual execution/permission waits, or uncertain effects, or synthesize UNRUN from absent material or format errors. Completion of reporting, final delivery, and formal termination is separate from product check results; exclusions remain unverified.
-- If an unexpected nonzero exit of an approved **required verification command**, or an actual mismatch in required behavior, quality, or required evidence,
-  is confirmed, stop the remaining checks and return them as `UNRUN`. Assess the expected failure of a negative check specified in the plan
-  according to that check's contract.
-- Preserve original text and corrections for errors in auxiliary material retrieval, readers, comparison explanations, or record writing. Such an error alone must not terminate
-  a verification process that is running normally or waiting for review. Check actual formats and values to correct the auxiliary processing,
-  and do not permit checkpoint PASS or the next request before required review finishes. If required evidence still cannot be obtained after correction,
-  return the item's failure/non-execution and reason. Do not treat product, test, or fixture modifications,
-  or rerunning an already failed required check in the same attempt, as auxiliary-processing corrections.
-- In the initial delegation's check list, distinguish required commands and semantic decisions from auxiliary processing, and provide the actual producer's storage format
-  and comparison targets. Assess full input identity, state-dependent candidate differences, result bodies, and stored IDs separately;
-  do not submit an actually false comparison as evidence of equality.
-  Accept valid expressions such as `clone && cd` and sequential commands on separate lines while checking the actual required order.
-  Do not arbitrarily make a line break or one specific string a product semantic condition.
-- For new verification records that existing free-form/v1 workers will save through patches, the root preregisters relative filenames (for example, `execution/terminal.txt`)
+- **Initial instructions:** Provide the test starter, the exact approved check commands, expected results, required items, and stop conditions.
+  Instruct the assignee to return execution results without changing product code, test code, or fixtures. Follow §7 for the check scope.
+- Apply [05's fresh verification code principles](ody_doc/05_read_before_path_that.md#fresh-verification) to new changes.
+  The orchestrator must have verification code prepared within the approved implementation/correction scope and confirm its actual readiness before delegating to Test.
+  For checks requiring Ody evidence, declare all files needed for preparation, raw output, and the final baseline/index in the top-level `verification_evidence_files` of the formal work-input JSON before dispatch,
+  and compare them against the effective list in the actual cautions.
+  Prose paths or `verification_evidence_directory` alone do not grant file permissions. Retain free-form input in cycles that have not selected v2.
+  Read existing evidence from the explicitly listed individual files using `cat`, `wc`, or `shasum`, and process it through stdin if needed.
+  Do not expand individual file declarations into permission to read entire evidence directories or Python file arguments.
+- v2 instructions must specify preparation artifacts, responsible roles/stages, evidence of completion, and host conditions. Product preparation must be performed in an approved Implementation/Correction stage or by an explicitly reviewed, complete check adapter. Do not instruct Test assignees to perform mkdir/redirect/Add File or prep outside the runner. An exit 0 from preparation alone is not a quality PASS; return missing preparation as UNRUN. Check `dispatch_preflight` and `definition_locked_by` in `verification prepare`, and do not interpret successful diagnostics as authorization to execute. Definition changes after delegated Pre must be handled as narrow revisions permitted within the current stage under §3.11. If changes to goals or acceptance conditions, or product work belonging to an earlier stage, are required, report them as unmet requirements; new work requires separate planning and approval after an actual user Start.
+- Before preparing or selecting checks, root must apply [per-check host conditions and user exclusions](skills/ody_skills/references/verification-selection.md#host-conditions-and-explicit-exclusions). Connect the actual commands, preparation, and permitted scope to the instructions, and use the injected `run_argv` for managed v2 execution. `environment_sensitive` is a PASS reuse condition, not host permission. Do not create a new wrapper for a simple check or expand the approved scope on the grounds of preparation.
+- **Only when approved checks include browser verification**, those responsible for preparation, review, correction, and execution must read the [browser verification details](skills/ody_skills/references/browser-verification.md) before execution. That document owns the driver, invocation method, actual pages, keystrokes, focus, screenshots, and connection cleanup. Connect the actual URL, verification session, approved semantic conditions, and observed evidence. This reference does not grant permission for new checks, product changes, or installation.
+- New definition3 definitions must explicitly state actual success prerequisites using `requires_success`, with an empty list for independent items. Do not confuse execution order with success dependencies. Even when executions are grouped, stopping on dependent-resource failure, required live review, per-item returns, and preservation of raw evidence remain unchanged. Checks requiring review input must use a native session with stdin open and a TTY where needed. Treat EOF before or during a wait as absent input, and carry that state into ongoing and subsequent review waits. Do not turn absent input into PASS or add expiration limits to waits for execution authorization, approval, or review input. Close raw capture only after the actual process has terminated and its output has been fully consumed.
+- **Return review:** Check the executed commands, exit codes, diagnostic output, semantic results, and `PASS/FAIL/UNRUN` for every required item.
+  Use Ody's specified typed matrix, and compare the plan with returned items for omissions, arbitrary additions, and duplicates.
+  Do not declare failure solely because a command with exit code 0 produced warnings or diagnostic output; assess actual result mismatches separately.
+- Adopt an all-required-items PASS result, or `RequiredSetSatisfied` with verified satisfaction of currently applicable items and exact user exclusions, using the existing `AcceptedForReport`. A valid FAIL/UNRUN with actual approval and a Stage8 return/check matrix may enter Stage9 reporting through `AcceptedIncompleteForReport` after review of the original text, reasons for non-execution, and remaining work. Do not bypass unreviewed input, actual execution/permission waits, or unknown effects, and do not synthesize UNRUN from missing material or format errors. Completion of reporting, final delivery, and formal closure is separate from product check results; exclusions remain unverified.
+- Preserve a FAIL when an approved **required verification command** has an unexpected nonzero exit, or an actual mismatch in required behavior, quality, or mandatory evidence is confirmed.
+  With definition3, after confirming termination and input preservation, continue independent selected checks and mark only checks blocked by actual success prerequisites or unavailable preparation as UNRUN. Historical definition1/2 retain their original stop-on-first-failure behavior. Judge expected failures in planned negative checks
+  according to those checks' contracts.
+- Preserve the original errors and corrections from supplementary material lookups, readers, comparison explanations, and record writing. Do not terminate a verification process that is running normally
+  or waiting for review solely because of such errors. Correct supplementary processing by checking the actual format and values,
+  and do not allow checkpoint PASS or the next request before required review is complete. If mandatory evidence remains unavailable after correction,
+  return failure/non-execution and the reason for that item. Do not treat changes to product code, tests, or fixtures,
+  or rerunning an already failed required check in the same attempt, as corrections to supplementary processing.
+- In the initial delegation's check list, distinguish required commands and semantic judgments from supplementary processing, and provide the actual producer's storage format
+  and comparison targets. Assess whole-input identity, state-dependent candidate differences, result bodies, and stored IDs separately;
+  do not submit a comparison that is actually false as evidence of identity.
+  Accept valid representations such as `clone && cd` and sequential commands on separate lines while checking the actual required order.
+  Do not arbitrarily make a line break or one particular string a product semantic condition.
+- For new verification records that existing free-form/v1 assignees will save by patch, root must preregister relative filenames (for example, `execution/terminal.txt`)
   in the formal work-input JSON's `verification_evidence_files` array. Ody derives the evidence directory for the current cycle and attempt
-  and includes it in the initial instruction. Only the current Stage 8 worker may add registered new files; modifying, deleting, or moving existing files,
-  accessing other attempts, or using product paths is not permitted. Preserve corrections as new files too, and do not use the worker's scope.json
-  as approval authority. The root checks necessary outputs and missing registrations together during initial-instruction review.
-- Report valid FAIL/UNRUN through `AcceptedIncompleteForReport → Stage 9`, and PASS/RequiredSetSatisfied through `AcceptedForReport → Stage 9`, preserving the original results. New input's `change-required` may also be reported while retaining the original text and unperformed requirements. Do not perform product code, test, or fixture modifications or earlier-stage work on their behalf at Stage 8. Record changes to objectives or acceptance criteria and late product-correction requests in the current report; new work requires separate planning and approval after an actual user Start. Do not return 8→7/2.
-- Distinguish execution preparation and explanatory supplementation possible within the current verification role from new checks. After reviewing an actual return, handle explanations through formal followup, and new execution through `RetryTest → new Stage 8 attempt` with a concrete reason. Narrow command/preparation changes and explicit exclusions follow the same-stage revision contract in §3.11. Do not turn an incorrect matrix into reporting success; ask the current role to supplement its return. Preserve the original FAIL/UNRUN, seal, and reservation with uncertain effects; do not restart the same reservation or overwrite a same-attempt FAIL with PASS. Use definition version2's `argument_bindings` for per-attempt output locations.
-- Preserve historical 8→7 transitions, memory, and original failure text for reading/replay. Do not perform new backward-stage transitions, or save memory or redelegate for such transitions.
-- If the required matrix is absent or malformed, request formal supplementation of the current worker's return; if actual rechecking is necessary, handle it as a reviewed new attempt. Do not infer PASS or grounds for product modifications from this.
-  If all required items PASS, do not choose unnecessary rechecks.
-- Do not overwrite an existing FAIL with PASS through a follow-up return in the same attempt. Preserve earlier implementation, failure, and non-execution records.
+  and includes it in the initial instructions. Only the current Stage8 assignee may add registered new files; modifying, deleting, or moving existing files,
+  accessing other attempts, or using product paths is not permitted. Preserve corrections as new files as well, and do not use the assignee's scope.json
+  as approval authority. During initial-instruction review, root must check both required outputs and missing registrations.
+- Report valid FAIL/UNRUN through `AcceptedIncompleteForReport → Stage 9`, and PASS/RequiredSetSatisfied through `AcceptedForReport → Stage 9`, preserving the original results. New input marked `change-required` may also be reported while retaining its original text and unmet requirements. Do not perform product-code, test, or fixture changes, or work belonging to earlier stages, on their behalf in Stage8. Record changes to goals or acceptance conditions and late product-change requests in the current report; new work requires separate planning and approval after an actual user Start. Do not return from 8→7/2.
+- Distinguish execution preparation and explanatory supplements possible within the current verification role from new checks. After reviewing the actual return, handle explanations through a formal followup and new execution through `RetryTest → new Stage 8 attempt` with a concrete reason. Narrow command/preparation changes and explicit exclusions follow §3.11's same-stage revision contract. Do not turn an invalid matrix into reporting success; request a supplemental return from the current role. Preserve the original FAIL/UNRUN, seal, and reservations with unknown effects; do not restart the same reservation or overwrite a FAIL with PASS in the same attempt. Use definition version2's `argument_bindings` for per-attempt output locations.
+- Preserve historical 8→7 transitions, memories, and original failures for reading/replay. Do not perform new backward-stage transitions or save memories/redelegate for such transitions.
+- If a required matrix is missing or malformed, request a formal supplemental return from the current assignee; if actual rechecking is necessary, handle it as a reviewed new attempt. Do not infer PASS or grounds for product changes from this.
+  Do not select unnecessary rechecks when all required items are PASS.
+- Do not overwrite an existing FAIL with PASS through a subsequent return in the same attempt. Preserve earlier implementation, failure, and non-execution records.
 
 <a id="stage-9"></a>
 
 ### 3.9 Stage 9 — Evidence-Based Reporting
 
-- **Initial instruction:** Provide the report starter and Ody-prepared Stage 1–8 input files and return contract.
-  Do not make the worker require its own result as prior evidence or recollect original evidence.
-- **Worker scope:** Explain the actual instruction→worker result→orchestrator decision→next action in evidence order, in plain Korean.
-  Do not invent workers for Stages before delegation. Do not assign product modifications, new checks, publication, or Stage 10 termination.
-- The report worker returns explanatory data under the designated V1/V2/V3/V4/V5/V6/V7 contract. V4/V5/V6/V7 bodies use the V3 ENTRY format. New delegations follow the currently provided contract;
-  stored historical delegations follow their own contracts. Do not reassign Ody's structured processing, such as joining long identifiers, to the AI.
-- **Return review:** Check not only format and provenance, but also whether the instruction's rationale, actual results, decision evidence, and next actions are understandable.
-  The full decisions for each attempt, including earlier rejections, corrections, retries, failures, and UNRUN, must not be obscured by the final acceptance.
-- After acceptance, the orchestrator follows current guidance to prepare publication material with `report-close`
-  and check publication/storage results with `stage9-close`. Distinguish the explanatory return, publication preparation, and actual publication completion.
-- Ody links the sessions and cycles of the project authenticated by Project History and publishes an immutable
-  `report.json` based on Stage 1–8 evidence. Do not include Stage 9's own processing, Stage 10, or server operational state in the development report.
-- Do not turn publication failure into Stage 1–8 development failure. Assess necessary corrections and retries using the actual failure and currently permitted state.
+- **Initial instructions:** Provide the report starter and the Stage 1–8 input files and return contract prepared by Ody.
+  Do not require the assignee's own result as prior evidence or have the assignee recollect original evidence.
+- **Assigned scope:** Explain the actual instructions → assignee result → orchestrator judgment → next action in evidence order, in plain Korean.
+  Do not invent assignees for stages before delegation. Do not assign product changes, new checks, publication, or Stage 10 closure.
+- The report assignee returns explanatory data under the specified V1/V2/V3/V4/V5/V6/V7 contract. V4/V5/V6/V7 bodies use the V3 ENTRY format. New delegations follow the currently provided contract;
+  stored historical delegations follow the contract used for that delegation. Do not reassign Ody's structured processing, such as joining long identifiers, to AI.
+- **Return review:** Check not only format and provenance but also whether the reasons for instructions, actual results, grounds for judgment, and next actions are understandable.
+  The full judgment for each attempt, including earlier rejections, corrections, retries, failures, and UNRUN, must not be obscured by the final adoption.
+- Confirm that requirements for plain explanations and preservation of important information reached the report assignee's actual generation instructions. Review the return for explanations containing only check numbers, omitted important conditions or reasons, unsupported claims of 'no changes,' and descriptions of report closure as product completion. Request only the unmet content through the existing formal followup supplementation process. Do not guess the meanings of unfamiliar check names or causes; preserve the original return, structured fields, and provenance. The Report starter owns detailed writing criteria.
+- After adoption, the orchestrator follows the current guidance to prepare publication material using `report-close`,
+  and verifies publication/storage results using `stage9-close`. Distinguish the explanatory return, publication preparation, and actual publication completion.
+- Ody connects the sessions and cycles of the project authenticated by Project History and publishes an immutable `report.json`
+  based on Stage 1–8 evidence. Do not include Stage 9's own processing, Stage 10, or server operational status in the development report.
+- Do not turn publication failure into development failure in Stage 1–8. Determine necessary corrections and retries from the actual failure and currently permitted state.
 
 <a id="partial-report"></a>
 
@@ -720,18 +721,19 @@ from new features, concepts, or design expansion. For detailed criteria, follow 
 
 ## 7. Preventing Test-Time, Token, and Code Bloat
 
-- At Stage 4, define necessary direct checks and expansion conditions, and convey them exactly in the Stage 8 instruction.
-  Prioritize narrow, focused checks; do not treat count itself as proof of sufficiency or automatically chain different check types.
-- The current test role's default work is the approved minimal focused check. When reduced to one check, finish as soon as it passes.
-  If multiple required checks are already approved, follow that list and its stop conditions. Approval for additional checks follows starter.md.
-- Do not arbitrarily add tests, fixtures, or harnesses, or eliminate check failures through unapproved product modifications.
-  After the first meaningful failure, leave remaining checks UNRUN and return correction/recheck decisions to the orchestrator.
-- **Do not create, expand, select, propose, or execute lengthy integration/E2E or production-simulation checks that configure multiple Stages together with hook installation,
-  approval, publication, servers, final termination, unbinding, and similar operations. This includes existing lengthy checks.**
-  Using a single command or `--exact` does not make a check minimal. The user directly performs production verification of the full actual workflow.
-- Do not prepend synthetic tasks, preliminary probes, separate Codex executions, or disposable-repository verification to an actual task.
-  If a single short check of a direct contract cannot verify it, explain the unverified scope; do not create large substitute fixtures.
-- The verification scope for Ody document work follows [the document-checking guidelines](skills/ody-maintenance-docs/references/document-system.md#문서-확인).
+- Define the required direct checks and expansion conditions in Stage 4, and convey them exactly in the Stage 8 instructions.
+  Prioritize narrow, focused checks. Do not treat the number of checks itself as evidence of sufficiency or automatically chain different check types.
+- The current test role's default task is the approved minimum focused check. If the task has been reduced to one check, stop as soon as it passes.
+  If multiple required checks have already been approved, follow that list and its stop conditions. Follow starter.md for approval of additional checks.
+- Do not arbitrarily add tests, fixtures, or harnesses, or eliminate check failures through unapproved product changes.
+  Under new definition3, preserve actual failures while completing independent selected checks, leaving only checks blocked by success dependencies or unavailable preparation as UNRUN. Continue to protect against shared-input changes, unknown effects, and current permission/withdrawal conditions; read historical definition1/2 as stop-on-first-failure contracts. The orchestrator decides on corrections and rechecks after the actual return. If independent checks remain executable, do not seal early by using result to query progress.
+- **Do not newly create, expand, select, propose, or execute lengthy integration/E2E or realistic-simulation checks that configure multiple stages, hooks, installation, approval, publication, servers, final closure, disconnection, and similar operations together.
+  This includes existing lengthy checks.**
+  A check does not become minimal merely because it uses one command or `--exact`. The user performs real-world verification of the entire actual flow directly.
+- Do not prepend synthetic tasks, preliminary probes, a separate Codex, or disposable-repository verification to the actual task.
+  If one short check of a direct contract cannot establish the behavior, explain the unverified scope rather than creating a large substitute fixture.
+- Write verification code for new changes from the current design and acceptance conditions. Repeat a passed check for the same change only when there is a relevant change, failure, or concrete unverified boundary. After confirming their role, clean up code no longer on execution paths, superseded duplicates, and one-off measurement checks whose results remain in history. Confirm and retain checks responsible for current regression prevention or historical-format compatibility. An old filename alone is not grounds for deletion.
+- Follow the [document verification guidance](skills/ody-maintenance-docs/references/document-system.md#문서-확인) for the verification scope of Ody documentation work.
 
 <a id="cycle-flow-8"></a>
 

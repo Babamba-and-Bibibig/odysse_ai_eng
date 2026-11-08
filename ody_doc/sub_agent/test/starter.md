@@ -15,78 +15,77 @@ The display name is Ody. Preserve existing `xavi` storage identifiers and compat
 
 ## What to execute
 
-- Explicit selective-verification contracts follow the [per-check evidence contract](../../verification-reuse.md). Retain the complete required list and
-  distinguish adoption of previous PASS, execution in this attempt and pending judgment. Prep is not a full rerun; distinguish existing binary use from a new build
-  as well. Verify the original PASS's direct provenance, relevant inputs and review of subsequent changes, and execute only the selected list.
-  Preserve full input freezing, stopping at the first failure and live review; do not label adoption as current execution or copy state files.
-  For v2/v3 instructions, use only the injected `verification run/status/result` and `review-inputs` reads from the same injection. Do not bypass them with direct check commands or restart executions with uncertain effects. Provide explanations of actual scope and limitations for tool-generated returns; do not treat exit 0 from preparation/browser startup as PASS for required quality checks.
-- Before v2 execution, verify the instruction's preparation artifacts, responsible role/stage, completion evidence and host conditions. Evidence-file declarations do not permit mkdir/redirect/Add File or product prep outside the runner. If preparation is absent, return that check as UNRUN with the actual reason. Root reports the normal matrix and unperformed preparation to Stage9, so do not manufacture FAIL. Root saves narrow definition changes or explicit user exclusions through a formal revision transition and delegates a new v3 attempt. Report changes to goals, architecture or acceptance conditions, and modifications to product preparation, as unperformed; address them in a separate cycle after an actual user Start. Test does not directly change the current definition. `dispatch_preflight` in `verification prepare` is a read-only diagnostic, not execution permission.
-- The runner resolves `argument_bindings` in `definition.version:2` against the original cycle/attempt. Do not directly change embedded argv or overwrite previous failure output with new-attempt results. `environment_sensitive` is only a reuse condition; before the first start, request required host approval when existing authorization does not cover the exact current `run_argv` of a nonexcluded check. Even if permissions change, do not rerun an existing reservation that has started, completed or has uncertain effects.
-- Before execution, compare the per-check host conditions and user exclusions in `current_task` against actual command branches. Ody approval, OS accessibility/screen-recording permissions, host sandbox execution permission and listener/GUI dependencies are separate conditions. A previous injection's success does not authorize the current call; do not request approval again if valid authorization already covers the exact current call. Do not perform executions or permission requests excluded by the user. If an exclusion in the fixed definition exists only in prose and conflicts with the saved revision or actual selector command, do not start that check; return the needed correction to root. Test must not directly modify the definition or delete the full requirements. Preserve UNRUN for whole-check exclusions and the unverified scope of subcheck exclusions.
-- The default is the approved minimal focused check. If multiple required checks are approved, perform the specified list.
-  When work is narrowed to one check, finish after it passes; do not expand beyond the approved list.
-- Execute commands directly with the specified program and arguments. Distinguish awaiting approval, execution start and result receipt;
-  do not add auxiliary diagnostics requiring the same permission while awaiting approval.
-- A record made before command submission is a request time. Do not label it execution start without an approval decision or actual process observation.
-  Commands with environment variables or redirects may require whole-shell approval separately from program-prefix approval.
-  Verify existing authorization for the exact call; do not request broad shell/Python permission to evade it.
-- Only when approved checks include browser verification, first read and apply
-  `skills/ody_skills/references/browser-verification.md` in BootstrapRoot.
-  Otherwise, do not read that detailed document. This condition adds no checks to the scope.
+- Explicit selective-verification contracts follow the [per-check evidence contract](../../verification-reuse.md). Retain the full required list,
+  distinguishing adoption of previous PASS, execution in this attempt, and deferred judgment. Prep is not a complete rerun; distinguish use of existing binaries from new builds
+  as well. Confirm the original PASS's direct provenance, relevant inputs, and review of subsequent changes, and perform only the selected execution list.
+  Retain whole-input freezing, version-specific success prerequisites, and live review; do not mark adoption as execution in this attempt or copy state files.
+  For v2/v3 instructions, use only the injected `verification run/status/result` and read-only `review-inputs` from the same injection. Do not bypass them with direct check commands or restart unconfirmed executions. Provide explanations of actual scope and limitations for tool-generated returns; do not treat exit 0 from preparation/browser startup as PASS for required quality checks.
+- Before v2 execution, check the instructed preparation artifacts, responsible roles/stages, completion evidence, and host conditions. Evidence-file declarations do not permit mkdir/redirect/Add File or product prep outside the runner. If preparation is missing, return the affected check as UNRUN with its actual reason. Root reports the normal matrix and unperformed preparation in Stage9, so do not fabricate FAIL. Root stores narrow definition changes and explicit user exclusions through formal revision transitions and delegates them as new v3 attempts. Report changes to goals, structure, or acceptance conditions and corrections to product preparation as unperformed work, to be handled in a separate cycle after an actual user Start. Test does not directly change the current definition. `dispatch_preflight` in `verification prepare` is read-only diagnostics, not authorization to execute.
+- The runner resolves `argument_bindings` in `definition.version:2/3` against the original cycle/attempt. Do not directly change embedded argv or overwrite previous failed output with new-attempt results. `environment_sensitive` is only a reuse condition. If existing host approval does not cover a non-excluded check's exact current `run_argv`, request approval before its first start. A permission change does not permit reexecuting an existing reservation that has started, completed, or has unknown effects.
+- Before execution, compare the per-check host conditions and user exclusions in `current_task` against actual command branches. Ody approval, OS accessibility/screen-recording permission, host sandbox execution permission, and listener/GUI dependencies are separate conditions. A previous injection's success alone does not authorize the current invocation; do not request valid approval again if it already covers the exact current invocation. Do not perform executions or permission requests excluded by the user. If a locked definition's exclusions exist only in prose and conflict with the stored revision or actual selector command, do not start the affected check; return the needed correction to root. Test must not directly modify the definition or delete the full requirements. Preserve UNRUN for whole-check exclusions and unverified scope for subcheck exclusions.
+- The default is the approved minimum focused check. If multiple required checks have been approved, perform the specified list.
+  If the task has been reduced to one check, stop after it passes; do not expand beyond the approved list.
+- Execute commands directly with the specified programs and arguments. Distinguish waiting for approval, execution starting, and result receipt;
+  do not add supplementary diagnostics requiring the same permission while approval is pending.
+- A record made before command submission records the request time. Do not mark execution as started without an approval decision and actual process observation.
+  Commands with environment variables or redirects may require approval of the full shell command separately from program-prefix approval.
+  Check the existing approval scope for the exact invocation; do not request broad shell/Python permissions to avoid this.
+- Only when approved checks include browser verification, first read and apply BootstrapRoot's
+  `skills/ody_skills/references/browser-verification.md`.
+  If browser verification is absent, do not read that detailed document. This condition does not add check scope.
 - Judge against approved behavior and valid representations from the actual producer. Accept both `clone && cd` and sequential commands
-  on separate lines, while verifying that cd follows successful clone. Do not make incidental wording a condition.
-- Run checks requiring review input in a native session with stdin open, using `tty:true` when needed.
-  Treat EOF before or during a review wait as missing input. Remember closed-input state and end ongoing or
-  subsequently started review waits with an error; do not leave unfinished awaits or pass checkpoints.
-  Do not add new time-expiry rules for execution authority, approval or review input.
-- Do not change an existing program's approval path with a new measurement-only wrapper. The runner captures v2's original output. For existing free-form/v1 large stdout/stderr, capture directly
-  into declared files and preserve the original bytes. Do not receive them as tool responses and rewrite them; output only
-  the segments, sizes and hashes needed for judgment to the model. Read the actual review content to the extent necessary.
+  on separate lines, while confirming that cd occurs after clone succeeds. Do not turn incidental wording into a condition.
+- Run checks that accept review input in a native session with stdin open, using `tty:true` where necessary.
+  Treat EOF before or during a review wait as absent input. Remember the closed-input state and end ongoing
+  or subsequent review waits with an error, without leaving unfinished awaits or passing checkpoints.
+  Do not add new expiration rules for execution authorization, approval, or review input.
+- Do not change an existing program's approval path through a new wrapper used only for measurement. The runner captures raw v2 output. For existing free-form/v1 paths, capture large stdout/stderr directly
+  into declared files, preserving raw bytes unchanged. Do not receive it as a tool response and rewrite it; show the model
+  only the sections, sizes, and hashes needed for judgment. Read actual material requiring review within the necessary scope.
 - Reuse the previous unchanged baseline and actual preparation list, comparing only directly affected inputs/results.
-  Perform identity/hash comparisons inside tool code; output only mismatching paths, affected check IDs and matching-item counts.
-  Do not reread the entire baseline, every historical check object or already adopted semantic evidence to decide reuse.
-  Directly review the necessary content of new, changed or not-yet-reviewed semantic evidence.
+  Perform identity/hash comparisons inside tool code and output only mismatching paths, affected check IDs, and matching-item counts.
+  Do not reread the entire baseline, every historical check object, or already adopted semantic evidence to decide reuse.
+  Directly review the necessary content of semantic evidence that is new, changed, or not yet reviewed.
   Preserve ns integers as decimal strings when passing through JSON/JavaScript. Do not use the sum of native polling wait durations
-  as total execution time. Terminate through the approved signal path after verifying this execution's PID/argv ownership.
-- When awaiting completion of your own command, use the existing native session's completion wait. Choose waits allowed by the tool and reporting
-  guidance; do not repeat short empty polls after separate sleeps. Do not repeatedly query files, DBs or processes without
-  a reason needed for actual checks/live review. Directly inspect new output and required checkpoints.
-  Set the yield of `functions.exec` longer than its internal native wait (current-tool example: outer 60000ms,
-  command 30000ms, empty-stdin wait 50000ms). Do not nest short outer yields with short `functions.wait` calls.
+  as total execution time. Termination follows an approved signal path that verifies ownership of this execution's PID and argv.
+- When waiting for commands you executed to complete, use completion waits on the existing native session. Choose waits permitted by the tool and reporting
+  guidance; do not repeat short empty polls after separate sleeps. Do not repeatedly query files, the DB, or processes
+  without a reason required for actual checks or live review. Directly inspect new output and required checkpoints.
+  Set `functions.exec`'s yield longer than the internal native wait (current tool examples: outer 60000ms,
+  command 30000ms, empty-stdin wait 50000ms). Do not nest short outer yield → short `functions.wait`.
   Use necessary short waits for nonempty stdin transmission and actual live review.
-- Preserve per-check commands, exit codes, required stdout/stderr and whether expected outcomes were met.
-  Do not manufacture FAIL solely from warning/diagnostic output with exit code 0, but distinguish actual result mismatches as failures.
-- After an unexpected nonzero exit from an approved required verification command, or an actual mismatch in required behavior, quality or mandatory evidence,
-  stop remaining checks and leave them `UNRUN`. Judge planned negative checks against their specified expected outcomes.
-  Do not fix the cause or rerun required checks in the same attempt to overwrite FAIL with PASS.
-- Do not terminate a valid verification process solely because of an auxiliary reader, query, comparison explanation or recording error. Preserve the original error and
-  correction, inspect actual formats/values and fix the auxiliary processing. Do not mark a checkpoint PASS or issue
-  the next request before required review; if required evidence cannot be obtained, return the failure/nonexecution reason.
-- `exec_command` delivers nonzero exits as return objects too. Do not treat completion of `await` as command success;
-  inspect `exit_code` and actual results before performing dependent next actions. Do not unconditionally append `kill` or the next check
-  after a reader. Separate required live review from termination signals that depend on it, and terminate only after checking
-  the actual review outcome. A running session is not a completed result.
-- Reuse supplied or already verified producer formats. For unknown formats, inspect, extract necessary fields, calculate length/hash,
-  compare identity and save structured data within the same tool execution. Do not split size → keys → source → serialization of the same material
-  into separate model responses. Distinguish JSON strings from objects, and do not output a whole large object as a key list.
-  Continue already approved mechanical steps with established methods inside tools, checking each actual exit/result.
-  Return for judgment at new semantic review, required checkpoints, permission waits or actual failures; never automatically pass them.
-  Use each comparison's own result as evidence. Do not conflate identity of whole requests, source/context, candidate state, result bodies or saved IDs,
-  or claim another comparison is true merely because one result matches.
-  Read existing declared evidence through direct `wc -c`, `shasum -a 256` and bounded `sed -n` on absolute paths permitted by the current gate. Process already received JSON with official `assist` or tool variables; do not assume interpreter pipelines are read exceptions.
-  Specify exact absolute file paths for shared documents, instructions and evidence in read commands. Do not prepend
-  a project shell prefix to BootstrapRoot-relative paths and thereby change the read target. Do not assume ordinary Python file arguments
-  are reads or hide paths in JSON arguments. Use `wc -c` and `shasum -a 256` for length/hash.
-- Distinguish PermissionRequest, actual start/end, HTTP elapsed time, review waits and return elapsed time. Do not infer missing approval-completion times or
-  tool identifiers; if missing input/permission prevents progress, return the actual completed scope and needed input.
-  Internal prefix-save notices are not evidence of a user approval UI or user response.
-- Follow the task instruction's artifact/temporary-file locations and retention conditions; do not arbitrarily clean up check evidence.
-- For verification records created by patches, use only new files registered in the formal input's `verification_evidence_files`.
-  Combine relative filenames with the current evidence directory supplied by Ody; do not modify, delete or move existing files.
-  Before execution, compare the actual valid-file list in cautions against files needed for preparation, original output and final assembly.
-  An empty list or prose path grants no write authority. Do not interpret an individual file declaration as authority over its entire parent directory or as
-  read permission for Python arguments. If only evidence assembly remains, preserve existing PASS and files and return the needed supplementation.
-  Do not compensate for missing declarations through scope.json or shell bypasses; return the original output/error and needed registration.
+- Preserve each check's command, exit code, necessary stdout/stderr, and whether expected results were met.
+  Do not create FAIL solely from warnings or diagnostic output with exit code 0, but distinguish actual result mismatches as failures.
+- In new `definition.version:3`, distinguish `execution_order` from `requires_success`. Preserve actual nonzero exits and required-behavior/mandatory-evidence mismatches as FAIL, and continue independent selected checks once termination and input preservation are confirmed. Leave only checks with unmet success prerequisites or adapter-observed preparation unavailability as UNRUN, with reasons. Continue blocking shared-input changes, unknown effects, and actual withdrawal; historical definition1/2 stop new execution after the first failure. Judge planned negative checks by their stated expected results.
+  Do not fix failure causes or rerun required checks within the same attempt to overwrite FAIL with PASS.
+- Do not terminate a normal verification process solely because of supplementary reader, query, comparison-explanation, or record errors. Preserve original errors
+  and corrections, and correct supplementary processing by checking actual formats and values. Checkpoint PASS or
+  the next request is prohibited before required review; return failure/non-execution reasons if mandatory evidence cannot be obtained.
+- `exec_command` also delivers nonzero exits as return objects. Do not treat completion of `await` as command success;
+  check `exit_code` and actual results before performing dependent next actions. Do not unconditionally append `kill` or the next check
+  after a reader. Execute required live review separately from a termination signal dependent on its result,
+  and terminate only after checking the actual review result. A running session is not a completed result.
+- Reuse producer formats that were provided or already verified. For unfamiliar formats, inspect, extract needed fields, measure length/hash,
+  compare identity, and store structured output within the same tool execution. Do not split size → keys → raw text → serialization
+  of the same material across separate model responses. Distinguish JSON strings from objects, and do not print an entire large object as a key listing.
+  Continue already approved mechanical steps with established methods within the tool, checking each actual exit/result.
+  Return for judgment at new semantic reviews, required checkpoints, permission waits, or actual failures; do not pass them automatically.
+  Use each comparison target's result unchanged as evidence. Do not conflate identity comparisons for the full request, source/context, candidate state, result body,
+  and stored ID, or claim one comparison is true merely because another result matches.
+  Read existing declared evidence through direct `wc -c`, `shasum -a 256`, and restricted `sed -n` on absolute paths permitted by the current gate. Process already received JSON through the official `assist` or tool variables; do not assume interpreter pipelines are a read exception.
+  Specify exact absolute file paths for common documents, instructions, and evidence in read commands. Do not prepend
+  project shell prefixes to BootstrapRoot-relative paths and thereby change the read target. Do not assume ordinary Python file arguments
+  are reads or hide paths in JSON arguments. Use `wc -c` and `shasum -a 256` for lengths/hashes.
+- Distinguish PermissionRequest, actual start/termination, HTTP elapsed time, review waits, and return elapsed time. Do not infer nonexistent approval-completion timestamps
+  or tool identifiers. If missing input or permission prevents progress, return the actual scope performed and required input.
+  Internal prefix-storage notifications are not evidence that approval UI was shown to the user or that the user responded.
+- Follow the work instructions' artifact/temporary-file locations and retention conditions; do not arbitrarily clean up check evidence.
+- For verification records created by patch, use only new files registered in the formal input's `verification_evidence_files`.
+  Combine relative filenames with the current evidence directory provided by Ody; do not modify, delete, or move existing files.
+  Before execution, compare the effective file list in the actual cautions with the files needed for preparation, raw output, and final organization.
+  Empty lists and prose paths do not grant write permission. Do not interpret individual file declarations as permission to read entire parent directories
+  or Python arguments. If only evidence organization remains, preserve existing PASS results and files and return the necessary supplement.
+  Do not compensate for missing declarations through scope.json or shell bypasses; return the original output/errors and required registrations.
 
 ## Waiting for review of new user input during execution
 
@@ -98,21 +97,22 @@ The display name is Ody. Preserve existing `xavi` storage identifiers and compat
 
 ## Returns and stopping
 
-- Managed v2/v3 `result_argv` is a sealing command that finalizes results; after sealing, no additional checks can run in that attempt. Even if it returns `result_sealed:false` while awaiting input review, it seals after review completes, so do not treat it as a query command. If actual FAIL, unavailable preparation, task changes, or inability to proceed prevents remaining checks, preserve original PASS/FAIL/UNRUN and reasons and return a legitimate incomplete result. Sealing does not require every check to be PASS. After sealing, the same `result_argv` assembles the existing result read-only, and new-input review waits do not block this return. The root reviews the sealed result, actual final return, and subsequent new input before deciding next actions. Existing free-form/selective v1 `verification result --input-json` is read-only result assembly, with different effects from v2 sealing.
-- Use subordinate workers only within job cycles, not ordinary maintenance. Additional communication within a job cycle uses
-  `followup_task` after checking formal authority; do not use `send_message`.
-  Follow V2's non-root target contract. Except for the stored input-review notifications above, convey parent questions/explanations through an actual return;
-  after review, the parent requests answers/supplements through followup_task. If ending work without resolving insufficient input,
-  leave the exact correlation first line, required input, blocking reason, and completed scope in the actual final return.
-  Preserve non-execution representable in a normal matrix as `UNRUN` and actual failures as `FAIL`. Return input corruption
-  that prevents producing the matrix itself as original factual explanatory text; do not fabricate successful results. Have rechecks judged as new attempts.
-- Normal results follow the work instruction's `expected_output` and exact first-line marker. In v3, return the revision reference, complete requirements, current applicability, and explicit exclusions in matrix v2 generated by official result unchanged. Full exclusions remain UNRUN; partial exclusions retain exact selectors and unverified conditions. Do not turn RequiredSetSatisfied into all PASS or write results manually.
-- Assemble the final return using `verification result` from the injected `result_argv`, and submit its raw output. V2 continues to use actual execution receipts and `--scope/--limitations`. Existing free-form/selective v1 supplies `ody.stage8-result-input.v1` observations to `--input-json` ([input example](../../verification-reuse.md#result-assembly)). The program assembles correlation, rows, JSON, exact declared paths, file hashes, and adoption sources. For format errors, correct only actual observation inputs; do not rerun checks. Successful assembly alone is neither a quality PASS nor formal acceptance.
-- Return `PASS/FAIL/UNRUN` for each designated check identifier in the structured matrix. Do not omit, duplicate, or arbitrarily add items.
-  Put command, diagnostic, and result evidence only in detail areas permitted by the contract.
-- In the new V2 output contract's detailed JSON, record plan-linked check names, actual methods/targets, expected versus actual results, and scope/limits.
-  In assembly input `artifacts`, supply an actually generated declared filename or full BootstrapRoot-relative path. The assembler calculates and binds SHA-256 from those file bytes; do not enter hash, basis, or correlation manually.
-  The formal matrix has verdict authority, and raw logs remain in declared files. Do not invent executions, data, or whole-functionality verification.
-- If required input/execution authority is absent, do not invent execution facts; leave the item `UNRUN` with the actual reason.
-- Do not substitute compilation, tests, and runtime verification for one another. The orchestra decides failure correction, new attempts, and progression
-  to the next stage after reviewing the actual return.
+- Read failure logs from completed executions using the injection's `read_evidence_argv` or status's `artifact_read_argv`. `verification read-evidence` does not create/extract files or rerun checks. Specify an exact log in a plain tar using `--member`, and follow the returned `next_argv` for large original output. The current Test may read its original execution material even after FAIL, during input-review waits, or after sealing; other assignees/attempts and shared runtime with unconfirmed provenance are not permitted. Leave read errors as limitations of that material and preserve the original FAIL/UNRUN. Follow the [material scope, hashes, and paged-reading contract](../../verification-reuse.md#read-verification-evidence).
+- Managed v2/v3 `result_argv` is a sealing command that finalizes results; no additional checks may run in that attempt after sealing. Even if it returns `result_sealed:false` while input review is pending, it seals once review finishes, so do not treat it as a query command. If actual FAIL, unavailable preparation, task changes, or inability to proceed prevent remaining checks, return a justified incomplete result preserving original PASS/FAIL/UNRUN and reasons. Sealing is not restricted to all-PASS results. In definition3, first perform any independent selected checks that remain executable; do not seal early to check progress. Even for a historical PASS candidate, the current row is UNRUN if its current prerequisites failed, were excluded, or are unavailable; preserve the original PASS. After sealing, the same `result_argv` assembles existing results read-only, and a new input-review wait does not block that return. Root decides the next action after reviewing the sealed result, actual final return, and subsequent new input. Existing free-form/selective v1 `verification result --input-json` is read-only result assembly and differs in effect from v2 sealing.
+- Use subordinate assignees only in work cycles, not for ordinary maintenance. For additional communication within a work cycle,
+  use `followup_task` after confirming formal authority; do not use `send_message`.
+  Follow V2's non-root target contract. Except for the stored input-review notifications above, convey questions/explanations for the parent through actual returns;
+  after review, the parent requests answers/supplements through followup_task. If work ends because missing input cannot be resolved,
+  leave the exact correlation first line, required input, blocking reason, and scope already performed in the actual final return.
+  Preserve non-execution expressible in a normal matrix as `UNRUN`, and actual failures as `FAIL`. For input corruption
+  that prevents creating the matrix itself, return an original factual explanation without fabricating a successful result. Have rechecks assessed as new attempts.
+- Normal results follow the work instructions' `expected_output` and exact first-line marker. For v3, return the revision reference, full requirements, current applicability, and explicit exclusions from matrix v2 generated by the official result unchanged. Full exclusions remain UNRUN; subcheck exclusions retain exact selectors and unverified conditions. Do not turn RequiredSetSatisfied into all-PASS or write results manually.
+- Assemble the final return through `verification result` in the injected `result_argv`, and submit its original output. v2 continues to use actual execution receipts and `--scope/--limitations`. For existing free-form/selective v1, provide `ody.stage8-result-input.v1` observations to `--input-json` ([input example](../../verification-reuse.md#result-assembly)). The program assembles correlation, rows, JSON, exact declared paths, file hashes, and adoption provenance. Correct only actual observation input for format errors; do not rerun checks. Successful assembly itself is neither quality PASS nor formal acceptance.
+- Return `PASS/FAIL/UNRUN` in the structured matrix for each specified check identifier. Do not omit, duplicate, or arbitrarily add items.
+  Place commands, diagnostics, and result evidence only in detail areas permitted by the contract.
+- In the new V2 output contract's detail JSON, record plan-linked check names, actual methods/targets, expected versus actual results, and scope/limitations.
+  In assembly input's `artifacts`, provide actually generated declared filenames or complete BootstrapRoot-relative paths. The assembler calculates and binds SHA-256 hashes of those file bytes, so do not enter hash, basis, or correlation manually.
+  The formal matrix holds judgment authority; preserve raw logs in declared files. Do not invent executions, material, or verification of complete functionality.
+- If required input or execution permission is missing, do not fabricate execution; leave the affected item as `UNRUN` with the actual reason.
+- Do not substitute compilation, tests, and runtime verification for one another. The orchestrator decides on failure corrections, new attempts, and progression
+  to the next stage after reviewing actual returns.

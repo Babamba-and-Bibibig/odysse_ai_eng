@@ -1163,12 +1163,15 @@ fn reserve_dispatch_with(
     };
     let (expected_output, cautions, key_information, success_criteria, stop_criteria) =
         delegated_execution_contract(attempt.stage(), reporter_contract_version)?;
+    let independent_checks = attempt.stage() == CanonicalStage::Verification
+        && serde_json::from_str::<serde_json::Value>(&stage_work_input).ok()
+        .is_some_and(|v| v["managed"]["definition"]["version"] == 3);
+    let stop_criteria = if independent_checks {
+        "Preserve each actual FAIL; continue independent selected checks only after confirmed termination with unchanged whole/check inputs. Declared requires_success, preparation unavailability, exclusions or undetermined prerequisites block only dependent checks. Stop new execution for unresolved effects, changed common inputs, actual withdrawal or reviewed changed input. Never repeat a reservation or seal while independent selected checks remain runnable."
+    } else { stop_criteria };
     let expected_output = if attempt.stage() == CanonicalStage::Verification
         && selective_verification::is_declared(&stage_work_input) {
-        if serde_json::from_str::<serde_json::Value>(&stage_work_input)?.get("schema").and_then(serde_json::Value::as_str)
-            == Some(selective_verification::managed::REVISION_PLAN_SCHEMA) {
-            ody_domain::canonical_delegation::revised_matrix::OUTPUT_CONTRACT
-        } else { ody_domain::canonical_delegation::STAGE8_SELECTIVE_CHECK_MATRIX_OUTPUT_CONTRACT }
+        selective_verification::output_contract(&stage_work_input)?.ok_or("declared verification output absent")?
     } else if attempt.stage() == CanonicalStage::Correction
         && stage_work_input.starts_with("XAVI_STAGE7_WORK_INPUT_V2\n") {
         ody_domain::canonical_delegation::STORED_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT_V4
@@ -1296,8 +1299,15 @@ fn reserve_dispatch_with(
         let result = serde_json::json!([executable,"verification","result","--repo-root",root,
             "--injection-record-id",record_id,"--scope","<observed coverage>","--limitations","<actual limitations>"]);
         let status = serde_json::json!([executable,"verification","status","--repo-root",root,"--run-id","<returned run_id>"]);
+        let read_evidence = serde_json::json!([executable,"verification","read-evidence","--repo-root",root,
+            "--run-id","<returned run_id>","--path","<exact declared file or check output file>"]);
         let review = serde_json::json!([executable,"verification","review-inputs","--repo-root",root,"--injection-record-id",record_id]);
-        format!("{cautions}; MANAGED V2/V3: run_argv={run}; result_argv={result}; status_argv={status}; review_inputs_argv={review}; \
+        let failure_policy = if independent_checks {
+            "definition.version=3: requires_success names successful predecessors, while execution_order only orders selected runs; after confirmed FAIL with unchanged inputs continue independent checks; explain each blocked/undetermined/unavailable check as UNRUN; a historical adoption is current PASS only after its successful prerequisites; run all runnable selected checks before final sealing unless actual recorded withdrawal or reviewed changed input stops execution"
+        } else { "legacy definition.version=1/2: stop at first FAIL; remaining selected checks are UNRUN" };
+        format!("{cautions}; MANAGED V2/V3: run_argv={run}; result_argv={result}; status_argv={status}; review_inputs_argv={review}; read_evidence_argv={read_evidence}; \
+            read_evidence_argv reads existing completed-run logs, including one plain tar member via --member, even after FAIL or sealing; \
+            use status artifact_read_argv for exact stdout/stderr, and follow returned next_argv for bounded pages; a read error changes no execution result or permission; \
             status_argv reads an existing run_id; review_inputs_argv without input-json reads input-review and assignment_sealed/assignment_returned state; \
             use these queries to inspect progress or a blocked wait, never result_argv; \
             awaiting-input-review is not FAIL, a seal request or a final return; only the original current unsealed/unreturned worker waits for that review without polling; \
@@ -1306,7 +1316,7 @@ fn reserve_dispatch_with(
             continue only original unreserved checks after unchanged review while assignment_sealed=false and assignment_returned=false under existing execution guards; \
             execute selected checks only through run_argv in execution_order; this program creates output parents and captures raw output; \
             do not run the embedded command separately or prepare/overwrite program output files; repeated run requests return the original state; \
-            unresolved reservation/start requires observation of that same run, never a new process; stop at first FAIL; \
+            unresolved reservation/start requires observation of that same run, never a new process; {failure_policy}; \
             result_argv finalizes and seals this attempt, captures final whole inputs and generates the exact correlated return; provide only coverage/limitations prose; \
             its awaiting-input-review reply defers sealing but does not make it a query; call it only to finalize actual PASS/FAIL/UNRUN with their reasons; \
             after sealing, retrieve the immutable result with the original result_argv even if newer inputs await review, and submit the actual final return; \
@@ -1618,6 +1628,17 @@ fn write_dispatch_reservation(
     Ok(())
 }
 
+const REPORT_CONTENT_GUIDANCE: &str = "source-record-ids-must-match-visible-attempt. \
+    Write for a reader who has not seen this conversation or Ody's internal workflow. \
+    Explain each technical term's meaning and role before using it. Concision removes repetition, \
+    never important requirements, conditions, actions, results, reasons, impact, uncertainty or remaining work. \
+    In titles, summaries, prose and check tables, use the actual check purpose/name and explain PASS, FAIL \
+    and UNRUN with their observed reasons; B01/P03/P04 and internal state names are supporting references, \
+    not explanations. Never guess a check's meaning when evidence is absent. Separate facts from inference; \
+    explain what was compared before claiming no change. Report completion does not imply product completion. \
+    Review these content requirements before submission while preserving the exact versioned fields, \
+    correlation line, source identities and original evidence.";
+
 fn delegated_execution_contract(
     stage: CanonicalStage,
     reporter_contract_version: Option<Stage9ReporterContractVersion>,
@@ -1627,7 +1648,7 @@ fn delegated_execution_contract(
             .ok_or("Stage 9 execution contract lacks its selected reporter version")?;
         return Ok((
             stage9_reporter_declaration(selected_version).1,
-            "source-record-ids-must-match-visible-attempt",
+            REPORT_CONTENT_GUIDANCE,
             "raw-return-and-orchestra-judgment-remain-separate",
             "all-stage1-through-stage8-presentations-decode",
             "missing-or-mismatched-source-evidence",

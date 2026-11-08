@@ -102,6 +102,7 @@ pub(crate) mod clarification;
 mod delegation_cleanup;
 mod delegation_control;
 mod withdrawal;
+mod verification_reads;
 mod followup;
 mod operational_tokens;
 mod product_effect;
@@ -2814,6 +2815,13 @@ fn handle_project_response_in_phase(
                     }});
                 }
                 if let Some(arguments) = &verification_command {
+                    if arguments.get(2).is_some_and(|a| a == "read-evidence") {
+                        return Ok(if verification_reads::allowed(input, &snapshot, bootstrap_root)? {
+                            CodexHookResponse::Continue
+                        } else { CodexHookResponse::DenyPreTool {
+                            reason: "evidence read requires the current root or original current Test and a verified same-cycle run/file".into(),
+                        }});
+                    }
                     let delegate = product_effect::current_child(input, records, state)?;
                     let view = DelegatedLifecycleService::project_snapshot(records, state)?;
                     let injection = view.injection();

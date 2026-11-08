@@ -210,6 +210,7 @@ fn print_help() {
          \n  verification prepare --repo-root <BootstrapRoot> --input-json <fresh-v2-request>\
          \n  verification run --repo-root <BootstrapRoot> --injection-record-id <id> --check-id <id>\
          \n  verification status --repo-root <BootstrapRoot> --run-id <id>\
+         \n  verification read-evidence --repo-root <BootstrapRoot> --run-id <id> --path <exact-file> [--member <tar-member> --offset <bytes> --max-bytes <reply-budget> --sha256 <previous-page-hash>]\
          \n  delegation restriction --repo-root <BootstrapRoot> [--injection-record-id <id> --root-record-id <id> --input-json <explicit-user-withdrawal>]\
          \n  verification result --repo-root <BootstrapRoot> --injection-record-id <id> --scope <observed-coverage> --limitations <limits>\
          \n  code-evidence capture|seal --repo-root <BootstrapRoot> --injection-record-id <id> --input-json <paths-or-meanings>\
