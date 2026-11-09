@@ -1224,12 +1224,37 @@
     ]);
   }
 
+  function renderTokenPart(parent, part, label) {
+    renderTokenAvailability(parent, label, part.availability);
+    const context = part.context;
+    if (!isRecord(context) || !positiveInteger(context.first_record_order)
+      || !positiveInteger(context.last_record_order) || !positiveInteger(context.cutoff_order)
+      || context.first_record_order > context.last_record_order || context.last_record_order > context.cutoff_order
+      || !Array.isArray(context.stages) || !context.stages.length
+      || !context.stages.every(stage => positiveInteger(stage) && stage <= 10)) {
+      add(parent, "p", "detail-notice", "The execution segment's start reason and canonical record range are unconfirmed.");
+      return;
+    }
+    const origins = { "user-request": "User request", "approval-or-correction-input": "User approval or correction input",
+      "user-approval": "User approval", "user-input": "Subsequent user input", "root-recovery": "Root recovery after interruption" };
+    const endings = { PlanReadyForApproval: "Waiting for plan approval", FinalCloseReady: "Final closure judgment",
+      AcceptedForReport: "Entry into the reporting stage", AcceptedIncompleteForReport: "Reporting incomplete results",
+      OperationalFailureTerminated: "Ody error termination", UserTermination: "User termination" };
+    add(parent, "p", "detail-notice", `Start basis: ${origins[context.start_reason] || "Unconfirmed"}. Stages in canonical records: ${context.stages.map(stage => `Stage ${stage}`).join(", ")}. Last confirmed: ${endings[context.last_event] || "Canonical record"}.`);
+    const evidence = add(parent, "details");
+    add(evidence, "summary", null, "Execution segment evidence");
+    add(evidence, "p", null, `Canonical records #${context.first_record_order}~#${context.last_record_order}; query cutoff #${context.cutoff_order}. Includes usage from the original root execution and its linked workers. This does not represent program runtime or a check attempt number.`);
+    if (typeof context.first_record_id === "string" && typeof context.last_record_id === "string") {
+      add(evidence, "p", null, `First evidence: ${context.first_record_id} · Last evidence: ${context.last_record_id}`);
+    }
+  }
+
   function renderOperationalTokens(parent, target, kind) {
     const section = add(parent, "section", "cycle-card token-card");
     add(section, "h3", null, "Token usage");
     add(section, "p", "detail-notice", kind === "session"
-      ? "The sum of per-session job cycle usage shown in this report."
-      : "Sums the latest provided cumulative totals for the selected executions. Cached input and reasoning output are included in input and output, respectively.");
+      ? "This is the sum of per-session job cycle usage displayed in this report."
+      : "Sums the provided cumulative totals for the selected execution segments. An execution segment groups a root turn with its linked workers; it is not a check attempt. Cached input and reasoning output are included in input and output respectively.");
     const body = add(section, "div", "token-values");
     const details = kind === "cycle" || kind === "occurrence" ? add(section, "details") : null;
     if (details) add(details, "summary", null, "Usage by Orchestra and role");
@@ -1250,11 +1275,11 @@
           for (const occurrence of target.occurrences) {
             const portion = operationalTokenState(occurrence, "occurrence").tokenUsage;
             renderTokenAvailability(body, `Session ${occurrence.session.sequence} share`, portion.occurrence.availability);
-            if (portion.parts.length > 1) portion.parts.forEach((part, i) => renderTokenAvailability(body, `Session ${occurrence.session.sequence} · execution ${i + 1}`, part.availability));
+            portion.parts.forEach((part, i) => renderTokenPart(body, part, `Session ${occurrence.session.sequence} · Execution segment ${i + 1}`));
           }
         }
-        if (kind === "occurrence" && value.parts.length > 1) {
-          value.parts.forEach((part, i) => renderTokenAvailability(body, `Execution ${i + 1}`, part.availability));
+        if (kind === "occurrence") {
+          value.parts.forEach((part, i) => renderTokenPart(body, part, `Execution segment ${i + 1}`));
         }
         if (roles) {
           roles.replaceChildren();

@@ -1502,9 +1502,13 @@ pub fn route_stop_with_outcome(
                 inspection.state().view(),
                 ody_domain::canonical_cycle::CycleStateView::Blocked(_)
             ) {
-                CodexHookResponse::Continue.with_notice(
-                    "The job cycle is blocked. Report the failure evidence and the required user decision, and follow the formal recovery procedure.",
-                )
+                let next = match inspection.next_operation() {
+                    Ok(operation) => format!("Currently permitted action: {:?}. {}", operation.operation(),
+                        operation.unavailable_reason().unwrap_or("Review the supplied reporting and recovery inputs against actual evidence.")),
+                    Err(error) => format!("Cannot determine the current action: {}", error.unavailable_reason()),
+                };
+                CodexHookResponse::Continue.with_notice(format!(
+                    "The job cycle is blocked. {next} Report the failure evidence and last result now. Repeating status/help without new facts is not recovery. For normal waits, receive the original result; handle actual Ody failures through the existing failure-review and current Stop."))
             } else {
                 let next = match inspection.next_operation() {
                     Ok(operation) => format!(
@@ -1589,6 +1593,17 @@ fn compact_correlation_bytes(boundary: &CompactBoundary) -> Vec<u8> {
     bytes
 }
 
+/// Producer-declared display meaning. Never grants authority or changes hook control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexHookNoticeKind {
+    /// An observed normal lifecycle status; no action is requested by this notice.
+    Status,
+    /// An observed processing or recording error that remains visible.
+    Error,
+    /// Guidance or a request that needs attention; the conservative legacy default.
+    ActionRequired,
+}
+
 /// Provider response shapes admitted by the current Codex contract or observed runtime probes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodexHookResponse {
@@ -1605,6 +1620,8 @@ pub enum CodexHookResponse {
         response: Box<Self>,
         /// Actual processing result, not an inferred success.
         notice: Option<String>,
+        /// Explicit display meaning, independent of localized text and control.
+        kind: CodexHookNoticeKind,
     },
     /// Let Codex continue, with lifecycle notices and silent routine tool boundaries.
     Continue,
@@ -1670,12 +1687,29 @@ impl CodexHookResponse {
 
     /// Attaches a concise display result supplied by the caller that performed the operation.
     #[must_use]
-    pub fn with_notice(mut self, notice: impl Into<String>) -> Self {
-        if let Self::WithNotice { notice: current, .. } = &mut self {
+    pub fn with_notice(self, notice: impl Into<String>) -> Self {
+        self.with_notice_kind(CodexHookNoticeKind::ActionRequired, notice)
+    }
+
+    /// Attaches an observed display result with meaning supplied by its producer.
+    #[must_use]
+    pub fn with_notice_kind(mut self, kind: CodexHookNoticeKind, notice: impl Into<String>) -> Self {
+        if let Self::WithNotice { notice: current, kind: current_kind, .. } = &mut self {
             *current = Some(notice.into());
+            *current_kind = kind;
             self
         } else {
-            Self::WithNotice { response: Box::new(self), notice: Some(notice.into()) }
+            Self::WithNotice { response: Box::new(self), notice: Some(notice.into()), kind }
+        }
+    }
+
+    /// Returns the declared meaning of the visible notice without parsing its text.
+    #[must_use]
+    pub fn notice_kind(&self) -> Option<CodexHookNoticeKind> {
+        match self {
+            Self::WithNotice { notice, kind, .. } => notice.as_ref().map(|_| *kind),
+            Self::WithDenialSummary { response, .. } => response.notice_kind(),
+            _ => None,
         }
     }
 
@@ -1686,7 +1720,7 @@ impl CodexHookResponse {
             *notice = None;
             self
         } else {
-            Self::WithNotice { response: Box::new(self), notice: None }
+            Self::WithNotice { response: Box::new(self), notice: None, kind: CodexHookNoticeKind::ActionRequired }
         }
     }
 
@@ -1717,7 +1751,7 @@ impl CodexHookResponse {
                 return serde_json::to_vec(&value)
                     .map_err(|error| CodexHookResponseError::Encoding(error.to_string()));
             }
-            Self::WithNotice { response, notice } => {
+            Self::WithNotice { response, notice, .. } => {
                 let mut value: Value = serde_json::from_slice(&response.encode(input)?)
                     .map_err(|error| CodexHookResponseError::Encoding(error.to_string()))?;
                 if let Some(notice) = notice {

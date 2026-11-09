@@ -8,6 +8,7 @@ use std::fs::{File, OpenOptions};
 
 const INTERVAL_NS: u128 = 300_000_000_000;
 const STAGE_REPORT_KIND: &str = "StageReportContextDelivered";
+mod events;
 
 
 struct ProgressReportLock(File);
@@ -66,10 +67,88 @@ impl ActivityTrace {
         now: u128,
         reads: &mut HookReadPhase,
     ) -> EntryResult<Option<ProgressReport>> {
+        if let Some(report) = self.prepare_blockage_report(input, response, replayed, now, reads)? {
+            return Ok(Some(report));
+        }
+        if let Some(report) = self.prepare_event_report(input, response, replayed, now, reads)? {
+            return Ok(Some(report));
+        }
+        if input.tool_activity().is_some_and(|tool| matches!(tool.delegated_wait_outcome(),
+            Some(ody_project_system::codex_hook::activity::DelegatedWaitOutcome::Pending
+                | ody_project_system::codex_hook::activity::DelegatedWaitOutcome::TimedOut
+                | ody_project_system::codex_hook::activity::DelegatedWaitOutcome::Unknown))) {
+            return Ok(None);
+        }
         if let Some(report) = self.prepare_stage_report(input, response, replayed, now, reads)? {
             return Ok(Some(report));
         }
         self.prepare_progress_report_in_phase(input, response, replayed, now, reads)
+    }
+
+    /// A first actual denial is independent of the periodic reporting slot. Successful
+    /// calls do not acquire a lock or read additional evidence for this explanation.
+    fn prepare_blockage_report(
+        &self, input: &CodexHookInput, response: &CodexHookResponse,
+        replayed: Option<bool>, now: u128, reads: &mut HookReadPhase,
+    ) -> EntryResult<Option<ProgressReport>> {
+        let reason = match response.control_response() {
+            CodexHookResponse::Block { reason } | CodexHookResponse::DenyPreTool { reason } => reason,
+            CodexHookResponse::DenyPermission { message } => message,
+            _ => return Ok(None),
+        };
+        if self.operationally_ended || self.scope_only || self.role != CanonicalRole::Orchestra
+            || input.observed_runtime_agent_id().is_some() || replayed == Some(true)
+            || !matches!(input.event_name(), "PreToolUse" | "PostToolUse" | "UserPromptSubmit" | "PermissionRequest") {
+            return Ok(None);
+        }
+        let Some(guard) = report_lock(&self.path)? else { return Ok(None) };
+        let snapshot = reads.snapshot(&self.database, &self.cycle)?;
+        if snapshot.state().is_terminal()
+            || root_formal_turn_status_in_records(input, snapshot.records()) != RootFormalTurnStatus::Current {
+            return Ok(None);
+        }
+        let head = snapshot.records().last().ok_or("blockage report lacks current head")?;
+        let reason_hash = Sha256Digest::of_payload(reason.as_bytes()).to_string();
+        let input_hash = Sha256Digest::of_payload(input.raw()).to_string();
+        let head_hash = head.source().envelope_hash().to_string();
+        let event_id = format!("ody-blockage-report-v1-{}-{input_hash}-{head_hash}", Sha256Digest::of_payload(self.cycle.as_bytes()));
+        let kind = "BlockageReportContextDelivered";
+        if self.path.try_exists()? {
+            let reader = RawEvidenceReadService::new(SqliteRawEvidenceReader::open_read_only(&self.path)?);
+            if reader.show_cycle_event(&self.cycle, &event_id)?.is_some() { return Ok(None); }
+            if let Some(previous) = reader.latest_cycle_kind(&self.cycle, kind, None)? {
+                let metadata: Value = serde_json::from_str(&previous.metadata_json_raw)?;
+                if metadata["head_hash"] == head_hash && metadata["reason_hash"] == reason_hash
+                    && metadata["session"] == json!(input.runtime_session_id())
+                    && metadata["turn"] == json!(input.runtime_turn_id()) {
+                    // A later result of this same operation can end the reported
+                    // blockage. An unrelated tool result must not reset it.
+                    let recovered = reader.latest_cycle_kind_matching(&self.cycle,
+                        events::REPORT_KIND, "operation_scope", &events::operation_scope(input)?)?;
+                    let recovered = match recovered {
+                        Some(row) if row.row_id > previous.row_id => {
+                            let metadata: Value = serde_json::from_str(&row.metadata_json_raw)?;
+                            // An approval request, running command or another error is
+                            // not evidence that the previous denial was resolved.
+                            metadata["report_event"] == "result"
+                        }
+                        _ => false,
+                    };
+                    if !recovered { return Ok(None); }
+                }
+            }
+        }
+        let stage = super::super::stage_notice::state_label(snapshot.state());
+        let context = format!("First blockage report: currently {stage}. Based on the original denial reason and the last actual result, briefly explain the current work, blockage, whose input is needed and its delivery route, and the next action to the user now. Do not wait for a confirmed cause or a periodic report. This guidance is not evidence that the user was actually informed. Correct immediately using the supplied correction values or wait for the original result, and route normal FAIL/UNRUN outcomes to reporting. Route only genuine Ody failures that cannot be resolved under current authority through the existing failure-review and an actual Stop. Re-querying the same facts, adding new checks, or delegating again does not resolve the blockage.");
+        Ok(Some(ProgressReport { _guard: guard, path: self.path.clone(),
+            receipt: RawEvidenceInput { event_id, cycle_id:self.cycle.clone(),
+                user_turn_id:input.runtime_turn_id().map(str::to_owned), kind:kind.into(),
+                role_name:"Orchestra".into(), summary:"Initial blockage-report context emitted · actual communication is separate".into(),
+                body:context.clone(), metadata_json:json!({"producer":"codex_hook",
+                    "session":input.runtime_session_id(),"turn":input.runtime_turn_id(),
+                    "event":input.event_name(),"input_hash":input_hash,"head_hash":head_hash,
+                    "reason_hash":reason_hash,"operation_scope":events::operation_scope(input)?})
+                    .to_string(), received_at:format!("unix-nanos:{now}") }, context }))
     }
 
     fn can_report(
@@ -198,6 +277,10 @@ impl ActivityTrace {
                 if reader.show_cycle_event(&self.cycle, id)?.is_some() { return Ok(None); }
             }
             previous = reader.latest_cycle_kind(&self.cycle, "ProgressReportContextDelivered", None)?;
+            if !self.scope_only && let Some(event) = reader.latest_cycle_kind(&self.cycle, events::REPORT_KIND, None)?
+                && previous.as_ref().is_none_or(|old| old.row_id < event.row_id) {
+                previous = Some(event);
+            }
             for kind in ["PostToolUse", "PermissionRequest"] {
                 if let Some(candidate) = reader.latest_cycle_kind(&self.cycle, kind,
                     Some(("progress_evidence", "progress_scope", "progress_delivery")))? {
@@ -262,7 +345,7 @@ impl ActivityTrace {
         let stage = &display.label;
         let evidence_label = evidence.as_ref().map_or("Formal work status".to_owned(), |row| row.summary.clone());
         let context = format!(
-            "Five-minute progress report — this is an actual event with evidence not yet delivered ({} minutes since the job cycle started). Current state: {stage}. Reporting evidence: {evidence_label}. In 2–4 sentences, tell the user only about work, results, reasons for waiting, and remaining work that have changed since the last report, using evidence already received. If the state is unchanged after the initial waiting notice, do not report elapsed time, wait timeout, or repeated parent messages as new progress. Do not infer PASS or worker completion from a tool return or approval request alone. Do not add rereading or reprinting of original text/logs, or worker interruption or reruns. Maintain normal approval waits and continue handling original tool results, current authority, stages, and return reviews as before.",
+            "5-minute interim report — this is an actual event with evidence not yet delivered ({} minutes since the job cycle started). Currently {stage}. Reporting evidence: {evidence_label}. Using evidence already received, report only changes in work, results, reasons for waiting, and remaining work since the last report to the user in 2–4 sentences. If the state is unchanged since the first waiting notice, do not report elapsed time, a wait timeout, or repeated statements from the parent as new progress. Do not infer PASS or completion by the responsible worker merely from a tool return or approval request. Do not add re-reading or reprinting of original text/logs, or interruption or rerunning of the responsible worker. Maintain normal approval waits and continue processing the original tool results, current authority, stage, and return review as before. While active, briefly explain the current work, last result, blockage, input provider and delivery route, and next action during the current root turn, following the 1-minute communication standard. Do not wait for this supplementary 5-minute guidance or create separate timers, queries, or model wake-ups.",
             elapsed / 60_000_000_000,
         );
         Ok(Some(ProgressReport {

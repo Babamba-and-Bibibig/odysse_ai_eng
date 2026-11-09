@@ -357,10 +357,10 @@ pub(super) fn pre_with_observer(
         }))
     })();
     Ok(match result {
-        Ok(Some(notice)) => CodexHookResponse::Continue.with_notice(notice),
+        Ok(Some(notice)) => CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Status, notice),
         Ok(None) => CodexHookResponse::Continue.without_notice(),
         Err(error) => {
-            CodexHookResponse::DenyPreTool { reason: format!("Ody additional instruction denied: {error}") }
+            CodexHookResponse::DenyPreTool { reason: format!("Ody follow-up instruction denied: {error}") }
         }
     })
 }
@@ -424,7 +424,7 @@ pub(super) fn post(
     if failed {
         return Ok(CodexHookResponse::AddPostToolContext { context: "The follow-up transmission failure has been recorded. Review the original error; you cannot retransmit using the same reservation.".to_owned() });
     }
-    Ok(CodexHookResponse::Continue.with_notice("Follow-up instruction receipt confirmed"))
+    Ok(CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Status, "Follow-up instruction receipt confirmed"))
 }
 
 pub(super) fn stop(

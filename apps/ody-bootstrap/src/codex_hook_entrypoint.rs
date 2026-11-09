@@ -45,7 +45,7 @@ use ody_domain::canonical_evidence::{
 use ody_project_system::codex_hook::{
     ActiveCycleContext, BashAdmission, BashAdmissionExecutionKind, BashAdmissionPostOutcome,
     BashAdmissionStore, BashStdinExpectation, BashToolObservation, CodexHookInput,
-    CodexHookResponse, CompactPhase, DelegatedDispatchResultObservation, HookRoute,
+    CodexHookNoticeKind, CodexHookResponse, CompactPhase, DelegatedDispatchResultObservation, HookRoute,
     SubagentObservation, SubagentStopObservation, generate_hook_admission_token, route_compact,
     route_uncomposed_boundary,
 };
@@ -2146,7 +2146,7 @@ fn handle_project(
     if trace.is_some()
         && let Some(notice) = input.tool_activity().and_then(|tool| tool.failure_notice())
     {
-        response = response.with_notice(notice);
+        response = response.with_notice_kind(CodexHookNoticeKind::Error, notice);
     }
     if replayed == Some(true) && input.session_start().is_none() {
         response = response.without_notice();
@@ -2167,10 +2167,11 @@ fn handle_project(
             .and_then(|tool| tool.failure_notice())
             .map_or_else(String::new, |notice| format!("{notice}; "));
         response =
-            response.with_notice(format!("{failure}Activity recording failed: {}", trace_errors.join("; ")));
+            response.with_notice_kind(CodexHookNoticeKind::Error, format!("{failure}Activity recording failed: {}", trace_errors.join("; ")));
     }
     if let Some(notice) = activity_trace::tool_notice_with_closeout(&input, &response, trace.as_ref(), closeout) {
-        response = response.with_notice(notice);
+        let kind = activity_trace::tool_notice_kind(&input, &response);
+        response = response.with_notice_kind(kind, notice);
     }
     let response = project_documents::recover_output(args, &input, response);
     let response = document_sources::after_hook(args, &input, response);
@@ -2295,8 +2296,9 @@ fn handle_project_response_in_phase(
                 "Ody command entry guidance: Write one of the exact markers below at the start of the first nonblank line. You may add a description after the marker.\nStart: {FORMAL_CYCLE_START_MARKER}\nPlan approval or correction: {FORMAL_CYCLE_PLAN_DECISION_MARKER}\nManual recovery: {FORMAL_CYCLE_RECOVERY_MARKER}\nManual termination: {FORMAL_CYCLE_END_MARKER}\nThis input was not executed as a command and is being passed through as ordinary content. If it was a case description or quotation, you do not need to enter it again."
             );
             match response {
-                CodexHookResponse::WithNotice { response, notice } => CodexHookResponse::WithNotice {
+                CodexHookResponse::WithNotice { response, notice, .. } => CodexHookResponse::WithNotice {
                     response,
+                    kind: CodexHookNoticeKind::ActionRequired,
                     notice: Some(match notice {
                         Some(existing) => format!("{existing}\n{guidance}"),
                         None => guidance,
@@ -4976,6 +4978,14 @@ fn stage_work_name(stage: CanonicalStage) -> &'static str {
     }
 }
 
+fn delegated_status_notice(stage: CanonicalStage, started: bool) -> String {
+    let status = if started { "Worker started" } else { "Delegated worker launch permitted" };
+    format!(
+        "{} {status}. Full purpose/instructions: delegation record (cycle context --delegated-review).",
+        stage_work_name(stage),
+    )
+}
+
 fn route(
     input: &CodexHookInput,
     database: &Path,
@@ -5140,15 +5150,11 @@ fn route_delegated_dispatch(
             stored_payload,
         )?;
         delegated.observe_pre_tool_use(state, records.len() as u64, source, boundary)?;
-        Ok(Some(format!(
-            "Delegated execution authorized for the {} actor — {}",
-            stage_work_name(injection.attempt().stage()),
-            injection.purpose()
-        )))
+        Ok(Some(delegated_status_notice(injection.attempt().stage(), false)))
     })();
 
     Ok(match result {
-        Ok(Some(notice)) => CodexHookResponse::Continue.with_notice(notice),
+        Ok(Some(notice)) => CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Status, notice),
         Ok(None) => CodexHookResponse::Continue.without_notice(),
         Err(error) => CodexHookResponse::DenyPreTool {
             reason: format!("Ody delegated dispatch denied: {error}"),
@@ -5277,7 +5283,7 @@ fn route_delegated_post_in_snapshot(
     } else {
         format!("{} actor instruction receipt confirmed — awaiting results", stage_work_name(injection.attempt().stage()))
     };
-    Ok(CodexHookResponse::Continue.with_notice(notice))
+    Ok(CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Status, notice))
 }
 
 fn bind_retained_start_after_post(database: &Path, root: &RootContext<'_>) -> EntryResult<()> {
@@ -5400,7 +5406,7 @@ fn route_subagent_start_in_snapshot(
             {
                 return Err("followup Start does not name its dispatched existing worker".into());
             }
-            return Ok(CodexHookResponse::Continue.with_notice("Existing actor's follow-up work started"));
+            return Ok(CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Status, "Follow-up work started for the existing worker"));
         }
         DurableDelegatedLifecycleView::DispatchPreObserved(observed) => {
             let injection = observed.reservation().injection();
@@ -5442,11 +5448,10 @@ fn route_subagent_start_in_snapshot(
             ) {
                 confirm_concurrent_start(database, &source, error)?;
             }
-            return Ok(CodexHookResponse::Continue.with_notice(format!(
-                "{} actor started — {}",
-                stage_work_name(injection.attempt().stage()),
-                injection.purpose()
-            )));
+            return Ok(CodexHookResponse::Continue.with_notice_kind(
+                CodexHookNoticeKind::Status,
+                delegated_status_notice(injection.attempt().stage(), true),
+            ));
         }
         DurableDelegatedLifecycleView::DispatchPostObserved(pending) => {
             let injection = pending.reservation().injection();
@@ -5490,11 +5495,10 @@ fn route_subagent_start_in_snapshot(
             if let Err(error) = delegated.bind_runtime(state, records.len() as u64, source.clone()) {
                 confirm_concurrent_start(database, &source, error)?;
             }
-            return Ok(CodexHookResponse::Continue.with_notice(format!(
-                "{} actor started — {}",
-                stage_work_name(active_stage),
-                injection.purpose()
-            )));
+            return Ok(CodexHookResponse::Continue.with_notice_kind(
+                CodexHookNoticeKind::Status,
+                delegated_status_notice(active_stage, true),
+            ));
         }
         DurableDelegatedLifecycleView::RuntimeBound(bound) => {
             if !bound_start_matches(&bound, observation) {

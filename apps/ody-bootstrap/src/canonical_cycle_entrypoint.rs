@@ -1667,7 +1667,14 @@ fn delegated_execution_contract(
              Inspect exit_code and the explicit result contract; diagnostic stderr alone is not FAIL. \
              Preserve raw bytes through the runner or declared direct capture; never reconstruct \
              them from model-visible output. Compare identities/hashes in tool code. Preserve \
-             required live review: EOF is missing input, never a passed checkpoint. Only when \
+             required live review: EOF is missing input, never a passed checkpoint. Managed \
+             runner stdin is closed and live program input is unsupported. Declare definition3 \
+             command.input_mode; interactive requirements are preparation-unavailable, not PASS. \
+             Read query_grants_execution as query authority only; current_execution explains \
+             current start/seal conditions. Its deprecated execution_authorized alias does not \
+             revoke existing authority. Positive conditions are rechecked before execution. \
+             An outer PTY and root review-inputs cannot supply program stdin. Only an authorized \
+             native/free-form path may use live input; do not downgrade a managed definition. Only when \
              the approved work includes browser verification, first read \
              skills/ody_skills/references/browser-verification.md under BootstrapRoot. \
              No elapsed-time expiry grants or removes execution authority.",

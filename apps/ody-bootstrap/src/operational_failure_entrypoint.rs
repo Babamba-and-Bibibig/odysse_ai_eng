@@ -28,6 +28,38 @@ use serde_json::json;
 use std::{error::Error, path::Path};
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
+
+/// Read-only explanation of the same review and pending-boundary validators used by Stop.
+/// The supplied operation has already been constrained by current external admissions.
+fn review_context(
+    snapshot: &CanonicalCycleSnapshot,
+    raw: Option<&ody_domain::raw_evidence::RawEvidenceRecord>,
+    next_operation: serde_json::Value,
+) -> Result<serde_json::Value> {
+    let rows = snapshot.records();
+    let current_review = match failure::current(rows, snapshot.state()) {
+        Ok(Some((row, data))) => json!({"status":"current", "record_id":row.source().record_id(),
+            "reason":data.reason,"unfinished":data.unfinished}),
+        Ok(None) => json!({"status":"absent"}),
+        Err(reason) => json!({"status":"stale","reason":reason}),
+    };
+    let observation_context = raw.map(|raw| {
+        let parsed = serde_json::from_str::<OperationalFailureObservationV1>(&raw.body);
+        match parsed {
+            Ok(observation) => json!({"event_id":raw.event_id,
+                "validation_error":observation.validate(rows).err(),
+                "matches_current_state":observation.state_sha256 == CycleStateFingerprint::of(snapshot.state()).digest().to_string(),
+                "original_root":observation.root,"original_head":observation.head}),
+            Err(error) => json!({"event_id":raw.event_id,"validation_error":error.to_string()}),
+        }
+    });
+    let pending = ControlBoundaryService::operational_failure_pending_boundary(rows, snapshot.state())?;
+    Ok(json!({"query_grants_execution":false,"current_review":current_review,
+        "observation_context":observation_context,"pending_boundary":pending,
+        "next_operation":next_operation,
+        "guidance":"Report the observed blocker and last actual result now. No observation means no recorded Ody failure; do not create one by failing another command. Use the current review, original result and supplied pending boundary. A stale review needs only changed evidence reconsidered. Normal waits and project FAIL/UNRUN remain separate. Once actual Ody progress is impossible, record the explicit review, preserve results, complete permitted document closeout and let the current root Stop run. Do not replace this with status/help loops, new checks or delegation. Stop rechecks current owner, head, admissions, return and documents; this query grants no closure."}))
+}
+
 pub(crate) fn is_command(args: &[String]) -> bool {
     args.get(1).is_some_and(|s| s == "cycle") && args.get(2).is_some_and(|s| s == "failure-review")
 }
@@ -145,7 +177,16 @@ pub(crate) fn diagnostic(
     error: &str,
     effect: FailureEffect,
 ) -> String {
-    let recorded = match CanonicalEvidenceStoreFactory.load_snapshot(database, cycle) {
+    let snapshot = CanonicalEvidenceStoreFactory.load_snapshot(database, cycle);
+    let guidance = match &snapshot {
+        Ok(snapshot) if snapshot.state().attempt().is_some() =>
+            "The current root must report this actual failure, complete any outstanding review with cycle failure-review, then handle the current Stop. Repeating status/help with the same evidence, starting new checks or delegating again is not recovery.",
+        Ok(_) =>
+            "Do not recreate a termination that is already stored. Report the last actual result and unfinished History and release status now, then hand over to authorized maintenance. Do not repeat failure-review for a terminated job cycle.",
+        Err(_) =>
+            "Canonical records cannot be read. Report the last confirmed evidence, uncertain effects and unfinished work now, and preserve the error-handling result at the current boundary. Do not repeat the same failed query or execution; hand over to authorized maintenance.",
+    };
+    let recorded = match snapshot {
         Ok(snapshot) if snapshot.state().attempt().is_some() => {
             observe(root, &snapshot, point, operation, event, error, effect)
         }
@@ -161,10 +202,10 @@ pub(crate) fn diagnostic(
     };
     match recorded {
         Ok((id, _)) => format!(
-            "Original error: {error}\nOperational failure observation saved: {id}. This does not mean formal termination, History or release succeeded. The current root must query cycle failure-review and then review the actual evidence."
+            "Original error: {error}\nOperational failure observation saved: {id}. This does not mean canonical termination, History recording or release succeeded. {guidance}"
         ),
         Err(record_error) => format!(
-            "Original error: {error}\nThe operational failure observation is also unsaved/unconfirmed: {record_error}. Preserve the last confirmed evidence and the original execution effects; do not claim successful formal termination or disconnection."
+            "Original error: {error}\nOperational failure observation also unsaved/unconfirmed: {record_error}. Preserve the last confirmed evidence and original execution effects; do not claim successful canonical termination or association release."
         ),
     }
 }
@@ -215,10 +256,21 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             return Err("root-record-id requires an input review".into());
         }
         let raw = reader.latest_cycle_kind(cycle, failure::OBSERVATION_KIND, None)?;
+        let contract = ody_application::services::next_operation_service::NextOperationService::project_snapshot(cycle, &snapshot)?;
+        let contract = crate::codex_hook_entrypoint::constrain_next_operation(contract, root, &database)?;
+        let executable = crate::project_context::current_executable()?;
+        let next_operation = serde_json::from_str(&crate::next_operation_renderer::render_actionable(
+            &contract, crate::next_operation_renderer::RenderContext {
+                executable: executable.to_str().ok_or("executable path is not UTF-8")?,
+                database: database.to_str().ok_or("database path is not UTF-8")?,
+                repository_root: root.to_str(),
+            })?)?;
+        let context = review_context(&snapshot, raw.as_ref(), next_operation)?;
         println!(
             "{}",
             json!({"cycle_id":cycle,"root_record_id":latest_root(snapshot.records()).map(|r| r.source().record_id()),
             "observation":raw.map(|r| json!({"event_id":r.event_id,"body":r.body})),
+            "context":context,
             "request_fields":["observation_id","classification=ody_progress_impossible","reason","unfinished"],
             "record_argv_prefix":[crate::project_context::current_executable()?,"cycle","failure-review","--repo-root",root,
                 "--root-record-id",latest_root(snapshot.records()).ok_or("root absent")?.source().record_id()],

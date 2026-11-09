@@ -648,36 +648,37 @@ A cycle with a saved operational-error termination barrier is not eligible for a
 
 #### 5.2.1 Initial Diagnosis, Notification, and Handoff After Confirming an Actual Failure
 
-- **Start conditions:** Immediately check actual anomaly evidence, such as server/turn interruption events, admission rejection of a current formal operation, rejection of a recovered worker's access to declared material,
-  approval requests invisible to the user, approval notifications remaining after termination, or Stop guidance contradicting currently permitted operations.
-  Do not invent a failure merely because work takes a long time or a wait expires.
-  Do not remain silent until evidence collection is complete; first report the current Stage/attempt, last success, directly confirmed blockage, and next checks.
-- **Query scope:** Compare the current cycle's official status and binding state, necessary canonical records, the relevant worker's recent trace,
-  and original instruction/return. Collect cycle/head, root and child session/turn, dispatch/tool/event IDs,
-  rejection reasons, approval requests/decisions/execution results, changed files, check results, and remaining work. Link display names
-  to exact runtime IDs only when necessary. Leave unchecked items uncertain; do not repeatedly output entire DBs or sessions.
+- **Trigger conditions:** Investigate immediately upon receiving actual evidence of an anomaly, such as a server/turn interruption, admission rejection of a currently formal operation, denied access to declared materials for a recovered assignee,
+  an approval request invisible to the user, approval notifications remaining after termination, or Stop guidance that contradicts currently permitted operations.
+  Do not declare an incident merely because an operation takes a long time or a wait expires.
+  Do not remain silent until evidence collection is complete: first report the current stage/attempt, last success, directly confirmed blocker, and next item to check.
+- **Lookup scope:** Determine the next action first from diagnostics, actual returns, and direct evidence already received. Only when facts are missing, compare the current cycle's official status and connection state, necessary canonical records, and the assignee's recent trace against
+  the original instructions and return. Collect cycle/head, root and child session/turn, dispatch/tool/event IDs,
+  rejection reasons, approval requests/decisions/execution results, changed files, check results, and remaining work. Map display names
+  to exact runtime IDs only when necessary. Leave unverified items unresolved, and do not repeatedly dump the entire DB or all sessions.
   For direct SQL, use `sqlite3 -readonly -safe -init /dev/null '<DB>' '<SELECT>'` and limit it to necessary columns and rows.
-  Check an unclear schema once. Do not write to the DB, bypass paths, or investigate the host outside scope.
-  Apply [the DB query and evidence-use procedure](skills/ody-orchestration/references/evidence-lookup.md) when selecting necessary records, checking bodies, and constructing the next instruction.
-- **Assessment:** Distinguish `running`, PermissionRequest, approval decisions, actual execution start/end, normal final, and canonical acceptance.
-  Pre-execution rejection means non-execution, but a call with no result may have uncertain effects. Read rejection is not evidence of file loss or corruption.
-  Ordinary user input may restore the same cycle binding, so do not claim that every case requires a recovery keyword.
-  Record external-service interruption causes, Ody recovery failure, host approval issues, and orchestrator command/wait mistakes separately.
-- **Approval-request delivery:** Check the exact request content, originating worker, and original call. If UI confirmation is needed, ask the user whether that
-  request is visible, but do not repeatedly ask them to approve the same request after they answer “not visible.” Distinguish a global approval notification
-  from displayed request details and decision buttons. Record what has been confirmed at each step: request→host receipt→screen delivery→decision→resumption of the original call;
-  do not guess internal causes. Do not hide an approval blockage with no response path behind `wait_agent`,
-  or resolve it through automatic approval, worker replacement, or rerunning the same command.
-- **When continuation is impossible:** If admission, binding, approval delivery, or similar issues remain blocked after reviewing formal recovery available under current authority,
-  and no new evidence or executable operation exists, stop repeating at that point. This includes recovery review itself being rejected before execution.
-  Repeated Stop guidance is not new authority. If the fatal-error exception in §3.10 applies, add the problem to Case under §5.2,
-  report the error and remaining work, and follow incomplete termination at the actual root Stop. Do not delay guidance until investigation records are complete. Distinguish single tool rejections and normal waits
-  from actual execution failures and blocked recovery paths; do not arbitrarily begin maintenance or a new cycle after unbinding.
-- **Case and handoff:** Apply the during-work recording and transfer criteria in [the document management skill](skills/ody-maintenance-docs/SKILL.md).
-- **Post-termination boundary:** After normal completion, automatic error termination, or user termination, verify canonical termination and root unbinding. Preserve remaining subagent approval
-  notifications, processes, and late returns as separate states. Cycle termination alone does not establish host-request cancellation or process termination.
-  If no approved formal cleanup path exists, record the uncertain state and necessary next action; do not rerun the terminated cycle.
-  If only documents/skills changed, do not report that actual interruption recovery or the approval UI has also been fixed.
+  If the schema is unclear, inspect it once. Do not write to the DB, bypass paths, or investigate out-of-scope hosts.
+  Apply the [DB lookup and evidence-use procedure](skills/ody-orchestration/references/evidence-lookup.md) when selecting necessary records, inspecting their bodies, and composing the next instructions.
+  A lookup argv for the same Blocked state is not work to repeat. Correct exact arguments using the supplied values; if execution is in progress, receive its original result. Use existing reporting authority for normal FAIL/UNRUN and partial results; only actual inability to proceed in Ody leads to failure-review → permitted closeout → the current root Stop. Do not re-collect already sufficient evidence through status/help/another assignee or explore internal Ody repairs within the job cycle.
+- **Assessment:** Distinguish `running`, PermissionRequest, approval decisions, actual execution start/end, a normal final, and canonical adoption.
+  A pre-execution rejection means the operation did not run, but a call without a result may have unknown effects. Denied reads are not evidence of file loss or corruption.
+  Ordinary user input may restore the same cycle connection, so do not assume a recovery keyword is required in every case.
+  Record external service outage causes, Ody recovery failures, host approval problems, and Orchestra command/wait mistakes separately.
+- **Approval request delivery:** Verify the exact request, sending assignee, and original call. If UI confirmation is needed, ask the user whether that
+  request is visible, but after a “not visible” answer, do not repeatedly ask them to approve the same request. Distinguish the visibility of a global approval notification
+  from the visibility of request details and decision buttons. Record what has been confirmed at each step: request → host receipt → UI delivery → decision → original call resumption.
+  Do not speculate about internal causes. Do not hide an approval failure with no response path behind `wait_agent`,
+  or try to resolve it through automatic approval, assignee replacement, or rerunning the same command.
+- **When continuation is impossible:** After considering formal recovery available under current authority, if admission, binding, approval delivery, or similar barriers
+  leave no new evidence or executable action, stop repeating at that point. This includes cases where the recovery review itself
+  was rejected before execution. Repeated Stop guidance is not new authority. If the fatal-error exception in §3.10 applies, follow §5.2 to
+  add the problem to a Case, report the error and remaining work, and follow the incomplete termination performed by the actual root Stop. Do not delay notification until the investigation record is complete. Distinguish isolated tool rejections and normal waits
+  from actual execution failures and blocked recovery paths, and do not arbitrarily start maintenance or a new cycle after release.
+- **Cases and handoff:** Apply the in-work recording and transfer criteria in the [documentation management skill](skills/ody-maintenance-docs/SKILL.md).
+- **Post-termination boundary:** After normal completion, automatic error termination, or user termination, verify canonical termination and release of the root connection. Preserve remaining child-assignee approval
+  notifications, processes, and late returns as separate states. Do not claim that cycle termination alone canceled host requests or terminated processes.
+  If no approved formal cleanup path exists, record the unresolved state and necessary next actions without
+  rerunning the terminated cycle. If only documents or skills were changed, do not report that actual interruption recovery or the approval UI was also fixed.
 
 <a id="cycle-flow-5-3"></a>
 

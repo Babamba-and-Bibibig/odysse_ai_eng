@@ -35,6 +35,8 @@ Before selection or redispatch, root reviews the actual user scope and the affec
 
 ## Rejection and preparation examples
 
+`query_grants_execution:false` means this read grants no new authority. The deprecated `execution_authorized:false` alias has that same meaning. Read `current_execution` for current assignment, actor, input-review, restriction, start and seal conditions. `runnable` in prerequisites describes selection conditions only. A positive condition is not host approval or a lease: use the original worker command, which rechecks current authority and inputs; sealed/returned assignments stay closed.
+
 Read the matching cases after [failure triage](../SKILL.md#failure-triage). These are review examples, not observations of a live incident or permission to execute. A proposed command/input change still follows the current selection, lock, role and host-permission contract. An unavailable original request leaves its cause unconfirmed.
 
 | Observed evidence | Next judgment or action |
@@ -60,6 +62,8 @@ Use this section only when a proposed or existing helper affects a check's obser
 Design or code changes belong to the authorized preparation role before definition locking, or to the existing correction/revision path afterward. Test does not rewrite product code, tests or fixtures. Give the current role the applicable acceptance condition, observed producer format and exact permitted evidence locations through the existing instruction contract; do not add a parallel result schema. Managed v2 uses the registered complete command and runner capture, not an unregistered wrapper or direct execution.
 
 Review the applicable examples below against actual code/artifacts. They are illustrative mistakes, not findings about an unavailable original audit tool.
+
+Match the helper's actual input need to the runner before execution. Managed verification closes stdin and cannot deliver live review JSON: definition3 `command.input_mode` may declare `noninteractive` or `interactive`. An explicit interactive requirement becomes adapter-observed preparation unavailability; preserve its acceptance condition and UNRUN reason while independent checks remain available. An outer PTY does not open the child's stdin. `review-inputs` reviews later user instructions and cannot answer the program. Omitted legacy declarations do not permit inferring input usage or reclassifying an earlier EOF FAIL. Live input is available only through a separately authorized native/free-form path; never downgrade a locked managed definition to bypass it.
 
 | Review example | What the review must establish |
 | --- | --- |
