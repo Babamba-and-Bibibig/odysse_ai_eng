@@ -16,6 +16,7 @@ use super::*;
 
 mod context_delivery;
 mod requests;
+mod review_basis;
 mod notice;
 pub(super) use notice::{CloseoutNotice, closeout_notice, closeout_observation};
 
@@ -595,10 +596,7 @@ fn completion_id(id: &str, files: &Value) -> String {
 
 pub(super) fn completed(root: &RootContext<'_>, pending: &Value) -> EntryResult<bool> {
     let Ok(files) = documents(root) else { return Ok(false) };
-    let id = pending["id"].as_str().ok_or("closeout receipt lacks id")?;
-    Ok(read_event(root, &completion_id(id, &files))?.is_some_and(|completion| {
-        completion["documents"] == files && completion["pending_id"] == id
-    }))
+    review_basis::complete(root, pending, &files, review_basis::for_documents(root, pending, &files)?.as_ref())
 }
 
 fn closeout_command(root: &RootContext<'_>, pending: &Value, operation: &str) -> EntryResult<String> {
@@ -625,8 +623,15 @@ fn closeout_context(root: &RootContext<'_>, pending: &Value) -> EntryResult<Stri
 /// Stop reasons and PreTool denials are visible in the host UI. The full model
 /// instructions remain available through the authenticated status command.
 fn closeout_visible_context(root: &RootContext<'_>, pending: &Value) -> EntryResult<String> {
-    let state = if completed(root, pending)? {
-        "Document review complete · awaiting confirmation of actual termination"
+    let files = inventory(root);
+    let basis = review_basis::for_documents(root, pending, &files)?;
+    if review_basis::complete(root, pending, &files, basis.as_ref())? {
+        return Ok(if pending["kind"] == "normal" {
+            "The job cycle has not ended. Document and input review is complete. Execute the current formal FinalClose operation. There is no need to reread or edit all documents."
+        } else { "The job cycle has not ended. Document and input review is complete. Await termination confirmation at the actual Stop." }.into());
+    }
+    let state = if basis.as_ref().is_some_and(|b| b["documents"] == files) {
+        "Document review complete · New user input needs a decision"
     } else if entry(root, "ender.md").is_err() {
         "project/doc/ender.md cannot be read; recovery required"
     } else {
@@ -638,7 +643,7 @@ fn closeout_visible_context(root: &RootContext<'_>, pending: &Value) -> EntryRes
         _ => "Normal closeout",
     };
     Ok(format!(
-        "Job cycle has not ended. {kind}: {state}.\nRead the full closeout instructions with the following command and continue document review. Do not begin new product work.\n{}",
+        "The job cycle has not ended. {kind}: {state}.\nUse the following command to check the remaining review and current evidence. Do not start new product work.\n{}",
         closeout_command(root, pending, "status")?,
     ))
 }
@@ -658,6 +663,25 @@ pub(super) fn closeout_context_with_body(
 ) -> EntryResult<String> {
     let command = closeout_command(root, pending, "finish")?;
     let status = closeout_command(root, pending, "status")?;
+    let files = inventory(root);
+    let basis = review_basis::for_documents(root, pending, &files)?;
+    if pending["kind"] == "normal" && let Some(basis) = &basis
+        && basis["documents"] == files {
+        let ready = review_basis::complete(root, pending, &files, Some(basis))?;
+        let next = if ready {
+            "Document and input review is complete. Execute the current formal FinalClose operation.".to_owned()
+        } else {
+            format!("Answer the new input directly and decide only the remaining requests. There is no need to review all documents or rewrite 02.\n{command} --input-json '{{\"requests\":[{{\"source_id\":\"provided new input ID\",\"disposition\":\"closeout or after_closeout\",\"reason\":\"answer or incorporation location, or remaining work\"}}]}}'")
+        };
+        let ender = entry(root, "ender.md")?;
+        let delivery = context_delivery::ender_delivery(root, pending, &ender)?;
+        let delivered = read_event(root, &format!("{}-delivered", delivery["id"].as_str().ok_or("missing delivery id")?))?.is_some();
+        let body = if force_body || !delivered {
+            format!("\nPreserve the document review evidence. Instruction body needed in the current receiving context:\n<project-ender>\n{ender}\n</project-ender>{}", context_delivery::marker(&delivery))
+        } else { String::new() };
+        return Ok(format!("The job cycle has not ended. Review evidence for the same documents: {}.\n{next}\n{}{body}",
+            basis["receipt"], requests::review_context(root, pending, true)?));
+    }
     let review_state = if completed(root, pending)? {
         "Closeout documents complete · awaiting delivery of termination guidance and confirmation of actual termination"
     } else {
@@ -688,14 +712,20 @@ pub(super) fn closeout_context_with_body(
     if !force_body && read_event(root, &format!("{}-delivered", delivery["id"].as_str().ok_or("missing context id")?))?.is_some() {
         let request_context = requests::review_context(root, pending, false)?;
         return Ok(format!(
-            "Job cycle has not ended. The same session/head/current ender body has already been displayed. Reuse the existing body, but reread it with status if you do not remember it or need it after compaction. FinalClose has not yet been confirmed.\nBody reference: {}\nTermination reason: {}\nCurrent review state: {review_state}\n{request_context}\nReread the body:\n{status}\nComplete document review or redeliver the existing completion:\n{command} --input-json '<existing per-document review JSON and requests decisions>'",
+            "The job cycle has not ended. The current ender body has already been output to the same recipient. Reuse the existing body, but reread it through status if you do not remember it or need it after compaction. FinalClose has not yet been confirmed.\nBody reference: {}\nTermination reason: {}\nCurrent review state: {review_state}\n{request_context}\nReread the body:\n{status} --reread true\nComplete document review or redeliver an existing completion:\n{command} --input-json '<required per-document review JSON and new requests decisions>'",
             delivery["id"], pending["reason"],
         ));
     }
     let request_context = requests::review_context(root, pending, true)?;
+    let document_scope = if let Some(basis) = &basis {
+        let changed: Vec<_> = PROJECT_DOCUMENT_FILES.iter().filter(|name| basis["documents"][**name] != files[**name]).collect();
+        format!("Review only the files changed since the previous review: {}. Preserve existing document reviews and request decisions. Do not edit 02 again merely as a formality. Put decisions for changed paths in documents and only new inputs in requests.", json!(changed))
+    } else {
+        "This is the initial closeout. Review all nine files individually and update 02_recent_changes.md with the actual final results. Compare documents decisions against the baseline hashes from the initial closeout.".to_owned()
+    };
     Ok(format!(
-        "Job cycle has not ended. FinalClose has not yet been confirmed.\nCurrent review state: {review_state}\nTermination reason: {}\n{}/doc/ender.md actual contents:\n<project-ender>\n{ender}\n</project-ender>\nCurrent document inventory: {}\nOrganize only this job cycle's actual product changes, check results, FAIL/UNRUN, and remaining work according to each document's role. You must update 02_recent_changes.md with the final results of this job cycle. This closeout authority does not include product source changes, additional checks, delegation, or retries. Do not execute the Ody root ender.md or automatically close out ody_doc/.\nModify documents only using apply_patch on the nine paths above. If you modified or restored ender.md itself, reread its current contents with the following standalone command before confirming:\n{status}\nThen confirm by appending --input-json '<JSON>' to the following standalone command:\n{command}\nJSON format: {{\"summary\":\"Summary of actual product work\",\"documents\":[{{\"path\":\"filename\",\"disposition\":\"updated or unchanged\",\"reason\":\"Actual reason for the change or NO CHANGE\"}}]}}. Review each of the nine files exactly once; updates are checked against the hashes from the start of closeout. After confirmation, execute the original normal termination command as a new input, or continue the actual Stop for error/user termination.",
-        pending["reason"].as_str().unwrap_or("cycle completion"),
+        "Job cycle not ended. FinalClose has not yet been finalized.\nCurrent review status: {review_state}\nTermination cause: {}\nActual contents of {}/doc/ender.md:\n<project-ender>\n{ender}\n</project-ender>\nCurrent document inventory: {}\nRecord only this job cycle's actual product changes, check results, FAIL/UNRUN, and remaining work according to each document's role. {document_scope} This closeout authority does not include product source edits, additional checks, delegation, or retries. Do not run the Ody root ender.md or automatically close out ody_doc/.\nModify documents only through apply_patch for the nine paths above. If you edited or restored ender.md itself, reread its current contents with the following standalone command before confirming:\n{status}\nThen confirm by appending --input-json '<JSON>' to the following standalone command:\n{command}\nJSON format: {{\"summary\":\"Summary of actual product work\",\"documents\":[{{\"path\":\"Filename\",\"disposition\":\"updated or unchanged\",\"reason\":\"Actual explanation for the change or NO CHANGE\"}}]}}. Determine changes by comparing against the hashes at the start of closeout, and do not omit any paths changed since the previous review. After confirmation, run the original normal termination command as a new input, or continue the actual Stop for error/user termination.",
+        pending["reason"].as_str().unwrap_or("job cycle completion"),
         root.project_root,
         inventory(root),
     ) + &format!("\n{request_context}") + &context_delivery::marker(&delivery))
@@ -831,12 +861,15 @@ pub(super) fn prepare(
     Ok(Some(closeout_context_for_input(root, &pending, input)?))
 }
 
-pub(super) fn finish(root: &RootContext<'_>, pending: &Value, review: Value) -> EntryResult<Value> {
+pub(super) fn finish(root: &RootContext<'_>, pending: &Value, mut review: Value) -> EntryResult<Value> {
     let files = documents(root)?;
     let id = pending["id"].as_str().ok_or("missing closeout id")?;
+    let basis = review_basis::for_documents(root, pending, &files)?;
+    let same_documents = basis.as_ref().is_some_and(|b| b["documents"] == files);
+    let same_ender = basis.as_ref().is_some_and(|b| b["documents"]["ender.md"] == files["ender.md"]);
     let ender_read =
         format!("{id}-ender-{}", files["ender.md"]["sha256"].as_str().ok_or("missing ender hash")?);
-    if read_event(root, &ender_read)?.is_none() {
+    if !same_ender && read_event(root, &ender_read)?.is_none() {
         return Err(format!(
             "read the current project ender through project-docs status before confirming closeout:\n{}",
             closeout_command(root, pending, "status")?,
@@ -846,11 +879,17 @@ pub(super) fn finish(root: &RootContext<'_>, pending: &Value, review: Value) -> 
     if read_event(root, &completion_id)?.is_some() {
         return Ok(json!({"status":"already_complete", "receipt":completion_id}));
     }
+    if same_documents && review.get("summary").is_none() {
+        review["summary"] = basis.as_ref().unwrap()["review"]["summary"].clone();
+    }
     if review["summary"].as_str().is_none_or(|value| value.trim().is_empty()) {
         return Err("project document closeout needs the actual product summary".into());
     }
-    requests::validate_review(root, pending, &review)?;
-    let entries = review["documents"].as_array().ok_or("review each project document")?;
+    review_basis::merge_requests(root, pending, &mut review, basis.as_ref())?;
+    if same_documents && review.get("documents").is_none() {
+        review["documents"] = json!([]);
+    }
+    let entries = review["documents"].as_array().ok_or("review each changed project document")?;
     let mut seen = BTreeSet::new();
     for entry in entries {
         let name = entry["path"].as_str().ok_or("missing reviewed document path")?;
@@ -868,21 +907,28 @@ pub(super) fn finish(root: &RootContext<'_>, pending: &Value, review: Value) -> 
             .into());
         }
     }
-    if seen.len() != PROJECT_DOCUMENT_FILES.len() {
-        return Err("review all nine project documents, including unchanged reasons".into());
+    if PROJECT_DOCUMENT_FILES.iter().any(|name| !seen.contains(name)
+        && basis.as_ref().is_none_or(|b| b["documents"][*name] != files[*name])) {
+        return Err("review every unreviewed or changed project document".into());
     }
-    if files["02_recent_changes.md"] == pending["documents"]["02_recent_changes.md"] {
+    if basis.is_none() && files["02_recent_changes.md"] == pending["documents"]["02_recent_changes.md"] {
         return Err(
             "project/doc/02_recent_changes.md must record the actual final work before closeout"
                 .into(),
         );
     }
+    let delivery_id = if same_ender {
+        basis.as_ref().unwrap()["ender_delivery_id"].clone()
+    } else {
+        context_delivery::ender_delivery(root, pending, &entry(root, "ender.md")?)?["id"].clone()
+    };
     record_event(
         root,
         &completion_id,
         json!({"phase":"closeout_complete",
         "pending_id":id, "session":pending["session"], "turn":pending["turn"],
-        "documents":files, "review":review}),
+        "documents":files, "review":review, "ender_delivery_id":delivery_id,
+        "previous_review":basis.as_ref().map(|b| &b["receipt"])}),
     )?;
     Ok(json!({"status":"complete", "receipt":completion_id}))
 }
@@ -956,7 +1002,8 @@ pub(super) fn command_matches(
     input: &CodexHookInput,
 ) -> bool {
     let Ok(options) = CliOptions::parse(&arguments[3..]) else { return false };
-    options.ensure_only(&["repo-root", "cycle-id", "session-id", "turn-id", "input-json"]).is_ok()
+    options.ensure_only(&["repo-root", "cycle-id", "session-id", "turn-id", "input-json", "reread"]).is_ok()
+        && options.value("reread").is_none_or(|value| value == "true")
         && options.value("repo-root") == Some(root.bootstrap_root)
         && options.value("cycle-id") == Some(root.cycle_id)
         && options.value("session-id") == Some(input.runtime_session_id())
@@ -1086,6 +1133,12 @@ pub(super) fn resume_stop(
         }
     }
     let Some(pending) = pending(root, snapshot.records(), input)? else { return Ok(None) };
+    // A saved legacy failure closeout is evidence of unfinished aftercare,
+    // not a requirement to finish documents before revoking execution.
+    if pending["kind"] == "failed" {
+        return terminal::close_failed_cycle(input, context.database_path(), root,
+            pending["reason"].as_str().ok_or("missing original failure")?).map(Some);
+    }
     if !completed(root, &pending)? {
         return Ok(Some(terminal::StopBoundaryOutcome::new(
             CodexHookResponse::Block { reason: closeout_visible_context(root, &pending)? },
@@ -1143,7 +1196,7 @@ pub(super) fn resume_stop(
 pub(crate) fn run(args: &[String]) -> EntryResult<()> {
     let command = args.first().ok_or("expected project-docs status or finish")?;
     let options = CliOptions::parse(&args[1..])?;
-    options.ensure_only(&["repo-root", "cycle-id", "session-id", "turn-id", "input-json"])?;
+    options.ensure_only(&["repo-root", "cycle-id", "session-id", "turn-id", "input-json", "reread"])?;
     let roots = resolve_project_roots(options.required_non_blank("repo-root")?)?;
     let bootstrap = roots.bootstrap_root().as_path();
     let manager = ProjectCodexHookManager::new(bootstrap)?;
@@ -1175,7 +1228,12 @@ pub(crate) fn run(args: &[String]) -> EntryResult<()> {
     }
     match command.as_str() {
         "status" => {
-            let context = closeout_context_with_body(&root, &pending, true)?;
+            let force_body = match options.value("reread") {
+                None => false,
+                Some("true") => true,
+                _ => return Err("reread must be true when explicitly requesting the full ender".into()),
+            };
+            let context = closeout_context_with_body(&root, &pending, force_body)?;
             let mut output = std::io::stdout().lock();
             writeln!(output, "{context}")?;
             output.flush()?;

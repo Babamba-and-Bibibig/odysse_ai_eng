@@ -46,28 +46,8 @@ pub(super) fn review_before_new_cycle(
 }
 
 fn review_terminal_effects(bootstrap: &Path, cycle: &str) -> EntryResult<()> {
-    use ody_application::ports::project_history_store::ProjectHistoryReader;
-    use ody_domain::project_history::LifecycleEventKindV1;
-    let control = BashAdmissionStore::new(bootstrap, cycle)?;
-    let _lock = control.try_cycle_control_lock()?;
-    let history = ody_evidence_db::ProjectHistoryStoreFactory::new()
-            .open_read_only(bootstrap.join(".xavi/bootstrap_history.sqlite3"))?;
-        let projects = history.read_project_ids()?;
-        let [project] = projects.as_slice() else {
-            return Err("operational exit review requires exact project History".into());
-        };
-        let lifecycle = history.read_lifecycle(project)?;
-        let database = bootstrap.join(".xavi/cycles").join(cycle).join("canonical.sqlite3");
-        let snapshot =
-            ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, cycle)?;
-        if !snapshot.state().is_terminal()
-            || !lifecycle.events().iter().any(|event| {
-                event.kind() == LifecycleEventKindV1::LogicalCycleTerminalBound
-                    && event.logical_cycle_id() == Some(cycle)
-            })
-        {
-            return Err(format!("Formal closeout is incomplete for job cycle {cycle}, which received a termination request or ended with an error. General conversation and Ody maintenance are available; review the existing termination evidence before new project execution.").into());
-        }
+    let database = bootstrap.join(".xavi/cycles").join(cycle).join("canonical.sqlite3");
+    let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, cycle)?;
         let heads = snapshot
             .records()
             .iter()
@@ -161,14 +141,7 @@ pub(super) fn pending_conversation_boundary(
                     "canonical":canonical, "mutation_owner":"exclusive kernel lease acquired",
                     "canonical_completion":"not_claimed", "history_completion":"unconfirmed",
                     "execution_cancellation":"not_performed", "unfinished":"Original request and any partial preparation remain preserved; no product work is marked complete."});
-                let body = serde_json::json!({"schema":"ody.operational-exit-observation.v1", "installation_id":installation,
-                    "cycle_id":pending, "reason":reason, "evidence":evidence});
-                evidence["database_recording"] = match crate::operational_failure_entrypoint::write(
-                    bootstrap.as_path(), pending, input.runtime_turn_id().map(str::to_owned),
-                    "ody.operational-exit-observation.v1", body.to_string(), "Ody preparation exit observation") {
-                        Ok((id, sha256)) => serde_json::json!({"status":"stored", "event_id":id, "body_sha256":sha256}),
-                        Err(error) => serde_json::json!({"status":"unavailable", "error":error.to_string()}),
-                    };
+                evidence["database_recording"] = serde_json::json!({"status":"not_performed"});
                 evidence
             }).map_err(Into::into)
     };
@@ -379,21 +352,8 @@ pub(super) fn after_failed_stop(
             "execution_cancellation":"not_performed", "history_completion":"unconfirmed",
             "unfinished":"Preserve the original task, stage, returns and FAIL/UNRUN; no remaining work was marked complete."
         });
-        let observation = serde_json::json!({"schema":"ody.operational-exit-observation.v1",
-            "installation_id":installation,"cycle_id":root.cycle_id,"reason":error,"evidence":evidence});
-        evidence["database_recording"] = match crate::operational_failure_entrypoint::write(
-            Path::new(root.bootstrap_root),
-            root.cycle_id,
-            input.runtime_turn_id().map(str::to_owned),
-            "ody.operational-exit-observation.v1",
-            observation.to_string(),
-            "Ody operational exit observation",
-        ) {
-            Ok((id, sha256)) => {
-                serde_json::json!({"status":"stored","event_id":id,"body_sha256":sha256})
-            }
-            Err(error) => serde_json::json!({"status":"unavailable","error":error.to_string()}),
-        };
+        evidence["database_recording"] = serde_json::json!({"status":"not_performed",
+            "reason":"terminal publication precedes optional DB recording"});
         manager
             .end_operational_failure(
                 installation,
@@ -405,7 +365,12 @@ pub(super) fn after_failed_stop(
             .map(Some)
             .map_err(Into::into)
     };
-    render_exit(attempt(), error)
+    let outcome = render_exit(attempt(), error).into_response();
+    let reason = match outcome {
+        CodexHookResponse::WithNotice { notice: Some(notice), .. } => notice,
+        _ => format!("Ending the current response due to an Ody progress error: {error}"),
+    };
+    terminal::StopBoundaryOutcome::new(CodexHookResponse::FinalizeRootStop { reason }, None)
 }
 
 fn render_exit(
@@ -495,21 +460,7 @@ pub(super) fn unreadable_conversation_boundary(
             "canonical_completion":"unconfirmed", "history_completion":"unconfirmed",
             "execution_cancellation":"not_performed", "unfinished":"Original work and effects remain unconfirmed; preserve all existing databases."
         });
-        let body = serde_json::json!({"schema":"ody.operational-exit-observation.v1",
-            "installation_id":installation,"cycle_id":cycle,"reason":original_error,"evidence":evidence});
-        evidence["database_recording"] = match crate::operational_failure_entrypoint::write(
-            bootstrap.as_path(),
-            cycle,
-            input.runtime_turn_id().map(str::to_owned),
-            "ody.operational-exit-observation.v1",
-            body.to_string(),
-            "Ody operational exit observation",
-        ) {
-            Ok((id, sha256)) => {
-                serde_json::json!({"status":"stored","event_id":id,"body_sha256":sha256})
-            }
-            Err(error) => serde_json::json!({"status":"unavailable","error":error.to_string()}),
-        };
+        evidence["database_recording"] = serde_json::json!({"status":"not_performed"});
         manager
             .end_operational_failure(
                 installation,

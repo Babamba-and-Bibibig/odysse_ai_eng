@@ -33,6 +33,8 @@ using current code, call paths, and stored evidence; do not invent behavior or s
 
 ### 1.1 Four Markers That Identify Formal Requests
 
+When requesting a marker, follow the [direct chat input guidance](starter.md#direct-control-input). Do not accept control commands through selectable responses in a question tool. Distinguish ordinary questions and quotations from control input.
+
 | User input | Permitted circumstances and meaning |
 | --- | --- |
 | The first non-empty line starts with `job_cycle start)` | Accept a new task at Stage 1 when no unfinished cycle is linked. |
@@ -44,7 +46,7 @@ Do not execute a mistyped marker or a marker placed mid-sentence on the first co
 
 Use the `계속` marker only at Stage 3. The `복구` and `종료` markers are manual interventions for problems, not required inputs for normal progress or automatic termination.
 
-**Distinguish input from stored records:** Recognize a new command only at the beginning of the first non-empty line, allowing indentation spaces. Reject that line if it contains different current-edition markers, and preserve the remaining lines as explanatory data. Markers mid-sentence, inside backticks, quotations, code blocks, or JSON responses are not new commands. Pasted text that itself starts with a command on its first line is accepted as a command, so use a report title or quotation format. For already stored canonical/raw/History records, also recognize the inclusion rules in effect at the time after verifying the exact original text, session/turn, and linkage; do not turn stored records into new commands. **Consumption of termination input:** New termination classification, input reception, document finalization, and termination validation at the actual Stop use the same first-line rule. Retain checks for conflicts with other control markers, actual user authority, and duplicates, and do not require the command to be re-entered on its own. Do not re-output an earlier completion report as the result of follow-up work requested alongside it.
+**Distinguishing input from stored records:** A new command is recognized only at the beginning of the first nonempty line (leading indentation spaces are allowed). If that line contains different current-version markers, reject it; preserve the remaining lines as descriptive data. Markers in the middle of a sentence, backticks, quotations, code blocks or JSON responses are not new commands. If pasted text itself begins with a command on its first line, it will be accepted as a command, so use a report title or quotation format. For already stored canonical/raw/History records, validate the exact original text, session/turn and linkage, then also recognize the inclusion rules in effect at the time; do not turn stored records into new commands. **Consuming termination input:** Classification and receipt of new termination input and ending a response at an actual Stop use the same first-line rule. Retain checks for conflicts with other control markers, actual user authority and duplicates; do not require a standalone re-entry. Do not reproduce a previous completion report as the result of follow-up work requested alongside it.
 
 Questions, explanations, status inquiries, and ordinary work requests that do not meet the marker and state conditions do not grant formal authority to proceed.
 For a linked cycle, retain the same mode, monitoring, and restrictions, and automatically hand off normal session interruptions using the actual input.
@@ -221,12 +223,16 @@ Initial instruction registration, review, execution, and return receipt for Stag
 
 ### 3.3 Stage 3 — User Approval or Correction
 
-- Read the actual continuation marker and answer the user sent regarding the Stage 2 plan. Do not infer approval merely
-  because the hook received an answer.
-- Store the actual choice with `cycle approve` or `cycle correct` from the current guidance.
-  The approval decision `Approved` proceeds to Stage 4. For a correction requiring plan changes, preserve the original text with `cycle correct`, then use `cycle partial-report` in the current guidance to review the unapproved plan, unstarted product work, and correction request and connect them to reporting/termination. Do not rewrite the plan at Stage 3 or create a 3→2 transition or automatic approval. The backward-stage action in the existing `CorrectionRequiresStage2` is for reading historical records.
-- Ask questions if information needed for interpretation is missing. Do not demand the continuation marker again to approve the Stage 4 detailed plan,
-  or manufacture a Stage 3 state to perform maintenance work.
+- If a plan decision is needed, instruct the user to send `job_cycle continue)` and their actual approval or correction directly in a new chat message. Use question tools only to clarify information needed for interpretation, not to receive formal markers in place of direct input.
+
+- Read the actual continue marker and response the user sent about the Stage 2 plan. Do not infer approval merely because the hook received a response.
+- Record the actual choice using `cycle approve` or `cycle correct` from the current guidance.
+  An approval judgment of `Approved` proceeds to Stage 4. For an actual plan correction, preserve the original text with `cycle correct`, then follow the `TerminatePlanChange` guidance. Use `cycle early-terminate --db … --cycle-id …` to read the initial plan, actual correction, current head/root, and input format, then submit the exact references, revision, reason, and concrete `changed_plan` through `--input-json stdin` for the protected write. The DB becomes `EarlyTerminated`, preserving the original Stage3 attempt. Do not convert ordinary questions, approval, or normal waiting into this termination. Retain the ability to read historical backward-stage and partial-report actions.
+
+  <a id="stage3-early-briefing"></a>
+
+  After early termination, deliver **the initial plan → the actual user change request → the concrete revised plan → the reason for early termination and the actual storage/cleanup status → direct-input instructions with a copyable `job_cycle start)` containing the revised plan**. Base this on the CLI's `briefing` and the actual Stop receipt; do not equate successful storage with completed disconnection. The actual original root Stop checks execution constraints and binds History before disconnecting. If it fails, handle only the remaining cleanup for the same record. A Stage9 assignee, HTML, Stage10, and product-document closeout are not required; do not automatically issue a new Start or reuse Continue.
+- Ask questions if information needed for interpretation is missing. Do not request another continue marker to obtain approval for the Stage 4 detailed plan, or manufacture a Stage 3 state to perform maintenance.
 
 <a id="stage-4"></a>
 
@@ -358,78 +364,36 @@ The dedicated `PartialWorkForReport` decision preserves actual intake and existi
 
 ### 3.10 Stage 10 — Final Delivery and Termination
 
-- The orchestrator checks the actual completion scope, failures, UNRUN, and remaining risks, writes the final report body once,
-  and passes it through `user_summary_input` of `final-close`. Determine the outcome from the actual `Complete/Failed/Blocked/Incomplete`.
-- Before document closeout for normal completion, errors, or user termination, apply [the outstanding-request reconciliation](skills/ody_skills/SKILL.md#closeout-requests).
-  Link requests received before closeout to actual results, Case recording locations, reasons for deferral, and post-termination handling. The closeout input list is not the requirements list
-  for the entire conversation; distinguish input storage, Case incorporation, handoff, and work completion. Retain the current root's permitted scope for Case additions and the frozen final delivery below.
-- Use `observed_timing` in the FinalClose guidance for request→current stored observations and the Stage 3 approval
-  wait at the same canonical cutoff. Compute ns strings as integers in the tool. Values before the final response are not the entire final-delivery time;
-  do not fill in unobserved time for host approval or program/HTTP execution. Tokens retain their separate official observation time/cutoff.
-- **Before the first call**, read the current next operation's `execution_requirement`, `execution_environment`, argv and bindings,
-  and stdin and `completion` contracts together. Do not execute FinalClose after viewing only summary output that omits the execution environment,
-  or through a generic command helper that does not pass those conditions.
-- If a report exists and the current environment restricts local access or listener creation, explicitly set
-  `sandbox_permissions: "require_escalated"` and a `justification` stating the server connection/startup purpose in the actual `exec_command` from the first instructed call.
-  Check not only the command string but the actual tool arguments and any required `tty`. If execution conditions cannot be applied or approval
-  is denied, do not substitute execution with default permissions. Distinguish Stage 3 approval from tool execution permission and follow the existing approval path.
+- The orchestrator checks the actual completed scope, failures, UNRUN, and remaining risks, writes the final report body once, and passes it through `user_summary_input` of `final-close`. Determine the outcome from the actual `Complete/Failed/Blocked/Incomplete`.
+- Before document closeout for normal completion, apply the [outstanding-request reconciliation](skills/ody_skills/SKILL.md#closeout-requests).
+  Link requests received up to closeout to actual results, their Case locations, reasons for deferral, and handling after termination. The closeout input list is not the request list for the entire conversation; distinguish input storage, Case incorporation, handoff, and task completion. Preserve the current root's permitted scope for Case additions and the fixed final-delivery contract below.
+- Evaluate new input after document finish separately from the existing document review. Do not edit the same documents again; answer the new request directly or review only documents that actually changed. Use the remaining input in `project-docs status` and valid existing receipts, requesting any necessary rereading of the body with `--reread true`. Completing input evaluation and completing FinalClose are separate matters.
+- Consume the request-to-current-storage observations and Stage3 approval waiting for the same canonical cutoff from `observed_timing` in the FinalClose guidance. Calculate ns strings as integers in the tool. Values obtained before the final response do not represent the entire final-delivery duration; do not fill in unobserved time spent on host approval or program/HTTP execution. Tokens retain their separate official observation time/cutoff.
+- **Before the first call**, read the current next operation's `execution_requirement`, `execution_environment`, argv and bindings, and stdin/`completion` contract together. Do not execute FinalClose after reading only summary output that omits the execution environment, or through a generic command helper that does not pass those conditions through.
+- If a report exists and the current environment restricts local connections or listener creation, explicitly specify `sandbox_permissions: "require_escalated"` and a `justification` explaining the server connection/startup purpose in the actual `exec_command` from the first instructed call.
+  Check not just the command string but the actual tool arguments and any required `tty`. If the execution conditions cannot be applied or approval is denied, do not substitute execution with default permissions. Distinguish Stage 3 approval from tool execution permission and follow the existing approval path.
   Preserve argv, snapshot, stdin hash, bytes, EOF, and the formal root session/turn under the existing contract.
-- For normal termination with a report, Ody confirms a persistent server and exact HTTP URL, or an operational error,
-  before FinalClose and incorporates it into the body. Do not hide server errors or change already finalized development outcomes or publications.
+- For normal termination with a report, Ody verifies a persistent server and the exact HTTP URL or operational error before FinalClose and incorporates that information into the body. Do not conceal server errors or change already finalized development results or publications.
   Open the browser only on the user's explicit `report open`.
-- Assess the termination receipt, command exit 0, and `report_access.kind=Ready` separately. If `Unavailable`, do not describe report access
-  as normal; preserve the original error. Do not rerun the same FinalClose to overwrite it with Ready.
-- **JSON-unescape the `frozen_user_response` string in the successful `xavi.final_close_completion.v1` response
-  and send its original UTF-8 text unchanged as the final response.** Do not send the input body or entire JSON object instead.
-  After success, do not modify or add sentences, call tools, or provide commentary. Exact replay uses the same returned value.
-- **Additional input during closeout execution:** If supplementary input arrives while `final-close` is waiting for host approval or execution results,
-  first check the actual result of the ongoing call. A notice that the original input is retained and formal linkage is deferred is neither new execution authority nor closeout cancellation.
-  If it succeeded, follow the final-delivery contract above; this contract takes precedence over the ordinary “query state after supplementary input” procedure.
-  If execution was actually rejected without running, check the next operation permitted by the latest state; if effects are uncertain, do not rerun.
-  Do not interpret a same-turn tool rejection in the terminated state as meaning the same cycle can resume on the next turn.
-  Preserve the fact that the additional request was not incorporated, and after unbinding, explain the handling path permitted in the current mode.
-- **Automatic termination:** At the actual current-root `Stop` subsequently sent by Codex, check the stored
-  FinalClose and Project History's termination preparation (kind 7)→termination linkage (kind 8), and automatically unbind.
-  No separate `job_cycle end)` input is needed after Stage 10 completion. Initial and repeated Stop events reuse the same termination evidence;
-  do not rerun or rewrite completed Stages, FinalClose, or reports. Open the next cycle only after termination linkage and unbinding.
-- **Default principle and fatal-error exception:** The default is to complete through Stage 10. Force termination when an actual fatal error makes progression and permitted recovery impossible,
-  and the completion principle would otherwise prevent termination and cause futile repetition of the same failures and rejections. Do not accumulate
-  repetitions or waiting time to prove the exception. Report the actual error, recovery results, preserved work, and remaining work to the user; the current root
-  adds the situation, problems, and observational evidence to `ody_doc/03_defects_and_cases.md`. Read the failure states and diagnostics below by distinguishing this exception decision
-  from formal storage and unbinding after an actual Stop. Do not terminate arbitrarily based only on error wording, waiting, or timeout, or portray it as normal completion.
-  If even Case storage or formal termination processing is blocked, preserve and report available evidence and incomplete records; do not repeat the same rejection.
+- Evaluate termination receipts and command exit 0 separately from `report_access.kind=Ready`. If the result is `Unavailable`, do not describe report access as working; preserve the original error. Do not rerun the same FinalClose to overwrite it with Ready.
+- **JSON-unescape the `frozen_user_response` string from the successful `xavi.final_close_completion.v1` response and send its original UTF-8 text unchanged as the final response.** Do not substitute the input body or the entire JSON object.
+  After success, do not revise or add sentences, call tools, or emit commentary. Exact replay uses the same returned value.
+- **Additional input during closeout execution:** If supplementary input arrives while `final-close` is waiting for host approval or execution results, first verify the actual result of the in-progress call. Preserving the original input and explaining that formal linkage is deferred neither grants new execution authority nor cancels closeout.
+  If the call succeeded, follow the final-delivery contract above; this contract takes precedence over the general practice of checking status after supplementary input.
+  If execution was actually denied without running, check the next operation permitted by the latest state. If effects are unknown, do not rerun.
+  Do not interpret a same-turn tool denial in a terminal state as permission to resume the same cycle in the next turn.
+  Preserve the fact that the additional request was not incorporated, and explain the handling path permitted in the current mode after disconnection.
+- **Automatic termination:** At the actual current-root `Stop` subsequently sent by Codex, verify the stored FinalClose and Project History's termination preparation (kind 7) → termination binding (kind 8), then disconnect automatically.
+  A separate `job_cycle end)` input is not required after Stage10 completion. Initial and repeated Stops reuse the same termination evidence; do not rerun or rewrite completed Stages, FinalClose, or reports. Open the next cycle only after termination binding and disconnection.
+- **Default principle and fatal-error exception:** The default is to complete through Stage10. Force termination if an actual fatal error makes progress and permitted recovery impossible, and the completion principle would otherwise prevent termination while causing pointless repetition of the same failure or denial. Do not fill a repetition count or waiting period to prove the exception. Report the actual error, recovery results, preserved work, and remaining work to the user, and have the current root append the situation, problems, and observed evidence to `ody_doc/03_defects_and_cases.md`. Read the failure states and diagnostics below as distinguishing this exception decision from formal storage and disconnection after the actual Stop. Do not terminate arbitrarily based only on an error message, waiting, or a timeout, or portray the result as normal completion.
+  If even Case storage or formal termination processing is blocked, preserve and report the available evidence and incomplete records rather than repeating the same denial.
 <a id="operational-failure-review"></a>
 
-- Actual Ody error observations remain in the existing raw DB's `ody.operational-failure.v1` with their original root, Stage, attempt, state, command/call, error, and effects.
-  The current root uses the observation, root ID, and argv supplied by the `cycle failure-review --repo-root <BootstrapRoot>` query
-  to review `observation_id`, `classification=ody_progress_impossible`, `reason`, and `unfinished`, and stores the review through the provided `--root-record-id`/`--input-json` contract.
-  Do not automatically conclude progression is impossible solely from error wording, project FAIL, or normal pre-execution rejection. Separately report actual Case additions and anything not saved.
-  After the review (control18), stop new development, checks, delegation, and re-execution while preserving actual late returns and closeout.
-  At the actual current-root Stop, check the latest review, original state, and execution observations, and close with `OperationalFailureTerminated` (action34/XFT2).
-  Waiting also requires this review; do not terminate Pending/Executing, host-approval waits, or unconfirmed worker execution.
-  A new root/head requires a new review. Preserve the initial failure reference through document closeout, and record actual read failures of closeout dependencies as separate observations and incompletion.
-  If canonical state cannot be checked, do not synthesize formal termination. If History/unbinding fails after canonical success, process only the remaining linkage using the same termination anchor.
-  If even raw storage fails, leave the original error and unsaved/uncertain status in the terminal. Do not construct a termination payload directly. Request-delivery failure after termination/unbinding must not rewrite the original termination or start a new cycle.
-- The existing non-waiting failure path ends incompletely with `FailureTerminated` (action31/XFT1) at the actual Stop of the current formal root.
-  This applies to stored Blocked, exact execution-failure evidence for the current worker, AmbiguousRecovery, uncertain protected-command execution effects with no progression or permitted recovery,
-  and actual recovery failure/no executable operation after formal recovery review. Preserve the original Stage, attempt, FAIL/UNRUN, artifacts,
-  errors, and actual Stop, and use the same History/unbinding path. Do not record this as user termination or normal Stage 10 success,
-  and do not invent reports, user input, or Stop events.
-- Both initial and repeated Stop events follow the currently stored state and [starter's highest-priority principle of continuing through Stage 10](starter.md).
-  In `WorkRemaining` with approved execution remaining, do not arbitrarily end the response merely because of a status question, complaint, or worker return;
-  continue through the actual next decision, Stage 9 reporting, and Stage 10. `stop_hook_active=true` is not bypass authority either.
-  Preserve explicit user interruption/termination, actual waits for required user input or execution permission, and the prohibition on rerunning commands with uncertain effects.
-  If the harness rejects even formal recovery and progression is impossible, follow the blocked-recovery response in §5.2. Do not use the Stage 10 continuation principle
-  or repeated Stop guidance to justify repeated state queries, retries, or explanations of the same error without new evidence.
-  In particular, if `PartialOrUnknownEffect` blocks a protected command, do not repeat the same effect with a new ID/head; report the original error, stored evidence,
-  and remaining work. Retain recovery supported by actual evidence; do not count Ready forms lacking injection, return, termination, or interruption evidence as recovery success.
-  When progression and permitted recovery are unavailable, the harness rechecks the latest evidence under a lock at the current-root Stop and records error termination after necessary document closeout.
-  Distinguish pre-execution waiting (Pending) and execution in progress (Executing) from uncertain results, and wait for the existing result. Stage 3/question/host-approval waits,
-  a simple timeout, normal WorkRemaining, and intentional `InterruptedHandoffComplete` are not grounds for automatic failure termination.
-  If identity, storage, or History linkage cannot be verified, do not claim successful unbinding. This automatic-termination policy replaces the previous
-  rule of waiting for a termination marker even after normal completion or an error preventing progression; distinguish installation applicability using Case evidence.
-- After FinalClose, do not regenerate, republish, or overwrite the report, or retrospectively add Stage 9–10 content.
-  Formal termination must not leave a binding that blocks the next cycle; do not hide failures through direct DB modifications.
+- User `job_cycle end)` first revokes new execution authority for the current cycle, regardless of Stage, delegate returns, documents, DB, History or locks. Independently store the original input and cycle/generation, and publish termination through `ody.terminal-control.v2`. Report incomplete documents separately from whether external execution has actually stopped. After termination, do not perform new checks, delegation, recovery or product-document edits.
+- An actual required Ody storage, delivery or association failure, or a currently valid `ody_progress_impossible` review, immediately uses the same termination path. For an existing `failure-review` submitted by the current root, validate the original observation, root, head and state. A review from an old owner/head is not grounds to terminate new work. Invalid command arguments, product FAIL/UNRUN, normal approval/execution/delegate waits, timeout and auxiliary display/cache failures are not automatic termination grounds.
+- Publishing termination does not mean canonical FinalClose, normal success or History completion. Retain reading support for existing XFT1/XFT2 and historical user-termination records, but do not make them prerequisites for new termination. On recording failure, separately report stopping the current process, shared termination storage, association cleanup and external cancellation. If all storage fails, do not claim that effectiveness in other processes or after restart has been verified.
+- At an actual root `Stop`, end the response with the supported `continue:false`. Do not synthesize this response for PreToolUse/PermissionRequest. Reject new effects at the termination gate; reading late results does not grant rerun authority. Do not require repeated Stops, document closeout or new diagnostics for the same Ody failure.
+- Carry out normally feasible approved work through Stage9 reporting and Stage10 delivery. Normal FinalClose and subsequent History/release, and interpretation of actual new user input and supplemental requests, follow the existing contract. Do not resume a terminated cycle through a new turn or “continue.” Before new product execution, check for conflicts with the original unconfirmed external execution.
 
 <a id="stage-reentry"></a>
 
@@ -580,6 +544,8 @@ Do not run another orchestrator through `codex exec`, a separate provider, or an
 
 ## 5. Ordinary Entry, Mistaken Starts, and Errors
 
+Documents in `project/` may also be read and written in normal mode. Do not start a job cycle to create or edit documents. Distinguish actual document-file paths from product code/execution; document writing does not grant authority for checks, builds, installation or product-code changes.
+
 <a id="cycle-flow-5-1"></a>
 
 ### 5.1 Waiting for User Answers and Handling Them
@@ -593,56 +559,56 @@ This is not Stage 3 plan approval and does not require an additional resume mark
 
 ### 5.2 Resuming Unterminated Cycles and Recovery Under a New Root
 
-A cycle with a saved operational-error termination barrier is not eligible for automatic recovery in the next session. Preserve normal progress and user/host waits, but for failures in Ody's own progress or termination, preserve the original error and DB event at the actual current root Stop or failed explicit termination input, then automatically unlink the association. Apply the same error termination if the current cycle context remains unavailable after re-querying at a new root SessionStart/input. Successful formal FinalClose and History persistence are separate from operational unlinking; if even the storage medium fails, report what remains unsaved or unconfirmed as such, and do not force repeated Stops. Continue ordinary conversation and Ody maintenance, and review existing unresolved effects and follow-up processing before new product execution. Follow the [contract in 05](ody_doc/05_read_before_path_that.md#guard-05-04).
+A cycle with a stored operational-error termination barrier is not eligible for automatic recovery in the next session. Preserve normal progress and user/host waits, but for Ody's own required progress/termination failures, first publish an independent termination record and release the automatic association. DB incident recording is aftercare and must not delay termination. If the current cycle context remains unavailable after re-querying at a new root SessionStart/input, apply the same error termination. Formal FinalClose/History success and operational release are separate; if even the storage medium fails, report the unstored/unconfirmed state as it is and do not force repeated Stops. Continue ordinary conversation and Ody maintenance; before new product execution, review existing unconfirmed effects and aftercare. Follow [the contract in 05](ody_doc/05_read_before_path_that.md#guard-05-04).
 
-- Preserve existing cycles, Stages, approvals, work results, and failure records even after model-capacity/service errors, accidental ESC presses,
-  session disconnection, or interruption of a root/subagent turn. If evidence supports progression before automatic error termination, existing formal recovery may be used.
-  If the fatal-error exception in §3.10 applies, add the problem to Case, report it to the user, and follow incomplete termination at the actual root Stop.
-  Do not treat these events themselves as user termination or Stage completion. Check actual execution, applied effects, and remaining work
-  before choosing continuation, return retrieval, or retry; this does not mean blindly rerunning commands whose effects are uncertain.
-- At every SessionStart, Ody announces the current mode. With no bound cycle, it shows **Ody (Bootstrap System) maintenance mode**;
-  with a bound cycle, it shows the current state and Stage and a short description of the initial request. Incomplete preparation and query failures are reported separately.
-  Session-start observations or guidance alone do not create canonical records, History, or root authority. This does not instruct an orchestrator asked only to read documents
-  to investigate the DB additionally; distinguish delivered guidance from the startup document scope.
-- If only the session disconnects during normal progression or while waiting for user approval or clarification, automatically link the new root's first actual input to the same cycle.
-  Preserve the original Stage, attempt, wait, monitoring, and restrictions; do not require a recovery keyword every time.
-- If an error produces `Blocked`, or failure/inability to progress in the current execution is confirmed, assess §3.10's default principle and fatal-error exception.
-  If continuation is possible, use formal recovery; if the exception applies, report to the user, add a Case, and follow incomplete termination at the actual Stop.
-  Do not assume a binding is already released if no actual root Stop has occurred or termination storage/linkage failed.
-  Retain manual recovery/termination for intentional interruption handoffs, without erasing the original error or Stage or turning it into success.
-- Stage 10 completion automatically terminates at the actual root Stop under §3.10. Do not repeat completed work or require a termination marker.
-- Check exactly one `Bound` binding, an unterminated state, the same project/root affiliation, and different previous/current
-  `(session, turn)` values. A new turn in the same session is also possible; if the first input is the recovery marker, no prior guidance history is required.
-  Do not infer recovery for the same session/turn, child input, ambiguous/conflicting bindings, `Pending/TerminalPending`, or already terminated states.
-- The recovery binding itself retains the same cycle, Stage, attempt, and state. Link cross-session History only when the actual session changes.
-  Preserve executing workers, undecided returns, and prepared instructions, and link late events to their original executions.
-  If ownership of a pre-execution instruction changes, the new root performs Revise and reviews it again.
-- A successful recovery handoff is the beginning of resuming work. After an interim report of the handoff result, the orchestrator continues available follow-up work
-  in the same formal root turn according to stored approval scope, currently permitted operations, and recovery context. Explicit user scope restrictions,
-  user waits, and termination follow their existing procedures. Do not mark unfinished work complete merely because handoff succeeded.
-  Ending the current response follows the Stop decision in §3.10; it is not next-turn execution authority or permission to rerun commands with uncertain effects.
-- If original return text was retained but not incorporated, use the existing recovery path. Only when actual evidence shows that the original execution cannot continue
-  or its return cannot be retrieved may the orchestrator decide on a same-Stage retry through the current `cycle recovery`.
-  Do not replace a worker merely because execution status is unclear or its return is late.
-- Compare the recovery context's original instruction, observations, current head, and applied artifacts. `Continue` continues the original work,
-  and `RecoverReturn` resumes storage of an actual completed return. Choose `RetryStage` only with evidence of execution not starting or actually ending,
-  and when continuation and return retrieval are impossible. Submit evidence, reasons, already applied effects, and remaining work together.
-  Recovery is not result acceptance; retain return review for the original Stage and attempt. If a new instruction is needed after retry,
-  follow current guidance starting with initial review; do not use a previous worker's late return as the new attempt's result.
-  If compact, permission, or interruption processing is incomplete, first check actual continuity, decision, and handoff evidence.
-- Do not turn failures into PASS or invent results from dead workers. Replay historical stored recovery/retries under their original contracts;
-  do not reuse them as new execution authority. Distinguish binding problems after FinalClose from recovery of an unterminated cycle.
-- **When the harness recovery path itself is blocked:** Stop repeated attempts if, after comparing current state with actual execution results and reviewing permitted formal recovery,
-  progression remains impossible due to hook, reservation, ownership, or return-evidence linkage problems, with no new evidence or permitted operation.
-  Do not spend tokens repeating the same rejected command, unchanged state query, or response to Stop guidance that blocks termination.
-  Do not determine this state from elapsed time or wait expiration alone, or immediately recommend termination for a single model error.
-- If the fatal-error exception in §3.10 applies at that point, the current root adds the problem and observational evidence to Case and explains to the user
-  **the currently blocked Stage and error, confirmed recovery results, preserved work, and remaining work**, then ends the response.
-  The harness handles error termination and unbinding at the actual current-root Stop. Do not require a separate user termination marker or enter one
-  on the user's behalf. After unbinding, maintenance corrections and new cycle starts each follow the user's approved scope.
-- Automatic termination grants no authority for new execution, command retries, or worker interruption. Check actual termination storage, History linkage, and unbinding;
-  if uncertain or failed, report the remaining processing. Do not revive an already closed cycle or change its original FAIL/UNRUN.
-- Case recording, handoff, and transfer of blocking/recovery evidence follow [the document management guidelines](skills/ody-maintenance-docs/references/document-system.md#작업-중-기록과-이관).
+- Preserve the existing cycle, Stage, approvals, work results and failure records even after model-capacity/service errors,
+  an accidental ESC, session disconnection or interruption of a root/delegate turn. If evidence supports progress before automatic error termination, existing formal recovery may be used.
+  If the fatal-error exception in §3.10 applies, first terminate new execution authority and report the original error and incomplete work to the user. Case recording is aftercare where possible, not a termination condition.
+  Do not treat these events themselves as user termination or Stage completion. Check actual execution, applied effects and remaining work
+  before choosing continuation, return retrieval or retry; this does not mean unconditionally rerunning commands with uncertain effects.
+- At every SessionStart, Ody announces the current mode. If no cycle is associated, it shows **Ody (bootstrap system) maintenance mode**;
+  if a cycle is associated, it shows the current state/Stage and a short description of the initial request. Separately report incomplete preparation or query failure.
+  Session-start observation/guidance alone does not create canonical, History or root authority. This does not instruct an Orchestra asked only to read documents
+  to investigate the DB further; distinguish the supplied guidance from the startup-document scope.
+- If only the session was disconnected during normal progress or while awaiting user approval/an answer, automatically associate the new root's first actual input with the same cycle.
+  Retain the original Stage, attempt, waits, monitoring and restrictions; do not require a recovery keyword each time.
+- If an error results in `Blocked`, or failure/inability to progress in the current execution is confirmed, assess the default principle and fatal-error exception in §3.10.
+  If continuation is possible, use formal recovery; if the exception applies, follow user reporting, Case addition and incomplete termination at the actual Stop.
+  Do not assume an association is already released if there has not yet been an actual root Stop or termination storage/binding has failed.
+  Retain manual recovery/termination for intentional interruption handoffs; do not erase the original error/Stage or turn it into success.
+- Stage10 completion automatically terminates at the actual root Stop under §3.10. Do not repeat completed work or require a termination marker.
+- Check for exactly one `Bound` association, a nonterminal state, membership in the same project/root and different previous/current
+  `(session, turn)` values. A new turn in the same session is also eligible; if the first input is a recovery marker, no prior guidance history is required.
+  Do not infer recovery for the same session/turn, child input, ambiguous/conflicting associations, `Pending/TerminalPending` or an already terminated state.
+- The recovery association itself retains the same cycle, Stage, attempt and state. Link cross-session History only
+  when the actual session changes. Preserve running delegates, unjudged returns and prepared instructions; link late events to the original execution.
+  If ownership of a pre-execution instruction has changed, the new root must Revise it and review it again.
+- A successful recovery handoff is the start of work resumption. After an interim report of the handoff result, Orchestra continues feasible follow-up work in the same formal root turn
+  according to the stored approval scope, currently permitted actions and recovery context. Explicit user scope limits,
+  user waits and termination follow their existing procedures. Do not mark incomplete work complete merely because the handoff succeeded.
+  Ending the current response follows the Stop assessment in §3.10; it grants neither execution authority in the next turn nor permission to rerun commands with uncertain effects.
+- If the original return is preserved but not incorporated, use the existing recovery path. Only when actual evidence shows that the original execution cannot continue
+  or its return cannot be retrieved may Orchestra assess a retry of the same Stage using the current `cycle recovery`.
+  Do not replace a delegate merely because execution status is uncertain or a return is late.
+- Compare the original instructions/observations, current head and incorporated artifacts in the recovery context. `Continue` continues the original work,
+  and `RecoverReturn` resumes storage of an actual completed return. Choose `RetryStage` only when there is evidence that execution never started or actually ended,
+  and neither continuation nor return retrieval is possible. Submit the evidence, reasons, effects already applied and remaining work together.
+  Recovery is not result adoption; retain return review for the original Stage/attempt. If a new instruction is needed after retry,
+  start with the initial review under the current guidance, and do not use a previous delegate's late return as the new attempt's result.
+  If compact, permission or interruption handling is incomplete, first check actual continuity, judgment and handoff evidence.
+- Do not turn failures into PASS or fabricate results for a dead delegate. Replay historical stored recovery/retry under its original contract,
+  without reusing it as new execution authority. Distinguish termination-association problems after FinalClose from recovery of a nonterminal cycle.
+- **If the harness recovery path itself is blocked:** After comparing the current state with actual execution results and reviewing permitted formal recovery,
+  stop repeated attempts if hook, reservation, ownership or return-evidence linkage problems prevent progress and there is no new evidence or permitted action.
+  Do not spend tokens repeating the same rejected command, unchanged status query or response to Stop guidance that blocks termination.
+  Do not determine this state solely from elapsed time or an expired wait, or immediately recommend termination based on a single model error.
+- If the fatal-error exception in §3.10 applies, the current root adds the problem and observed evidence to Case, explains to the user
+  **the currently blocked Stage and error, verified recovery results, preserved work and remaining work**, then ends the response.
+  The harness handles error termination and association release at the actual current-root Stop. Do not require a separate user termination marker or enter one
+  on the user's behalf. After release, maintenance edits and starting a new cycle each follow the user's approval scope.
+- Automatic termination does not grant authority for new execution, command retries or stopping delegates. Verify actual termination storage, History binding and association release;
+  if uncertain or failed, report the remaining processing. Do not revive an already closed cycle or alter the original FAIL/UNRUN.
+- Case recording, handoff and transfer of blocking/recovery evidence follow the [document-management guidance](skills/ody-maintenance-docs/references/document-system.md#작업-중-기록과-이관).
 
 <a id="cycle-flow-5-2-1"></a>
 
@@ -683,6 +649,8 @@ A cycle with a saved operational-error termination barrier is not eligible for a
 <a id="cycle-flow-5-3"></a>
 
 ### 5.3 Failures, Mistaken Starts, and User Termination
+
+- When manual termination is needed, instruct the user: “Please send `job_cycle end)` directly as a single line in the chat input box, not in the question-answer field.” If a formal End has already been received, do not request it again; follow the actual termination result. Do not add manual End as a condition for normal automatic termination.
 
 - On failure, first check the original request, error, applied results, and what remains unknown. Distinguish normal execution rejection
   from failure of hook processing itself; do not blindly resend the same command/marker or overwrite records.

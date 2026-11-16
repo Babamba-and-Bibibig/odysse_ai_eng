@@ -60,47 +60,28 @@ pub(super) fn accept_end_before_observation(
     let installation = options.required_non_blank("installation-id")?;
     let manager = ProjectCodexHookManager::new(bootstrap)?;
     if manager.cached_command_is_exactly_disabled(installation)? { return Ok(None); }
-    let association = manager.resolve_installed_association(installation)?;
+    let association = manager.operational_exit_association(installation)?;
     let accepted = match manager.accept_user_stop_request(installation, &association, input, &captured_at()) {
         Ok(value) => value,
         Err(error) => return Ok(Some(CodexHookResponse::AddUserPromptContext { context: format!(
-            "Ody failed to save the termination request: {error}. Termination acceptance, cancellation of the existing program, and formal termination are unconfirmed. Do not start new work; check the original input and storage error."
+            "Failed to save the Ody termination request: {error}. Stopping the current control path. The shared termination record, termination enforcement in other processes and after restart, and external program cancellation are unconfirmed. Immediately report obtained results and unfinished work without starting new work."
         ) })),
     };
     let Some(request) = accepted else {
         return Ok(Some(CodexHookResponse::AddUserPromptContext { context: no_admitted_cycle_context() }));
     };
-    let db = record_stop_request(bootstrap, &request);
-    // The independent receipt precedes the existing idle-preparation exit.
-    // Its kernel lease still decides whether a reservation can be retired.
-    if matches!(association,ProjectHookAssociation::Pending(_)|ProjectHookAssociation::TerminalPending{..}) {
-        let response=super::operational_exit::pending_conversation_boundary(args,input,
-            "actual End accepted during original admission preparation");
-        let detail=match response {
-            Some(response)=>response,
-            None=>CodexHookResponse::AddUserPromptContext{context:
-                "Ody accepted the termination request. Closeout of the original startup reservation is unconfirmed, and no new work will be started.".into()},
-        };
-        return Ok(Some(with_stop_receipt(detail,format!(
-            "Ody termination request accepted: {}. Existing preparation ownership and partial records are preserved. Formal termination, History storage, and execution cancellation require separate verification.{}",
-            request.request_id,db.err().map(|error|format!(" The termination request file was saved, but DB recording is incomplete: {error}")).unwrap_or_default()))));
-    }
-    let mut reads = super::HookReadPhase::for_hook(args);
-    let response = route_cycle_end_request(&manager, bootstrap, roots.project_root().as_path(),
-        installation, &association, input, &mut reads);
-    let receipt = format!(
-        "Ody termination request accepted: {}. New work is blocked. Request acceptance does not mean confirmed cancellation of existing execution, formal termination, History storage, or completed disconnection.{}",
-        request.request_id,
-        db.err().map(|error| format!(" The termination request file was saved, but DB recording is incomplete: {error}")).unwrap_or_default(),
-    );
-    Ok(Some(match response {
-        Ok(response) => with_stop_receipt(response,receipt),
-        Err(error) => super::operational_exit::unreadable_conversation_boundary(args, input, &error.to_string())
-            .map(|response| with_stop_receipt(response,receipt.clone()))
-            .unwrap_or_else(|| CodexHookResponse::AddUserPromptContext { context: format!(
-                "{receipt}\nTermination closeout pending: {error}. Preserve existing execution and unconfirmed effects, and continue checking the original termination closeout without new work."
-            ) }),
-    }))
+    // The independent End record already revokes execution. Publish the shared
+    // terminal projection before any DB, document, return or History work.
+    let exit = manager.end_user_request(installation, &association, &request);
+    let detail = match exit {
+        Ok(receipt) => format!("Shared termination record saved. Association cleanup: {}.",
+            receipt.cleanup_error.as_deref().unwrap_or("complete")),
+        Err(error) => format!("The termination input was saved and new execution is forbidden. Failed to save the shared termination marker: {error}."),
+    };
+    Ok(Some(CodexHookResponse::AddUserPromptContext { context: format!(
+        "The Ody job cycle was terminated at the user's request. {detail} Termination request: {}. Existing results and FAIL/UNRUN are preserved. Document, DB and History aftercare remains unfinished and is not a termination prerequisite. Actual cancellation of external programs is unconfirmed. Report obtained results and remaining work to the user; do not start additional checks, delegation, recovery or document work.",
+        request.request_id
+    ) }))
 }
 
 fn with_stop_receipt(response:CodexHookResponse,receipt:String)->CodexHookResponse {
@@ -138,59 +119,21 @@ fn record_stop_request(
 pub(super) fn resume_accepted_stop(
     args: &[String], input: &CodexHookInput, reads: &mut super::HookReadPhase,
 ) -> EntryResult<Option<CodexHookResponse>> {
-    if args.is_empty() || input.observed_runtime_agent_id().is_some()
-        || (input.stop().is_none() && input.user_prompt().is_none())
-        || input.user_prompt().is_some_and(|prompt| prompt.has_subagent_context())
-    { return Ok(None); }
-    let options = crate::CliOptions::parse(args)?;
-    let bootstrap = super::resolve_installed_bootstrap_root(options.required_non_blank("repo-root")?)?;
-    let root = bootstrap.as_path();
-    match std::fs::symlink_metadata(root.join(".xavi/cycle-stop-requests")) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-        Ok(_) => {}
-    }
-    let installation = options.required_non_blank("installation-id")?;
-    let manager = ProjectCodexHookManager::new(root)?;
-    if manager.cached_command_is_exactly_disabled(installation)? { return Ok(None); }
-    // Durable acceptance survives terminal/unbound and document-closeout states.
-    // Copy only the original record; this repair supplies no current End authority.
-    let mut copy_errors=Vec::new();
-    for request in manager.user_stop_requests(installation)? {
-        if request.session_id==input.runtime_session_id() {
-            if let Err(error)=record_stop_request(root,&request){copy_errors.push(error.to_string());}
-        }
-    }
-    if !copy_errors.is_empty(){
-        eprintln!("Ody preserved the termination request file, but copying it to the DB is still incomplete: {}. Checking of the original termination closeout continues.",copy_errors.join("; "));
-    }
-    let association = manager.resolve_installed_association(installation)?;
-    let ProjectHookAssociation::Bound(cycle) = &association else { return Ok(None); };
-    let Some(request) = manager.user_stop_request_for_cycle(installation, cycle)? else { return Ok(None); };
-    let original = CodexHookInput::parse(request.input.clone())?;
-    let context = reads.context_for_cycle(root, installation, cycle)?;
-    if context.cycle_state().is_terminal() { return Ok(None); }
-    let project = root.join("project");
-    let scoped = RootContext { observations: Default::default(), cycle_id: cycle, bootstrap_root: path_text(root, "BootstrapRoot")?,
-        project_root: path_text(&project, "ProjectRoot")?, logical_id: context.root_logical_agent_id() };
-    if super::project_documents::has_pending_closeout(&scoped, context.snapshot().records())? {
+    let _ = reads;
+    if args.is_empty() || input.stop().is_none() || input.observed_runtime_agent_id().is_some() {
         return Ok(None);
     }
-    if request.session_id != input.runtime_session_id()
-        || input.stop().is_some() && original.runtime_turn_id() != input.runtime_turn_id()
-    {
-        return Ok(Some(CodexHookResponse::Continue.with_notice(
-            "Ody preserved the previous termination request and blocked new work. Use an actual termination input in the current session to continue the original unfinished closeout. The previous input is not converted into current termination authority."
-        )));
+    let options = crate::CliOptions::parse(args)?;
+    let root = super::resolve_installed_bootstrap_root(options.required_non_blank("repo-root")?)?;
+    let manager = ProjectCodexHookManager::new(root.as_path())?;
+    let installation = options.required_non_blank("installation-id")?;
+    if manager.resolve_installed_association(installation)? != ProjectHookAssociation::Unbound { return Ok(None); }
+    if let Some(request) = manager.user_stop_requests(installation)?.into_iter().find(|r|
+        r.session_id == input.runtime_session_id() && Some(r.turn_id.as_str()) == input.runtime_turn_id()) {
+        return Ok(Some(CodexHookResponse::FinalizeRootStop { reason:format!(
+            "Terminated at the user's request. Termination input {} preserved. External program cancellation and DB/History aftercare require separate confirmation.", request.request_id) }));
     }
-    let result = route_cycle_end_request(&manager, root, &project, installation, &association, &original, reads);
-    reads.clear();
-    match result {
-        Ok(_) => Ok(None),
-        Err(error) => Ok(Some(CodexHookResponse::Continue.with_notice(format!(
-            "Ody termination request {} has been accepted. New work is blocked, and termination closeout is incomplete: {error}", request.request_id
-        )))),
-    }
+    Ok(None)
 }
 
 /// Restricts new effects only. Callers must still enforce the ordinary actor,
@@ -227,29 +170,11 @@ pub(super) fn stop_request_gate(
     }) || ody_project_system::codex_hook::workspace_scope::managed_read_only(input, bootstrap)
         || input.observed_runtime_agent_id().is_none()
             && ody_project_system::codex_hook::product_effect::is_case_document_addition(input, bootstrap)
-        || input.bash_pre_tool().is_some_and(|bash| {
-            super::parse_single_shell_command(bash.command()).ok().is_some_and(|argv| {
-                super::current_hook_executable().ok().is_some_and(|executable|
-                    argv.first().map(String::as_str) == executable.to_str())
-                    && super::project_documents::is_command(&argv)
-            })
-        });
+;
     let sends_stdin = input.tool_activity().is_some_and(|tool|
         tool.tool_name == "write_stdin" && !tool.input.get("chars").is_none_or(|v| v.as_str() == Some("")));
     if allowed_to_check_normally && !sends_stdin { return Ok(None); }
-    if input.observed_runtime_agent_id().is_none()
-        && ody_project_system::codex_hook::product_effect::is_project_document_patch(input, &bootstrap.join("project"))
-    {
-        let context = manager.resolve_installed_context(installation)?;
-        if context.cycle_id() != cycle { return Err("stop closeout cycle changed".into()); }
-        let project = bootstrap.join("project");
-        let root = RootContext { observations: Default::default(), cycle_id: cycle, bootstrap_root: path_text(bootstrap, "BootstrapRoot")?,
-            project_root: path_text(&project, "ProjectRoot")?, logical_id: context.root_logical_agent_id() };
-        if matches!(super::project_documents::pre(&root, context.snapshot().records(), input, None)?, Some(CodexHookResponse::Continue)) {
-            return Ok(None);
-        }
-    }
-    let reason = format!("Ody blocked new execution, product changes, and delegation under termination request {}. Continue only receipt of existing results and formal termination closeout within current authority.", request.request_id);
+    let reason = format!("New execution, product changes and delegation were blocked under Ody termination request {}. Report obtained results and unfinished work. Aftercare is not a termination prerequisite.", request.request_id);
     Ok(Some(if input.event_name() == "PermissionRequest" {
         CodexHookResponse::DenyPermission { message: reason }
     } else { CodexHookResponse::DenyPreTool { reason } }))

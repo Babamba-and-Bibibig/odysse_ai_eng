@@ -57,7 +57,7 @@ fn review_context(
     Ok(json!({"query_grants_execution":false,"current_review":current_review,
         "observation_context":observation_context,"pending_boundary":pending,
         "next_operation":next_operation,
-        "guidance":"Report the observed blocker and last actual result now. No observation means no recorded Ody failure; do not create one by failing another command. Use the current review, original result and supplied pending boundary. A stale review needs only changed evidence reconsidered. Normal waits and project FAIL/UNRUN remain separate. Once actual Ody progress is impossible, record the explicit review, preserve results, complete permitted document closeout and let the current root Stop run. Do not replace this with status/help loops, new checks or delegation. Stop rechecks current owner, head, admissions, return and documents; this query grants no closure."}))
+        "guidance":"Report the observed blocker and last actual result now. No observation means no recorded Ody failure; do not create one by failing another command. Use the current review, original result and supplied pending boundary. A stale review needs only changed evidence reconsidered. Normal waits and project FAIL/UNRUN remain separate. A confirmed current Ody failure terminates control immediately; preserve original results and report unfinished documents, History and external effects separately. Do not retry work, demand another Stop, or treat this read as an execution grant."}))
 }
 
 pub(crate) fn is_command(args: &[String]) -> bool {
@@ -166,6 +166,48 @@ pub(crate) fn observe(
         "Observed Ody operation failure",
     )
 }
+/// Input/transition rejection is not a failed Ody dependency. Use typed adapter
+/// evidence, rather than error text or a nonzero status, at protected CLI boundaries.
+pub(crate) fn required_operation_failure(error:&(dyn Error + Send + Sync + 'static))->bool {
+    use ody_application::services::{canonical_evidence_service::CanonicalEvidenceServiceError as E,
+        delegated_lifecycle_service::DelegatedLifecycleError as D,
+        control_boundary_service::ControlBoundaryError as C,close_lifecycle_service::CloseLifecycleError as L};
+    fn evidence(error:&E)->bool {match error {
+        E::Store(store)=>store.kind()!=ody_application::ports::canonical_evidence_store::CanonicalStoreErrorKind::StaleHead,
+        E::ReplayAction(_) | E::ExactReadbackMismatch | E::ReplayOrderMismatch | E::ReplayStateMismatch | E::ReplayHeadMismatch=>true,
+        _=>false,
+    }}
+    fn delegated(error:&D)->bool {match error {D::Evidence(e)=>evidence(e),
+        D::PersistedStateMismatch | D::PersistedLifecycleInvalid(_) | D::JudgmentTransitionMismatch=>true,_=>false}}
+    if let Some(e)=error.downcast_ref::<E>() {return evidence(e)}
+    if let Some(e)=error.downcast_ref::<D>() {return delegated(e)}
+    if let Some(C::Evidence(e))=error.downcast_ref::<C>() {return evidence(e)}
+    if let Some(e)=error.downcast_ref::<L>() {return match e {L::Evidence(e)=>evidence(e),L::DelegatedLifecycle(e)=>delegated(e),_=>false}}
+    error.downcast_ref::<std::io::Error>().is_some()
+}
+
+/// Called only for adapter-owned failures, never for product status, elapsed
+/// time, host approval or a rejected command that did not start.
+fn terminate_required_failure(root: &Path, cycle: &str, point: &FailurePoint,
+    effect: &FailureEffect, event: &str, error: &str) -> Result<Option<String>> {
+    if matches!(effect, FailureEffect::NotStarted)
+        || matches!(point, FailurePoint::PostReleaseDelivery) { return Ok(None); }
+    let manager = ProjectCodexHookManager::new(root)?;
+    let target = manager.resolve_dispatch_target()?;
+    let association = manager.operational_exit_association(target.installation_id())?;
+    if !matches!(&association,
+        ody_project_system::project_codex_hooks::ProjectHookAssociation::Bound(id) if id == cycle) {
+        return Ok(None);
+    }
+    let receipt = manager.end_operational_failure(target.installation_id(), &association,
+        &Sha256Digest::of_payload(event.as_bytes()).to_string(), error,
+        json!({"classification":"ody_progress_impossible", "point":point,
+            "event_ref":event, "effect":effect, "execution_cancellation":"unconfirmed",
+            "history_completion":"not_performed", "documents":"unfinished"}))?;
+    Ok(Some(format!("The job cycle was terminated due to an Ody failure. Shared termination record saved. Association cleanup: {}. External cancellation is unconfirmed.",
+        receipt.cleanup_error.as_deref().unwrap_or("complete"))))
+}
+
 /// Preserve diagnostics even if canonical state is unreadable or already terminal. This grants no close authority.
 pub(crate) fn diagnostic(
     root: &Path,
@@ -177,14 +219,19 @@ pub(crate) fn diagnostic(
     error: &str,
     effect: FailureEffect,
 ) -> String {
+    let terminal = match terminate_required_failure(root, cycle, &point, &effect, event, error) {
+        Ok(Some(notice)) => Some(notice),
+        Ok(None) => None,
+        Err(failure) => Some(format!("Current control path stopped. Shared termination record unconfirmed: {failure}. Termination enforcement in other processes and after restart is unconfirmed.")),
+    };
     let snapshot = CanonicalEvidenceStoreFactory.load_snapshot(database, cycle);
     let guidance = match &snapshot {
         Ok(snapshot) if snapshot.state().attempt().is_some() =>
-            "The current root must report this actual failure, complete any outstanding review with cycle failure-review, then handle the current Stop. Repeating status/help with the same evidence, starting new checks or delegating again is not recovery.",
+            "Report obtained results and unfinished work. After termination, do not start repeated queries, checks, delegation, recovery or document work.",
         Ok(_) =>
-            "Do not recreate a termination that is already stored. Report the last actual result and unfinished History and release status now, then hand over to authorized maintenance. Do not repeat failure-review for a terminated job cycle.",
+            "Do not recreate a termination already saved. Report the last actual result, unfinished History work and release status now, and hand off to authorized maintenance. Do not repeat failure-review for the terminated job cycle.",
         Err(_) =>
-            "Canonical records cannot be read. Report the last confirmed evidence, uncertain effects and unfinished work now, and preserve the error-handling result at the current boundary. Do not repeat the same failed query or execution; hand over to authorized maintenance.",
+            "Canonical records cannot be read. Report the last confirmed evidence, uncertain effects and unfinished work now, and preserve the error-handling result at the current boundary. Do not repeat the same failed query or execution; hand off to authorized maintenance.",
     };
     let recorded = match snapshot {
         Ok(snapshot) if snapshot.state().attempt().is_some() => {
@@ -200,14 +247,15 @@ pub(crate) fn diagnostic(
                     "canonical_status":last_state,"history_release":"unconfirmed"}).to_string(), "Partial failure recording; no new canonical termination")
         }
     };
-    match recorded {
+    let recording = match recorded {
         Ok((id, _)) => format!(
-            "Original error: {error}\nOperational failure observation saved: {id}. This does not mean canonical termination, History recording or release succeeded. {guidance}"
+            "Original error: {error}\nOperational failure observation saved: {id}. This does not establish successful canonical termination, History processing or release. {guidance}"
         ),
         Err(record_error) => format!(
             "Original error: {error}\nOperational failure observation also unsaved/unconfirmed: {record_error}. Preserve the last confirmed evidence and original execution effects; do not claim successful canonical termination or association release."
         ),
-    }
+    };
+    match terminal { Some(notice) => format!("{notice}\n{recording}"), None => recording }
 }
 pub(crate) fn run(args: &[String]) -> Result<()> {
     let options = CliOptions::parse(args)?;
@@ -247,10 +295,10 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             &raw,
             &now(),
         )?;
-        println!(
-            "{}",
-            json!({"review_id":id,"cycle_result":"not_yet_terminated","next":"Stop of the current root; no new development or retry"})
-        );
+        let terminal=terminate_required_failure(root,cycle,&FailurePoint::StopInspection,
+            &FailureEffect::Unknown,&id,"current root confirmed Ody progress impossible")?;
+        println!("{}",json!({"review_id":id,"cycle_result":"terminated",
+            "terminal_control":terminal,"next":"Report original results and unfinished work; no new execution"}));
     } else {
         if options.value("root-record-id").is_some() {
             return Err("root-record-id requires an input review".into());
@@ -280,7 +328,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Failed hook routing is observed only after the real error, with no automatic fatal classification.
+/// Required hook routing failure publishes terminal control before optional diagnostics.
 pub(crate) fn hook_diagnostic(args: &[String], event: &str, error: &str) -> String {
     let resolve = || -> Result<String> {
         let options = CliOptions::parse(args)?;

@@ -1,6 +1,6 @@
 ---
 name: ody-maintenance-docs
-description: Organize and prioritize Ody maintenance cases into one-case-per-session repair units, distinguish code fixes from skill or instruction improvements, and maintain case records, archival and references. Routine startup and closeout remain in starter.md and ender.md; excludes product documentation and job-cycle operations.
+description: Maintain Ody documents, cases and references; check public/development-only boundaries and links when editing documentation, and organize case repair order and archival. Routine startup and closeout remain in starter.md and ender.md; excludes product documentation and job-cycle operations.
 ---
 
 # Managing the Ody maintenance documentation system
@@ -12,6 +12,8 @@ Organize maintenance documentation for Ody itself. Per-project product documenta
 [starter.md](../../starter.md#8-문서-역할과-읽기) directly owns document roles, ownership and mandatory startup procedures; [ender.md](../../ender.md) directly owns mandatory closeout procedures for reconfirming roles, updating, verifying and handing off. Follow those documents for startup and closeout regardless of whether this skill is selected. Do not create another source of those procedures in this skill.
 
 Read [Case repair units and order](references/document-system.md#case-repair-units) when registering, grouping or prioritizing Cases; [Records and archival during work](references/document-system.md#작업-중-기록과-이관) for investigation records, automatic archival and individual-plan integration; and [Document checks](references/document-system.md#문서-확인) for reference maintenance. Apply these during startup and closeout too when the corresponding detailed work is needed.
+
+**When updating document content or adding links/anchors, apply [Public scope and link validation](references/document-system.md#document-audience-and-links).** Do not conclude that a public-edition link is valid merely because the target file exists in the source. Distinguish shared requirements from development-edition-only Case evidence, and check existing classifications, official synchronization validation, and completion receipts. If synchronization fails, fix the cause before validating again; do not repeatedly submit the same input.
 
 Documents under `project/` are out of scope. Do not expand documentation-organization instructions into authority to modify code, build, install or publish remotely. Document updates and archival already authorized by user instructions do not require renewed approval for each file.
 

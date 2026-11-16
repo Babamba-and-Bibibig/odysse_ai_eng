@@ -19,15 +19,14 @@ fn prompt_chain(root: &RootContext<'_>, pending: &Value) -> EntryResult<Vec<Code
             read_event(root, previous)?.ok_or("previous closeout request receipt disappeared")?;
     }
     let mut raw_prompts = Vec::new();
+    let mut identities = BTreeSet::new();
     for current in chain.into_iter().rev() {
         for field in ["trigger", "continuation_prompt"] {
             if let Some(raw) = current[field].as_str() {
                 let input = CodexHookInput::parse(raw.as_bytes())?;
                 if input.user_prompt().is_some()
                     && input.observed_runtime_agent_id().is_none()
-                    && !raw_prompts
-                        .iter()
-                        .any(|previous: &CodexHookInput| previous.raw() == input.raw())
+                    && identities.insert(digest(input.raw()))
                 {
                     raw_prompts.push(input);
                 }
@@ -66,6 +65,10 @@ pub(super) fn review_context(
     include_body: bool,
 ) -> EntryResult<String> {
     let mut sources = sources(root, pending)?;
+    let basis = review_basis::previous(root, pending)?;
+    if let Some(reviewed) = basis.as_ref().and_then(|b| b["review"]["requests"].as_array()) {
+        sources.retain(|source| !reviewed.iter().any(|item| item["source_id"] == source["source_id"]));
+    }
     if sources.is_empty() {
         return Ok(REQUEST_RECONCILIATION_GUIDANCE.to_owned());
     }
@@ -119,6 +122,10 @@ pub(super) fn validate_review(
     review: &Value,
 ) -> EntryResult<()> {
     let sources = sources(root, pending)?;
+    validate_sources(&sources, review)
+}
+
+pub(super) fn validate_sources(sources: &[Value], review: &Value) -> EntryResult<()> {
     if sources.is_empty() && review.get("requests").is_none() {
         return Ok(());
     }
@@ -164,8 +171,9 @@ pub(super) fn after_release(
         return Ok(response);
     }
     let files = documents(root)?;
-    let completion_id = completion_id(pending["id"].as_str().ok_or("missing closeout id")?, &files);
-    let Some(completion) = read_event(root, &completion_id)? else { return Ok(response) };
+    let Some(completion) = review_basis::previous(root, &pending)? else { return Ok(response) };
+    if completion["documents"] != files { return Ok(response) }
+    let completion_id = completion["receipt"].as_str().ok_or("missing completion reference")?;
     let Some(review) = completion["review"]["requests"].as_array() else { return Ok(response) };
     validate_review(root, &pending, &completion["review"])?;
     let selected = sources(root, &pending)?

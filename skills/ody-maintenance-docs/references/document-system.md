@@ -32,6 +32,21 @@ Records of actual blocking must include purpose, interruption point, event order
 
 When transferring to history, briefly consolidate symptoms, causes or observation limits, actual changed files, validation results, and closure reasons. Link necessary evidence without duplicating original conversations, lengthy plans, or logs. Remove the item from the current list, update related 02 and 04 entries, and leave only valid protective behavior in 05. Delete individual plans after consolidating their essentials, move numbers and necessary anchors into history, and update references. Preserve historical OPEN and FAIL/UNRUN as facts of their time; do not recreate them as current tasks.
 
+<a id="document-audience-and-links"></a>
+
+## Public scope and link validation
+
+When updating documents, check the scope of both the source files and the documents actually provided to readers. Paragraphs and anchors present in the development repository may be excluded from the public canonical edition. **Passing local link checks and passing public-document link validation are separate matters**.
+
+- Before adding a link, check the existing public scope of the originating paragraph and **both the target file and anchor**. Even if the file is distributed, a Case anchor is absent from the public edition when its current Case body is excluded. Do not base the decision solely on the source file's existence, Git tracking, or local anchor checks.
+- Keep shared goals, safeguards, and usage instructions in the shared body, and place **only reference sentences** pointing to development-edition-only incidents, current Cases, or check evidence in the existing development-only regions. Do not hide entire shared requirements, add Case documents to the public scope, or create nonexistent anchors or empty pages merely to eliminate evidence-link errors. If public readers need the target, link to a stable section in the actual public canonical edition.
+- Follow the existing `ody:development-only` opening/closing comment rules for development-only markers. Check boundary pairing and scope, and apply the same markers even to short evidence sentences within the body. Do not infer new public classifications solely from arbitrary document-name or path rules.
+- After editing, check changed paragraphs, directly linked local files/anchors, preservation of old anchors, and whitespace. In environments with official document assembly/synchronization, use a **stored receipt confirming that target validation in the assembled public edition also passed** as completion evidence. Do not report synchronization as complete based only on successful source storage, `pending`, or passing local checks.
+
+
+
+**Applying skill changes in practice:** For repository skills, edit the source under `skills/<이름>/` and verify the actual path targeted by `.agents/skills/<이름>/` and whether it resolves to the same file. Even if the file itself is not a symbolic link, a parent directory may be. If the existing link points to the source, the same content takes effect without copying or reinstalling. For separate copies or conflicts, follow existing registration instructions and authority boundaries without overwriting user skills. Check skill syntax and reference links, but do not claim that merely adding a skill verifies prevention of recurrence in all future runs.
+
 <a id="문서-확인"></a>
 
 ## Document verification

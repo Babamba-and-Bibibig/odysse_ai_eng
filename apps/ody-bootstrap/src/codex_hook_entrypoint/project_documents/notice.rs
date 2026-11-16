@@ -129,21 +129,24 @@ pub(in crate::codex_hook_entrypoint) fn closeout_notice(
         unavailable
             .push("project/doc/ender.md: the current body exceeds the 64 KiB hook delivery limit".into());
     }
+    let pending = read_event(root, id)?.ok_or("missing closeout notice pending")?;
+    let basis = review_basis::previous(root, &pending)?;
     let complete = !superseded
         && current_head
         && unavailable.is_empty()
-        && read_event(root, &completion_id(id, &files))?
-            .is_some_and(|value| value["pending_id"] == id && value["documents"] == files);
+        && review_basis::complete(root, &pending, &files, basis.as_ref())?;
     let detail = if superseded {
         "Closeout document handoff requires confirmation".to_owned()
     } else if !unavailable.is_empty() {
         format!("Closeout documents incomplete · {}", unavailable.join("; "))
     } else if !current_head {
-        format!("Closeout documents require re-review · {}", owner.head_change.as_deref().unwrap_or("Current canonical head requires verification"))
+        format!("Current input and termination authority need confirmation · {}", owner.head_change.as_deref().unwrap_or("Current canonical head needs confirmation"))
     } else if complete && kind == "normal" {
         "Closeout documents complete · awaiting formal FinalClose execution".to_owned()
     } else if complete {
         "Closeout documents complete · awaiting termination confirmation at the actual Stop".to_owned()
+    } else if basis.as_ref().is_some_and(|b| b["documents"] == files) {
+        "Document review complete · New user input needs a decision".to_owned()
     } else {
         "Document closeout in progress · current files require review and completion confirmation".to_owned()
     };

@@ -173,7 +173,7 @@ fn bash_command_target(arguments: &[String], executable: &str) -> BashCommandTar
         return BashCommandTarget::OtherOdy;
     }
     match arguments.get(2).map(String::as_str) {
-        Some("transition" | "partial-report") if !arguments.iter().any(|arg| arg == "--input-json") => {
+        Some("transition" | "partial-report" | "early-terminate") if !arguments.iter().any(|arg| arg == "--input-json") => {
             BashCommandTarget::PublicReadOnly
         }
         Some("status" | "context" | "verify" | "summary" | "prompt") => {
@@ -194,6 +194,7 @@ fn bash_command_target(arguments: &[String], executable: &str) -> BashCommandTar
             | "recovery"
             | "transition"
             | "partial-report"
+            | "early-terminate"
             | "report-close"
             | "stage9-close"
             | "report-presentation"
@@ -270,7 +271,7 @@ fn case4_bash_post_is_relevant(input: &CodexHookInput) -> EntryResult<Option<boo
     )))
 }
 
-fn parse_single_shell_command(command: &str) -> EntryResult<Vec<String>> {
+pub(crate) fn parse_single_shell_command(command: &str) -> EntryResult<Vec<String>> {
     let mut arguments = Vec::new();
     let mut argument = String::new();
     let mut started = false;
@@ -503,6 +504,7 @@ fn case4_operation_name(command: &str) -> EntryResult<&'static str> {
     Ok(match command {
         "transition" => "ReviewStageTransition",
         "partial-report" => "ReviewPartialReport",
+        "early-terminate" => "TerminatePlanChange",
         "plan" => "AppendOrchestraPlan",
         "judge" => "SubmitJudgment",
         "clarify" => "ResumeClarification",
@@ -1581,7 +1583,9 @@ fn run_protected_cycle_with_preparer(args:&[String],stdin:&mut impl Read,
                 ody_application::services::operational_failure_service::FailurePoint::ProtectedOperation,
                 admission.operation(), admission_id, &error.to_string().replace(raw_token, "[redacted]"),
                 if confirmed_no_commit { ody_application::services::operational_failure_service::FailureEffect::ConfirmedNoCommit }
-                else { ody_application::services::operational_failure_service::FailureEffect::Unknown });
+                else if crate::operational_failure_entrypoint::required_operation_failure(error.as_ref()) {
+                    ody_application::services::operational_failure_service::FailureEffect::Unknown
+                } else { ody_application::services::operational_failure_service::FailureEffect::NotStarted });
             eprintln!("{message}");
             if confirmed_no_commit {
                 match store.mark_confirmed_no_effect(admission_id) {
@@ -2181,6 +2185,13 @@ fn handle_project(
             eprintln!("Ody could not prepare the observation result notice; the original control response is preserved: {error}");
             None
         });
+    let response = match (CliOptions::parse(args), current_hook_executable()) {
+        (Ok(options), Ok(executable)) => match options.value("repo-root") {
+            Some(root) => crate::read_reuse::rewrite(Path::new(root), &input, response, &executable),
+            None => response,
+        },
+        _ => response,
+    };
     let encoded = stage_notice::encode_in_phase(args, &input, &response, display.as_ref(), &mut reads)?;
     let progress = trace.as_ref().and_then(|trace| {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
@@ -2391,6 +2402,11 @@ fn handle_project_response_in_phase(
                 );
             }
         };
+        if let Some(response) = delegation_control::detached_end_interrupt(
+            &manager, installation_id, &association, bootstrap_root, input,
+        )? {
+            return Ok(response);
+        }
         let stop_cycles: Vec<&str> = match &association {
             ProjectHookAssociation::Bound(cycle) | ProjectHookAssociation::Pending(cycle) => vec![cycle],
             ProjectHookAssociation::TerminalPending { active_cycle_id, pending_cycle_id } => vec![active_cycle_id, pending_cycle_id],
@@ -2503,6 +2519,19 @@ fn handle_project_response_in_phase(
         {
             return Ok(CodexHookResponse::DenyPreTool { reason: "maintenance assistance belongs to the root".into() });
         }
+        if !matches!(&association, ProjectHookAssociation::Bound(_))
+            && let Some(arguments) = verification_reads::exact(input, bootstrap_root)
+            && arguments.get(2).map(String::as_str) == Some("read-result") {
+            let options=CliOptions::parse(&arguments[3..])?;
+            let cycle=options.required_non_blank("cycle-id")?;
+            if !cycle.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_')) {return Err("invalid result cycle".into());}
+            let database=bootstrap_root.join(".xavi/cycles").join(cycle).join("canonical.sqlite3");
+            let snapshot=ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database,cycle)?;
+            return Ok(if verification_reads::allowed(input,&snapshot,bootstrap_root)? {CodexHookResponse::Continue}
+                else if input.event_name() == "PermissionRequest" {
+                    CodexHookResponse::DenyPermission {message:"stored result reader differs from its original cycle authority".into()}
+                } else {CodexHookResponse::DenyPreTool {reason:"stored result reader differs from its original cycle authority".into()}});
+        }
         if verification_command.is_some() && !matches!(&association, ProjectHookAssociation::Bound(_)) {
             return Ok(CodexHookResponse::DenyPreTool { reason: "managed verification requires an active job cycle".into() });
         }
@@ -2594,7 +2623,7 @@ fn handle_project_response_in_phase(
                     case5_legacy_project_root(&context, bootstrap_root)?;
                 let initial_snapshot = context.shared_snapshot();
                 let state = initial_snapshot.state();
-                if input.stop().is_some() && state.view() == CycleStateView::FinalClose {
+                if input.stop().is_some() && matches!(state.view(), CycleStateView::FinalClose | CycleStateView::EarlyTerminated(_)) {
                     let records = initial_snapshot.records();
                     let joined_root = input.observed_runtime_agent_id().is_none()
                         && records.iter().enumerate().any(|(position, record)| {
@@ -2672,9 +2701,10 @@ fn handle_project_response_in_phase(
                             } else {
                                 "ContinuationPending"
                             };
-                            return Ok(CodexHookResponse::DenyPreTool {
-                                reason: format!("Ody product effect denied ({category}): {error}"),
-                            });
+                            let reason=if category == "ControlBusy" {format!("Ody product effect denied ({category}): {error}")}
+                                else {crate::operational_failure_entrypoint::hook_diagnostic(args,
+                                    &Sha256Digest::of_payload(input.raw()).to_string(),&format!("required root continuation failed: {error}"))};
+                            return Ok(CodexHookResponse::DenyPreTool { reason });
                         }
                         // The original protected/delegation owner still rejects an unproven
                         // turn. A failed supplemental read cannot replace that decision.
@@ -2688,9 +2718,12 @@ fn handle_project_response_in_phase(
                             });
                         }
                         Err(error) if matches!(&bash_pre_guard, Case4BashPreGuard::BoundMutation) => {
-                            return Ok(CodexHookResponse::DenyPreTool {
-                                reason: format!("{} inspection result: {error}", root_turn_recovery::WAITING),
-                            });
+                            let busy=error.downcast_ref::<ody_project_system::codex_hook::BashAdmissionError>()
+                                == Some(&ody_project_system::codex_hook::BashAdmissionError::ControlBusy);
+                            let reason=if busy {format!("{} check result: {error}", root_turn_recovery::WAITING)} else {
+                                crate::operational_failure_entrypoint::hook_diagnostic(args,
+                                    &Sha256Digest::of_payload(input.raw()).to_string(),&format!("required root attachment failed: {error}"))};
+                            return Ok(CodexHookResponse::DenyPreTool { reason });
                         }
                         _ => {}
                     }
@@ -2723,6 +2756,9 @@ fn handle_project_response_in_phase(
                     project_root: path_text(project_root, "ProjectRoot")?,
                     logical_id: context.root_logical_agent_id(),
                 };
+                if let Some(outcome) = operational_failure::route(input, context.database_path(), &bound_root, &snapshot)? {
+                    return Ok(outcome.into_response());
+                }
                 if let Some(arguments) = &failure_command {
                     let is_root = input.observed_runtime_agent_id().is_none()
                         && root_formal_turn_status_in_records(input, records) == RootFormalTurnStatus::Current;
@@ -2753,15 +2789,6 @@ fn handle_project_response_in_phase(
                     return if released {
                         project_documents::after_release(&bound_root, context.database_path(), input, response)
                     } else { Ok(response) };
-                }
-                if input.is_pre_tool_use() && failure_command.is_none()
-                    && ody_application::services::operational_failure_service::latest(records).is_some()
-                    && (known_product_effect || matches!(&bash_pre_guard, Case4BashPreGuard::BoundMutation)
-                        || input.delegated_dispatch().is_some()
-                        || code_command.as_ref().is_some_and(|a| crate::code_evidence_entrypoint::is_mutation(a))
-                        || verification_command.as_ref().is_some_and(|a| a.get(2).is_some_and(|v| matches!(v.as_str(), "run" | "prepare")))
-                        || input.tool_activity().is_some_and(|tool| tool.kind == ody_project_system::codex_hook::activity::ToolActivityKind::TriggerTurn)) {
-                    return Ok(CodexHookResponse::DenyPreTool { reason: "Ody: After the inability-to-proceed review, stop new development, checks, delegation, and re-execution. Handle the original execution's results, Case records, document closeout, and the actual Stop.".into() });
                 }
                 if input.subagent_start().is_some() {
                     return reconcile_delegated_event(
@@ -2801,6 +2828,13 @@ fn handle_project_response_in_phase(
                     });
                 }
                 if let Some(arguments) = &restriction_command {
+                    if !matches!(state.view(), CycleStateView::Active(attempt)
+                        if stage_uses_delegated_lifecycle(attempt.stage()))
+                    {
+                        return Ok(CodexHookResponse::DenyPreTool {
+                            reason: "withdrawal requires an active delegated assignment".into(),
+                        });
+                    }
                     let is_root = input.observed_runtime_agent_id().is_none()
                         && root_formal_turn_status_in_records(input, records) == RootFormalTurnStatus::Current;
                     let delegate = product_effect::current_child(input, records, state)?;
@@ -2817,12 +2851,19 @@ fn handle_project_response_in_phase(
                     }});
                 }
                 if let Some(arguments) = &verification_command {
-                    if arguments.get(2).is_some_and(|a| a == "read-evidence") {
+                    if arguments.get(2).is_some_and(|a| a == "read-evidence" || a == "read-result") {
                         return Ok(if verification_reads::allowed(input, &snapshot, bootstrap_root)? {
                             CodexHookResponse::Continue
                         } else { CodexHookResponse::DenyPreTool {
                             reason: "evidence read requires the current root or original current Test and a verified same-cycle run/file".into(),
                         }});
+                    }
+                    if !matches!(state.view(), CycleStateView::Active(attempt)
+                        if stage_uses_delegated_lifecycle(attempt.stage()))
+                    {
+                        return Ok(CodexHookResponse::DenyPreTool {
+                            reason: "verification requires an active delegated assignment".into(),
+                        });
                     }
                     let delegate = product_effect::current_child(input, records, state)?;
                     let view = DelegatedLifecycleService::project_snapshot(records, state)?;
@@ -2868,7 +2909,7 @@ fn handle_project_response_in_phase(
                     // FinalClose freezes the canonical turn. Working notes still belong to
                     // the durable current root in a later conversation turn, not to a child
                     // or an earlier formal turn, and do not resume project execution.
-                    let terminal_root = state.view() == CycleStateView::FinalClose
+                    let terminal_root = matches!(state.view(), CycleStateView::FinalClose | CycleStateView::EarlyTerminated(_))
                         && root_formal_turn_status_in_records(input, records) == RootFormalTurnStatus::Casual
                         && input.runtime_turn_id().is_some()
                         && ControlBoundaryService::recovery_authority_from_snapshot(records)?.runtime_session_id()
@@ -3004,6 +3045,13 @@ fn handle_project_response_in_phase(
                 if let Err(error) = operational_exit::review_before_new_cycle(&manager, installation_id, bootstrap_root) {
                     return Ok(CodexHookResponse::Continue.with_notice(format!(
                         "A new job cycle was not started. Execution and records from the previous error termination require review: {error}. General conversation and Ody maintenance can continue."
+                    )));
+                }
+                if let Err(error) = crate::project_history_entrypoint::prepare_history_for_start(
+                    &manager, installation_id, bootstrap_root, project_root, input, &captured_at(),
+                ) {
+                    return Ok(CodexHookResponse::Continue.with_notice(format!(
+                        "A new job cycle was not started. The previous cycle's history and termination evidence must be checked: {error}. You can continue ordinary conversation and Ody maintenance."
                     )));
                 }
                 let cycle_id = formal_cycle_id(project_root, &input)?;
@@ -3193,9 +3241,23 @@ fn handle_project_response_in_phase(
                 &root,
                 release_authority,
             ) {
+                if release_authority == Some(StopReleaseAuthority::PlanChange) {
+                    let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(context.database_path(), context.cycle_id())?;
+                    let row = snapshot.records().last().ok_or("early terminal source absent")?;
+                    return Ok(CodexHookResponse::Continue.with_notice(
+                        ody_application::services::stage3_early_termination::briefing(snapshot.records(), row,
+                            &format!("Termination history has been bound, but association cleanup is incomplete: {error}. Retry only cleanup for the same termination record."))?));
+                }
                 return Ok(operational_exit::after_failed_stop(
                     &root, input, &stop_snapshot, "association-release", &error.to_string(),
                 ).into_response());
+            }
+            if release_authority == Some(StopReleaseAuthority::PlanChange) {
+                let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(context.database_path(), context.cycle_id())?;
+                let row = snapshot.records().last().ok_or("early terminal source absent")?;
+                let briefing = ody_application::services::stage3_early_termination::briefing(
+                    snapshot.records(), row, "Completed termination-history binding and job cycle association cleanup. No HTML report was generated.")?;
+                return Ok(response.with_notice(briefing));
             }
             return if release_authority.is_some() {
                 project_documents::after_release(&root, context.database_path(), input, response)
@@ -3322,7 +3384,10 @@ fn handle_project_response_in_phase(
             } else {
                 "AssociationUnavailable"
             };
-            let notice = format!("[Ody] Access denied because the current mode and work authority cannot be verified ({category}): {reason}");
+            let notice = if category == "ControlBusy" {format!("[Ody] Waiting at the current execution boundary: {reason}")} else {
+                crate::operational_failure_entrypoint::hook_diagnostic(args,
+                    &Sha256Digest::of_payload(input.raw()).to_string(),&reason)
+            };
             Ok(CodexHookResponse::DenyPreTool { reason: notice.clone() }.with_notice(notice))
         } else if input.delegated_dispatch().is_some() {
             Ok(CodexHookResponse::DenyPreTool {
@@ -3733,7 +3798,7 @@ fn release_terminal_cycle_after_stop(
 ) -> EntryResult<()> {
     match release_authority {
         None => return Ok(()),
-        Some(StopReleaseAuthority::FinalClose) => {
+        Some(StopReleaseAuthority::FinalClose | StopReleaseAuthority::PlanChange) => {
             require_terminal_bound_for_next_cycle(
                 root.bootstrap_root,
                 context.database_path(),
@@ -4028,7 +4093,7 @@ fn terminal_stop_bypasses_root_turn_filter(
     input.stop().is_some()
         && matches!(
             state_view,
-            CycleStateView::InterruptedHandoffComplete | CycleStateView::FinalClose
+            CycleStateView::InterruptedHandoffComplete | CycleStateView::FinalClose | CycleStateView::EarlyTerminated(_)
         )
 }
 
@@ -4048,13 +4113,13 @@ fn same_root_turn_pre_tool_after_final_close(
     state_view: CycleStateView,
     canonical_head: Option<&CanonicalSourceEnvelope>,
 ) -> bool {
-    if !input.is_pre_tool_use() || !matches!(state_view, CycleStateView::FinalClose) {
+    if !input.is_pre_tool_use() || !matches!(state_view, CycleStateView::FinalClose | CycleStateView::EarlyTerminated(_)) {
         return false;
     }
     let (Some(turn_id), Some(final_close)) = (input.runtime_turn_id(), canonical_head) else {
         return false;
     };
-    final_close.kind() == CanonicalSourceKind::FinalClose
+    (final_close.kind() == CanonicalSourceKind::FinalClose || matches!(state_view, CycleStateView::EarlyTerminated(_)))
         && final_close.runtime().runtime_session_ref().value() == Some(input.runtime_session_id())
         && final_close.runtime().runtime_turn_ref().value() == Some(turn_id)
 }
@@ -4883,7 +4948,7 @@ fn constrain_next_operation_except(
     constrain_next_operation_from_snapshot(contract, bootstrap_root, &snapshot, authenticated_pending_id)
 }
 
-fn constrain_next_operation_from_snapshot(
+pub(crate) fn constrain_next_operation_from_snapshot(
     contract: NextOperationContract,
     bootstrap_root: &Path,
     snapshot: &ody_application::services::canonical_evidence_service::CanonicalCycleSnapshot,

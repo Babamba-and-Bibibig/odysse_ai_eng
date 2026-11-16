@@ -92,10 +92,9 @@ pub(super) fn wait_input(
         != Some(DelegatedWaitOutcome::Pending) { return Ok(None); }
     // A failed state read cannot silently become a new long wait. Optional
     // receive-window normalization still leaves malformed/disabled settings alone.
-    Ok(wait_input_checked(input, cycle_id, snapshot, bootstrap_root)
-        .unwrap_or_else(|error| Some(CodexHookResponse::DenyPreTool {
-            reason: format!("Ody additional delegation wait denied: could not verify the current worker state: {error}. Check the original evidence and recovery guidance"),
-        })))
+    // Required state-read errors reach the shared Ody failure boundary. They
+    // must not become an endlessly repeatable wait denial.
+    wait_input_checked(input, cycle_id, snapshot, bootstrap_root)
 }
 
 fn wait_input_checked(
@@ -174,6 +173,58 @@ pub(super) fn end_interrupt_authorized(
         && target.is_some() && view.runtime_agent_id() == target
         && ControlBoundaryService::recovery_authority_from_snapshot(snapshot.records())?.runtime_session_id()
             == input.runtime_session_id())
+}
+
+/// Select the original End receiver, never the currently connected cycle.
+pub(super) fn end_interrupt_origin(
+    manager: &ProjectCodexHookManager,
+    installation: &str,
+    input: &CodexHookInput,
+) -> EntryResult<Option<(String, ody_project_system::project_codex_hooks::UserCycleStopRequestV1)>> {
+    if input.observed_runtime_agent_id().is_some()
+        || !input.tool_activity().is_some_and(|tool| tool.kind == ToolActivityKind::InterruptAgent)
+    { return Ok(None); }
+    let requests = manager.user_stop_requests(installation)?.into_iter().filter(|request|
+        request.session_id == input.runtime_session_id()
+            && Some(request.turn_id.as_str()) == input.runtime_turn_id()).collect::<Vec<_>>();
+    let cycles = requests.iter().flat_map(|r|
+        [r.active_cycle_id.as_deref(), r.pending_cycle_id.as_deref()].into_iter().flatten())
+        .collect::<std::collections::BTreeSet<_>>();
+    if cycles.is_empty() { return Ok(None); }
+    if cycles.len() != 1 { return Err("End interrupt matches more than one original cycle".into()); }
+    let cycle = cycles.into_iter().next().unwrap().to_owned();
+    Ok(Some((cycle, requests.into_iter().next().unwrap())))
+}
+
+pub(super) fn detached_end_interrupt(
+    manager: &ProjectCodexHookManager,
+    installation: &str,
+    association: &ProjectHookAssociation,
+    bootstrap: &Path,
+    input: &CodexHookInput,
+) -> EntryResult<Option<CodexHookResponse>> {
+    if !input.is_pre_tool_use() { return Ok(None); }
+    let checked = (|| -> EntryResult<Option<bool>> {
+        let Some((cycle, request)) = end_interrupt_origin(manager, installation, input)? else {
+            return Ok(None);
+        };
+        if association != &ProjectHookAssociation::Unbound
+            || input.working_directory().is_some_and(|cwd| cwd != bootstrap && cwd != bootstrap.join("project"))
+        { return Ok(Some(false)); }
+        let database = bootstrap.join(".xavi/cycles").join(&cycle).join("canonical.sqlite3");
+        let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(&database, &cycle)?;
+        let authority = ControlBoundaryService::recovery_authority_from_snapshot(snapshot.records())?;
+        Ok(Some(Path::new(authority.repository_root()) == bootstrap.join("project")
+            && end_interrupt_authorized(&snapshot, input, &request)?))
+    })();
+    Ok(match checked {
+        Ok(None) => None,
+        Ok(Some(true)) => Some(CodexHookResponse::Continue),
+        Ok(Some(false)) => Some(CodexHookResponse::DenyPreTool { reason:
+            "End interrupt requires its exact original receiver and unreturned runtime worker, without a new cycle".into() }),
+        Err(error) => Some(CodexHookResponse::DenyPreTool { reason: format!(
+            "End remains effective; the original interrupt target could not be verified: {error}") }),
+    })
 }
 
 pub(super) fn pre(args: &[String], input: &CodexHookInput) -> EntryResult<CodexHookResponse> {

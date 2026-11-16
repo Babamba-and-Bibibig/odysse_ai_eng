@@ -1495,9 +1495,9 @@ pub fn route_stop_with_outcome(
     Ok(match inspection.decision() {
         Ok(decision @ StopDecision::WorkRemaining { current_stage, remaining_stages }) => {
             let response = if inspection.pending_permission().is_some() {
-                CodexHookResponse::Block {
-                    reason: "Waiting for the user's execution permission decision. Approved work remains, so do not end with a final response; wait for the actual decision on the existing request. This grants no authority to reissue the request, approve automatically, or rerun an operation with unknown effects.".into(),
-                }
+                CodexHookResponse::Continue.with_notice("Wait for the actual decision on the existing host approval request. Ending the current response does not end the job cycle; preserve the connection and unfinished work. Do not repeat the same request, query, or model turn.")
+            } else if inspection.next_operation().is_ok_and(|operation| operation.awaits_external_result()) {
+                CodexHookResponse::Continue.with_notice("Wait for the existing user input, assigned agent’s return, or execution result. Only the current response may end; preserve the job cycle, approval, and connection. Review the original result when an actual new event arrives.")
             } else if matches!(
                 inspection.state().view(),
                 ody_domain::canonical_cycle::CycleStateView::Blocked(_)
@@ -1644,6 +1644,11 @@ pub enum CodexHookResponse {
     /// to continue. Codex gives universal `continue: false` precedence over stop-hook block
     /// decisions, so a return persisted as final cannot become stale after this response.
     FinalizeSubagentStop,
+    /// Finish the actual root Stop; unsupported tool events cannot receive continue:false.
+    FinalizeRootStop {
+        /// Actual termination and any unconfirmed external effects.
+        reason: String,
+    },
     /// Deny one `PreToolUse` with the observed hook-specific response shape.
     DenyPreTool {
         /// Provider-visible denial reason.
@@ -1794,6 +1799,14 @@ impl CodexHookResponse {
                         "additionalContext": context,
                     }
                 })
+            }
+            Self::FinalizeRootStop { reason } => {
+                response_text(reason)?;
+                if !matches!(&input.event, ParsedHookEvent::Stop(_))
+                    || input.observed_runtime_agent_id().is_some() {
+                    return Err(CodexHookResponseError::UnsupportedForEvent);
+                }
+                json!({"continue":false, "stopReason":reason, "systemMessage":reason})
             }
             Self::FinalizeSubagentStop => match &input.event {
                 ParsedHookEvent::SubagentStop(_) => {

@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ody_application::ports::canonical_evidence_store::{
     CanonicalCommitReceipt, CommitDisposition, StoredCanonicalSource,
 };
+use ody_application::ports::canonical_evidence_store::CanonicalEvidenceStore;
 use ody_application::services::canonical_evidence_service::{
     CanonicalCycleSnapshot, CanonicalEvidenceService, CanonicalPrefixReadService,
 };
@@ -67,6 +68,7 @@ pub(crate) mod omission_report;
 mod runtime_recovery;
 mod stage_transition;
 mod partial_report;
+mod stage3_early_termination;
 use delegation_recovery::delegation_recovery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +92,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         return Err("missing cycle command".into());
     };
     match command.as_str() {
+        "early-terminate" if !args.iter().any(|arg| arg == "--input-json") => stage3_early_termination::prepare(&args[1..]),
         "partial-report" if !args.iter().any(|arg| arg == "--input-json") => partial_report::prepare(&args[1..]),
         "transition" if !args.iter().any(|arg| arg == "--input-json") => stage_transition::prepare(&args[1..]),
         "status" => status(&args[1..]),
@@ -97,12 +100,12 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             if args.iter().any(|arg| arg == "--delegated-review") {
                 omission_report::context(&args[1..])
             } else {
-                inspect(&args[1..], print_context)
+                cached_inspect(&args[1..], "context")
             }
         }
         "failure-review" => crate::operational_failure_entrypoint::run(&args[1..]),
         "verify" => inspect(&args[1..], print_verification),
-        "summary" => inspect(&args[1..], crate::cycle_summary::print),
+        "summary" => cached_inspect(&args[1..], "summary"),
         "prompt" => prompt(&args[1..]),
         "create"
         | "plan"
@@ -117,12 +120,13 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         | "delegation-recovery"
         | "recovery"
         | "partial-report"
+        | "early-terminate"
         | "transition"
         | "report-close"
         | "stage9-close"
         | "report-presentation"
         | "final-close" => {
-            Err(format!("job cycle mutation command {command:?} requires protected hook admission")
+            Err(format!("cycle mutation command {command:?} requires protected hook admission")
                 .into())
         }
         _ => Err(format!("unsupported cycle command: {command:?}").into()),
@@ -131,6 +135,9 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
 
 /// Reject known invalid submissions before consuming their protected execution authority.
 pub(crate) fn validate_protected_input(args: &[String], input: &[u8]) -> CliResult<()> {
+    if args.first().is_some_and(|command| command == "early-terminate") {
+        stage3_early_termination::preflight(&args[1..], input)?;
+    }
     if args.first().is_some_and(|command| command == "partial-report") {
         partial_report::preflight(&args[1..], input)?;
     }
@@ -186,6 +193,7 @@ pub(crate) fn run_protected(
     match command.as_str() {
         "transition" => stage_transition::submit(operation_args, exact_input),
         "partial-report" => partial_report::submit(operation_args, exact_input),
+        "early-terminate" => stage3_early_termination::submit(operation_args, exact_input),
         "plan" => append_plan_with_input(operation_args, exact_input),
         "judge" => append_judgment_with_input(operation_args, exact_input),
         "clarify" => {
@@ -237,7 +245,7 @@ fn require_empty_input(input: Vec<u8>) -> CliResult<()> {
 
 fn status(args: &[String]) -> CliResult<()> {
     let options = CliOptions::parse(args)?;
-    options.ensure_only(&["db", "cycle-id", "repo-root", "format", "known-work-input-sha256"])?;
+    options.ensure_only(&["db", "cycle-id", "repo-root", "format", "known-work-input-sha256", "read-session", "read-boundary"])?;
     let actionable = match options.value("format") {
         None | Some("full") => false,
         Some("actionable") => true,
@@ -275,8 +283,28 @@ fn status(args: &[String]) -> CliResult<()> {
         .or(inferred_root.as_deref())
         .map(|root| root.to_str().ok_or("repository root must be valid UTF-8"))
         .transpose()?;
+    if let Some(root) = repository_root {
+        if let Some((user_requested, detail)) = crate::project_report_entrypoint::terminal_control(Path::new(root), cycle_id)? {
+            let output = serde_json::json!({"cycle_id":cycle_id,
+                "terminal_control":true,"status":if user_requested { "interrupted" } else { "failed" },
+                "detail":detail,"next_operation":{"kind":"terminated","new_execution_allowed":false},
+                "canonical_completion":"not_implied","external_cancellation":"unconfirmed"});
+            writeln!(io::stdout().lock(), "{output}")?;
+            return Ok(());
+        }
+    }
     let executable = canonical_executable()?;
     let context = RenderContext { executable: &executable, database, repository_root };
+    let reuse = (|| -> CliResult<Option<crate::read_reuse::Delivery>> {
+        let (Some(root),Some(session),Some(boundary))=(repository_root,options.value("read-session"),options.value("read-boundary")) else {return Ok(None)};
+        let head=ody_evidence_db::CanonicalEvidenceStoreFactory.open_read_only(database)?.read_head(cycle_id)?.ok_or("status has no head")?;
+        let version=format!("{:?}:{}",head,crate::read_reuse::external_version(Path::new(root),cycle_id)?);
+        Ok(Some(crate::read_reuse::Delivery::prepare(Path::new(root),session,boundary,
+            serde_json::json!({"kind":"cycle-status","cycle":cycle_id,"actionable":actionable,"known_work_input":known_work_input}),version)?))
+    })().unwrap_or_else(|error|{eprintln!("Ody read reuse skipped: {error}");None});
+    if let Some(cache)=&reuse {
+        match cache.replay(&mut io::stdout().lock()) {Ok(true)=>return Ok(()),Ok(false)=>{},Err(error)=>eprintln!("Ody read reuse skipped: {error}")}
+    }
     let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, cycle_id)?;
     if let Some(known_hash) = known_work_input {
         let mut output = Vec::new();
@@ -296,10 +324,13 @@ fn status(args: &[String]) -> CliResult<()> {
                 prepared["reused_fields"] = serde_json::json!({"stage_work_input": reference});
             }
         }
-        writeln!(io::stdout().lock(), "{value}")?;
+        let output=format!("{value}\n");
+        crate::read_reuse::deliver(reuse.as_ref(), output.as_bytes(), &mut io::stdout().lock())?;
         Ok(())
     } else {
-        write_snapshot_status(&snapshot, cycle_id, context, actionable, &mut io::stdout().lock())
+        let mut output=Vec::new();write_snapshot_status(&snapshot,cycle_id,context,actionable,&mut output)?;
+        crate::read_reuse::deliver(reuse.as_ref(), &output, &mut io::stdout().lock())?;
+        Ok(())
     }
 }
 
@@ -381,10 +412,10 @@ fn write_snapshot_status(
 ) -> CliResult<()> {
     let contract = NextOperationService::project_snapshot(cycle_id, snapshot)?;
     let contract = if let Some(bootstrap_root) = context.repository_root {
-        crate::codex_hook_entrypoint::constrain_next_operation(
+        crate::codex_hook_entrypoint::constrain_next_operation_from_snapshot(
             contract,
             Path::new(bootstrap_root),
-            Path::new(context.database),
+            snapshot, None,
         )?
     } else {
         contract
@@ -516,6 +547,36 @@ fn parse_usize(options: &CliOptions, key: &str) -> CliResult<usize> {
         .required_non_blank(key)?
         .parse()
         .map_err(|_| format!("--{key} must be an unsigned integer").into())
+}
+
+fn cached_inspect(args: &[String], kind: &str) -> CliResult<()> {
+    let options = CliOptions::parse(args)?;
+    options.ensure_only(&["db", "cycle-id", "read-session", "read-boundary"])?;
+    let database = options.required_non_blank("db")?;
+    let cycle = options.required_non_blank("cycle-id")?;
+    let root = inferred_status_bootstrap_root(Path::new(database), cycle)?;
+    if let Some(root) = &root {
+        if let Some((user, detail)) = crate::project_report_entrypoint::terminal_control(root, cycle)? {
+            writeln!(io::stdout().lock(), "{}", serde_json::json!({"cycle_id":cycle,
+                "terminal_control":true,"status":if user {"interrupted"} else {"failed"},
+                "detail":detail,"new_execution_allowed":false}))?;
+            return Ok(());
+        }
+    }
+    let reuse = (|| -> CliResult<Option<crate::read_reuse::Delivery>> {
+        let (Some(root), Some(session), Some(boundary)) = (&root, options.value("read-session"), options.value("read-boundary")) else { return Ok(None) };
+        let head = ody_evidence_db::CanonicalEvidenceStoreFactory.open_read_only(database)?.read_head(cycle)?.ok_or("inspection head absent")?;
+        Ok(Some(crate::read_reuse::Delivery::prepare(root, session, boundary,
+            serde_json::json!({"kind":kind,"cycle":cycle}), format!("{:?}:{}",head,crate::read_reuse::external_version(root,cycle)?))?))
+    })().unwrap_or_else(|error| {eprintln!("Ody read reuse skipped: {error}");None});
+    if let Some(cache) = &reuse { match cache.replay(&mut io::stdout().lock()) {
+        Ok(true) => return Ok(()), Ok(false) => {}, Err(error) => eprintln!("Ody read reuse skipped: {error}")
+    }}
+    let output = if kind == "summary" { crate::cycle_summary::read(Path::new(database),cycle)?.to_json() }
+        else { context_json(database,cycle)? };
+    let output = format!("{output}\n");
+    crate::read_reuse::deliver(reuse.as_ref(), output.as_bytes(), &mut io::stdout().lock())?;
+    Ok(())
 }
 
 fn inspect(args: &[String], operation: fn(&str, &str) -> CliResult<()>) -> CliResult<()> {
@@ -681,7 +742,7 @@ fn append_judgment_with_input(
                         .nth(4)
                         .ok_or("Stage 9 acceptance requires a Bootstrap-owned cycle database")?;
                     require_exact_cycle_database(bootstrap_root, cycle_id, Path::new(database))?;
-                    ody_report_runtime::project_cycle_catalog_reader::ProjectCycleCatalogReader::open(bootstrap_root)?
+                    ody_report_runtime::project_cycle_catalog_reader::ProjectCycleCatalogReader::open(bootstrap_root)?.with_terminal_control_reader(crate::project_report_entrypoint::terminal_control)
                         .with_evidence_payload_filter(ody_project_system::codex_return_source::filtered_evidence_payload)
                         .validate_stage9_reporter_result(&result)?;
                 }
@@ -1056,13 +1117,13 @@ fn reserve_dispatch_with(
         .then(|| ody_application::services::stage_transition::report_verification_basis(prefix))
         .transpose()?;
     let reporter_contract_version = reporter_basis.map(|basis| {
-        if partial_basis.is_some() { Stage9ReporterContractVersion::V7 }
+        if partial_basis.is_some() { Stage9ReporterContractVersion::V11 }
         else if matches!(basis.action(), Some(PersistedCycleAction::Judgment(action))
             if action.kind() == JudgmentKind::AcceptedIncompleteForReport) {
-            Stage9ReporterContractVersion::V6
+            Stage9ReporterContractVersion::V10
         } else if prefix.iter().any(ody_application::services::stage_transition::is_record) {
-            Stage9ReporterContractVersion::V5
-        } else { Stage9ReporterContractVersion::V4 }
+            Stage9ReporterContractVersion::V9
+        } else { Stage9ReporterContractVersion::V8 }
     });
     let mut reporter_handoff = None;
     let caller_stage_work_input = if attempt.stage() == CanonicalStage::ReportClose {
@@ -1175,6 +1236,12 @@ fn reserve_dispatch_with(
     } else if attempt.stage() == CanonicalStage::Correction
         && stage_work_input.starts_with("XAVI_STAGE7_WORK_INPUT_V2\n") {
         ody_domain::canonical_delegation::STORED_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT_V4
+    } else { expected_output };
+    let stored_output;
+    let expected_output = if attempt.stage() == CanonicalStage::Verification
+        && selective_verification::managed::is_managed(&stage_work_input) {
+        stored_output = format!("{expected_output}\n{}", ody_domain::canonical_delegation::STORED_STAGE8_RESULT_DIRECTIVE);
+        stored_output.as_str()
     } else { expected_output };
     let shared_starter = bootstrap_root.as_deref()
         .or_else(|| Path::new(authority.repository_root()).parent())
@@ -1301,11 +1368,13 @@ fn reserve_dispatch_with(
         let status = serde_json::json!([executable,"verification","status","--repo-root",root,"--run-id","<returned run_id>"]);
         let read_evidence = serde_json::json!([executable,"verification","read-evidence","--repo-root",root,
             "--run-id","<returned run_id>","--path","<exact declared file or check output file>"]);
+        let read_result = serde_json::json!([executable,"verification","read-result","--repo-root",root,"--cycle-id",cycle_id,
+            "--injection-record-id",record_id,"--offset","0","--max-bytes","4096"]);
         let review = serde_json::json!([executable,"verification","review-inputs","--repo-root",root,"--injection-record-id",record_id]);
         let failure_policy = if independent_checks {
             "definition.version=3: requires_success names successful predecessors, while execution_order only orders selected runs; after confirmed FAIL with unchanged inputs continue independent checks; explain each blocked/undetermined/unavailable check as UNRUN; a historical adoption is current PASS only after its successful prerequisites; run all runnable selected checks before final sealing unless actual recorded withdrawal or reviewed changed input stops execution"
         } else { "legacy definition.version=1/2: stop at first FAIL; remaining selected checks are UNRUN" };
-        format!("{cautions}; MANAGED V2/V3: run_argv={run}; result_argv={result}; status_argv={status}; review_inputs_argv={review}; read_evidence_argv={read_evidence}; \
+        format!("{cautions}; MANAGED V2/V3: run_argv={run}; result_argv={result}; status_argv={status}; review_inputs_argv={review}; read_evidence_argv={read_evidence}; read_result_argv={read_result}; \
             read_evidence_argv reads existing completed-run logs, including one plain tar member via --member, even after FAIL or sealing; \
             use status artifact_read_argv for exact stdout/stderr, and follow returned next_argv for bounded pages; a read error changes no execution result or permission; \
             status_argv reads an existing run_id; review_inputs_argv without input-json reads input-review and assignment_sealed/assignment_returned state; \
@@ -1317,14 +1386,14 @@ fn reserve_dispatch_with(
             execute selected checks only through run_argv in execution_order; this program creates output parents and captures raw output; \
             do not run the embedded command separately or prepare/overwrite program output files; repeated run requests return the original state; \
             unresolved reservation/start requires observation of that same run, never a new process; {failure_policy}; \
-            result_argv finalizes and seals this attempt, captures final whole inputs and generates the exact correlated return; provide only coverage/limitations prose; \
+            result_argv saves original scope/limitations, seals this attempt, publishes immutable full evidence and returns only its exact correlated short reference; read_result_argv pages stored bytes without execution; provide only coverage/limitations prose; \
             its awaiting-input-review reply defers sealing but does not make it a query; call it only to finalize actual PASS/FAIL/UNRUN with their reasons; \
             after sealing, retrieve the immutable result with the original result_argv even if newer inputs await review, and submit the actual final return; \
             do not await a notice or run remaining checks after sealing; the root must review new inputs before judging the return; \
             environment_sensitive controls PASS reuse, not host permissions; apply the work input host conditions and user exclusions \
             to this injection/check and its exact supplied run_argv before first start; \
             a completed or uncertain reservation is never restarted by changing host permission; \
-            definition version 2 argument_bindings are resolved by the runner from the canonical cycle/attempt, never by editing embedded argv; v3 definition_revision and coverage are fixed by the stored transition; preserve excluded requirements as UNRUN and exact subcheck limitations, never edit the generated result")
+            definition version 2 argument_bindings are resolved by the runner from the canonical job cycle/attempt, never by editing embedded argv; v3 definition_revision and coverage are fixed by the stored transition; preserve excluded requirements as UNRUN and exact subcheck limitations, never edit the generated result")
     } else if attempt.stage() == CanonicalStage::Verification {
         let executable = crate::project_context::current_executable()?;
         let root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())
@@ -1563,7 +1632,8 @@ fn resolved_stage7_correction_source(
             &review,
         ));
     }
-    injection.decode_stage8_check_matrix_return(return_record.source().payload())?;
+    selective_verification::validate_return_with_records(&injection,
+        return_record.source().payload(), &records[..return_position])?;
     Ok(ResolvedStage7CorrectionSourceV1::from_stage8_verification(
         injection.attempt().sequence(),
         &source_reference,
@@ -1739,6 +1809,22 @@ const fn stage9_reporter_declaration(
         Stage9ReporterContractVersion::V6 => {
             ("xavi.stage9-reporter-evidence.v6", ody_domain::canonical_delegation::STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V6)
         }
+        Stage9ReporterContractVersion::V8 => (
+            "xavi.stage9-reporter-evidence.v8",
+            ody_domain::canonical_delegation::STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V8,
+        ),
+        Stage9ReporterContractVersion::V9 => (
+            "xavi.stage9-reporter-evidence.v9",
+            ody_domain::canonical_delegation::STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V9,
+        ),
+        Stage9ReporterContractVersion::V10 => (
+            "xavi.stage9-reporter-evidence.v10",
+            ody_domain::canonical_delegation::STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V10,
+        ),
+        Stage9ReporterContractVersion::V11 => (
+            "xavi.stage9-reporter-evidence.v11",
+            ody_domain::canonical_delegation::STAGE9_DEVELOPER_PRESENTATION_OUTPUT_CONTRACT_V11,
+        ),
     }
 }
 
@@ -2547,19 +2633,13 @@ fn final_close_with_input(
     write_final_close_completion(completion, &mut io::stdout().lock())
 }
 
-fn print_context(database_path: &str, cycle_id: &str) -> CliResult<()> {
+fn context_json(database_path: &str, cycle_id: &str) -> CliResult<String> {
     let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database_path, cycle_id)?;
     let authority = ControlBoundaryService::recovery_authority_from_snapshot(snapshot.records())?;
     let root_turn = durable_root_turn(snapshot.records(), &authority)?;
-    println!(
-        "{{\"cycle_id\":{},\"repository_root\":{},\"runtime_session_id\":{},\"root_turn_id\":{},\"root_logical_agent_id\":{}}}",
-        json_string(cycle_id),
-        json_string(authority.repository_root()),
-        json_string(authority.runtime_session_id()),
-        json_string(root_turn),
-        json_string(authority.root_logical_agent_id()),
-    );
-    Ok(())
+    Ok(serde_json::json!({"cycle_id":cycle_id,"repository_root":authority.repository_root(),
+        "runtime_session_id":authority.runtime_session_id(),"root_turn_id":root_turn,
+        "root_logical_agent_id":authority.root_logical_agent_id()}).to_string())
 }
 
 fn print_verification(database_path: &str, cycle_id: &str) -> CliResult<()> {

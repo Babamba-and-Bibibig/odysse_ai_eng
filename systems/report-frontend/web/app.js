@@ -12,7 +12,7 @@
   const acceptedKinds = { 1: "request-accepted", 2: "plan-ready-for-approval", 3: "approved", 4: "accepted-for-codegen", 5: "accepted-for-review", 6: "accepted-fix-list", 7: "accepted-for-test", 8: "accepted-for-report" };
   const stage1ThroughStage8Statuses = { complete: "Complete", failed: "Failed", interrupted: "Interrupted", blocked: "Blocked", incomplete: "Incomplete", unavailable: "Unavailable" };
   const segmentEntryOrigins = { "normal-advance": "Normal advance", "fresh-start": "Start", restarted: "Restart", correction: "Correction", "resumed-wait": "Resumed from waiting" };
-  const segmentBoundaryKinds = { "in-progress": "In progress", waiting: "Waiting", interrupted: "Interrupted", failed: "Failed", blocked: "Blocked" };
+  const segmentBoundaryKinds = { "in-progress": "In progress", waiting: "Waiting", interrupted: "Interrupted", "early-termination": "Terminated early due to a plan change", failed: "Failed", blocked: "Blocked" };
   const segmentSuccessorKinds = new Set(["same-stage-restart", "next-stage", "correction-route", "same-attempt-continuation"]);
   const checkLabels = { pass: "PASS", fail: "FAIL", unrun: "UNRUN" };
   const matrixOutcomeLabels = { ...checkLabels, "required-set-satisfied": "Applicable checks satisfied · excluded items unverified" };
@@ -966,9 +966,9 @@
       || value.project_cycle_sequence !== cycle.sequence || !validReference(value.canonical_cutoff)
       || !Object.hasOwn(stage1ThroughStage8Statuses, value.development_status)
       || !["published", "not-published"].includes(value.report_status)
-      || !["final-close", "user-terminated", "nonterminal"].includes(value.terminal_status)
+      || !["final-close", "user-terminated", "nonterminal", "early-terminated"].includes(value.terminal_status)
       || !Array.isArray(value.stages) || value.stages.length !== 8) {
-      throw new Error("The progress information has a different scope or format from the selected job cycle.");
+      throw new Error("The progress information belongs to a different job cycle or has an incompatible format.");
     }
     value.stages.forEach((stage, index) => {
       if (!isRecord(stage) || stage.stage !== index + 1 || !Array.isArray(stage.attempts)) throw new Error("Stage information is invalid.");
@@ -1020,7 +1020,7 @@
     const progress = cycle.progress;
     if (!progress) add(section, "p", null, cycle.progressError || (cycle.progressRequest ? "Loading progress." : "Use the button below to query progress."));
     else {
-      add(section, "p", null, `Development: ${stage1ThroughStage8Statuses[progress.development_status]} · report: ${progress.report_status === "published" ? "Published" : "Not published"} · ${progress.terminal_status === "nonterminal" ? "In progress" : "Job cycle ended"}`);
+      add(section, "p", null, `Development: ${stage1ThroughStage8Statuses[progress.development_status]} · report: ${progress.report_status === "published" ? "Published" : "Not published"} · ${progress.terminal_status === "nonterminal" ? "In progress" : progress.terminal_status === "early-terminated" ? "Terminated early due to a plan change" : "Job cycle ended"}`);
       add(section, "p", "detail-notice", "The content below consists of stored development and check records.");
       for (const stage of progress.stages.filter((stage) => stageNumber === null ? [5, 8].includes(stage.stage) : stage.stage === stageNumber)) {
         add(section, "h4", null, stageTitle(stage.stage));
@@ -1454,25 +1454,97 @@
 
 
 
+  function presentationSection(parent, heading, count = null, className = "") {
+    const section = add(parent, "details", `presentation-list-section ${className}`);
+    section.open = false;
+    const summary = add(section, "summary", "presentation-section-toggle");
+    add(summary, "span", "presentation-section-title", heading);
+    if (count !== null) add(summary, "span", "presentation-section-count", count);
+    return section;
+  }
+
+  function renderStructuredPresentation(parent, data, showTitle, stageNumber = null) {
+    if (showTitle) add(parent, "h4", "stage-one-line-summary", text(data.summary));
+    add(parent, "p", "presentation-help", "Select an item to expand or collapse its contents. Stage labels identify the location of reporting evidence, not whether work was actually performed or which stage to execute next.");
+    const labels = {
+      feature: "New feature", fix: "Feature fix", test_infrastructure: "Test infrastructure improvements",
+      investigation_documentation: "Investigation and documentation", complete: "Complete", partial: "Partially complete", incomplete: "Incomplete",
+      resolved: "Resolved", unresolved: "Unresolved", confirmed: "Cause confirmed", hypothesis: "Hypothesis", unknown: "Unknown",
+      PASS: "Passed", FAIL: "Failed", UNRUN: "Not run", UNKNOWN: "Unknown",
+      new: "Executed this time", adopted: "Previous result adopted", not_run: "Not executed",
+      high: "High", normal: "Normal", low: "Low",
+    };
+    const sections = [
+      ["Work performed", "work_items", [["Category", "category"], ["Status", "status"], ["Change", "change"], ["Reason", "reason"], ["Previous behavior", "before"], ["Current behavior", "after"], ["Scope completed", "completion"]]],
+      ["Issues found and actions taken", "issues", [["Status", "status"], ["Triggering conditions", "condition"], ["Expected behavior", "expected"], ["Actual behavior", "actual"], ["Certainty of cause", "certainty"], ["Cause", "cause"], ["Action taken", "action"]]],
+      ["Verification results", "verification_items", [["Result", "result"], ["Execution basis", "execution"], ["Counting unit", "unit"], ["Counts and scope", "counts"], ["Unreached scope and limitations", "limitations"]]],
+      ["Remaining work", "remaining_items", [["Next action", "next_action"], ["Prerequisites", "prerequisite"], ["Priority", "priority"], ["Completion criteria", "completion_condition"]]],
+      ["Items requiring careful user review", "user_review_items", [["Why it matters", "reason"], ["Evidence and unknowns", "evidence_and_limits"], ["Required checks and decisions", "decision"], ["Decision impact", "impact"]]],
+    ];
+    const enumFields = new Set(["category", "status", "certainty", "result", "execution", "priority"]);
+    for (const [heading, key, fields] of sections) {
+      const entries = values(data[key]);
+      const history = key === "remaining_items" ? values(data.remaining_history) : [];
+      const basis = key === "remaining_items" ? data.remaining_basis : null;
+      const currentCount = basis && !basis.available ? "Unavailable" : `${entries.length} items`;
+      const count = history.length ? `${currentCount} · previous records ${history.length} items` : currentCount;
+      const section = presentationSection(parent, heading, count, key === "user_review_items" ? "user-review-section" : "");
+      if (basis) {
+        add(section, "h5", "remaining-basis", "Work left at the last reported stage");
+        add(section, "p", "presentation-help", basis.available
+          ? "This records what remained when this stage was reported. It does not include whether the work was completed after the report."
+          : "Remaining work cannot be determined because the last reported stage has no structured list description.");
+      } else if (key === "remaining_items") {
+        add(section, "p", "presentation-help", "These were the follow-up plans at the time of this reported stage. They may have been completed in later stages and do not instruct you to execute them at the displayed Stage.");
+      }
+      function renderItems(target, items) {
+        const list = add(target, "ul", "presentation-items");
+        for (const item of items) {
+          const entry = add(list, "li", "presentation-item");
+          add(entry, "h6", null, text(item.title));
+          const sourceStage = item.report_stage || stageNumber;
+          if (sourceStage) add(entry, "p", "presentation-origin", `Reporting evidence: ${stageTitle(sourceStage)}${item.report_attempt ? ` · record ${item.report_attempt}` : ""}`);
+          const status = item.result || item.status;
+          if (status) add(entry, "p", ["FAIL", "UNRUN", "unresolved", "partial", "incomplete"].includes(status) ? "presentation-attention" : "presentation-status", labels[status] || status);
+          renderFacts(entry, "facts presentation-item-facts", fields.map(([label, field]) => [label, enumFields.has(field) ? labels[item[field]] || text(item[field]) : text(item[field])]));
+          if (values(item.source_record_ids).length) rawText(disclosure(entry, "Evidence record IDs"), item.source_record_ids.join("\n"));
+        }
+      }
+      if (entries.length) renderItems(section, entries);
+      else if (!basis || basis.available) {
+        add(section, "p", "presentation-empty", key === "user_review_items" ? "No separate review requested" : basis ? "No items were left at the last reported stage. This does not mean all earlier items were completed." : "No applicable items");
+      }
+      if (history.length) {
+        const previous = disclosure(section, `Follow-up plans from earlier stages (${history.length} items)`);
+        add(previous, "p", "presentation-help", "This list preserves the records from that time. It is not included in the current remaining-work count.");
+        renderItems(previous, history);
+      }
+    }
+  }
+
   function renderPresentation(parent, presentation, stageNumber, showTitle = true) {
     if (!presentation || presentation.transformation_status !== "available" || !presentation.derived) {
       add(parent, "p", "summary-unavailable", "No work description is recorded for this stage.");
       return;
     }
+    if (presentation.format === "xavi.developer-presentation.v4" && isRecord(presentation.structured)) {
+      renderStructuredPresentation(parent, presentation.structured, showTitle, stageNumber);
+      return;
+    }
     const description = presentation.derived;
     if (showTitle) add(parent, "h4", "stage-one-line-summary", text(description.one_line_summary_ko));
-    const fields = add(parent, "dl", "presentation-grid");
     for (const [label, keys] of [
       ["Background", ["rationale_ko"]],
       ["Work summary", ["work_performed_ko"]],
       ["Results and impact summary", ["result_and_impact_ko"]],
       ["Verification and remaining work summary", ["verification_ko", "remaining_and_next_ko"]],
     ]) {
-      const field = add(fields, "div", "presentation-section");
-      add(field, "dt", null, label);
-      const content = add(field, "dd");
+      const field = presentationSection(parent, label);
+      const content = add(field, "div", "presentation-legacy-content");
       for (const key of keys) add(content, "p", null, text(description[key]));
     }
+    const review = presentationSection(parent, "Items requiring careful user review", null, "user-review-section");
+    add(review, "p", "presentation-empty", "No separate items in this legacy report");
   }
 
   function rawText(parent, value) {
@@ -1837,7 +1909,7 @@
       if (legacyCheck) renderPresentation(entry, attempt.derived_developer_presentation, stage.stage);
       if (stage.stage === 8) renderStage8Matrix(entry, attempt.stage8_check_matrix, cycle, attempt);
       renderAttemptEvidence(entry, cycle, attempt, stage.stage);
-      if (!legacyCheck) renderPresentation(disclosure(entry, "Reporter’s summary", stage.stage < 5 || stage.stage === 8), attempt.derived_developer_presentation, stage.stage);
+      if (!legacyCheck) renderPresentation(attempt.derived_developer_presentation?.format === "xavi.developer-presentation.v4" ? entry : disclosure(entry, "Reporter’s summary", stage.stage < 5 || stage.stage === 8), attempt.derived_developer_presentation, stage.stage);
     }
     return item;
   }
@@ -1883,7 +1955,33 @@
     const request = cycle.compactStages[0]?.attempts.at(-1)?.presentation || latest(1)?.derived_developer_presentation;
     const taskTitle = request?.transformation_status === "available" ? request.derived?.one_line_summary_ko : null;
     add(article, "h4", "cycle-task-summary", nonemptyString(taskTitle) ? taskTitle : cycle.title || "Work results");
-    renderPresentation(article, presentation, mainStage, false);
+    const presentedAttempts = cycle.compactStages.flatMap(stage => values(stage.attempts).map((attempt, index) => ({
+      presentation: attempt.presentation, stage: stage.stage, sequence: attempt.sequence || index + 1,
+    }))).sort((left, right) => left.sequence - right.sequence || left.stage - right.stage);
+    const hasStructured = ({presentation}) => presentation?.transformation_status === "available"
+      && presentation.format === "xavi.developer-presentation.v4" && isRecord(presentation.structured);
+    const structured = presentedAttempts.filter(hasStructured);
+    if (structured.length) {
+      const combined = { summary: structured.at(-1).presentation.structured.summary };
+      const itemsAt = (attempt, key) => values(attempt.presentation.structured[key]).map(item => ({...item, report_stage:attempt.stage, report_attempt:attempt.sequence}));
+      for (const key of ["work_items", "issues", "verification_items", "user_review_items"]) combined[key] = structured.flatMap(attempt => itemsAt(attempt, key));
+      // Remaining work is a snapshot, not an accumulated current to-do list.
+      // Preserve earlier plans without inferring completion from later prose.
+      const lastAttempt = presentedAttempts.at(-1);
+      combined.remaining_basis = { available: hasStructured(lastAttempt) };
+      combined.remaining_items = hasStructured(lastAttempt) ? itemsAt(lastAttempt, "remaining_items") : [];
+      combined.remaining_history = structured.filter(attempt => attempt !== lastAttempt).flatMap(attempt => itemsAt(attempt, "remaining_items"));
+      add(article, "p", "cycle-result-summary", text(combined.summary));
+      if (structured.length !== presentedAttempts.length) {
+        add(article, "p", "presentation-attention", "Some work records have no structured list description. The list below alone cannot establish whether all work is complete.");
+        for (const attempt of presentedAttempts.filter(attempt => !hasStructured(attempt))) {
+          const detail = add(article, "section", "presentation-list-section");
+          add(detail, "h5", null, `${stageTitle(attempt.stage)} · work record ${attempt.sequence}`);
+          renderPresentation(detail, attempt.presentation, attempt.stage);
+        }
+      }
+      renderStructuredPresentation(article, combined, false);
+    } else renderPresentation(article, presentation, mainStage, false);
     const codeResults = [5, 7].flatMap(number => values(cycle.stages?.[number - 1]?.attempts).map(attempt => attempt.primary?.code_changes));
     if (codeResults.length && codeResults.every(result => ["changed", "no-change"].includes(result?.outcome))) {
       const paths = new Set(codeResults.flatMap(result => values(result.files).map(file => file.path)));
@@ -1893,12 +1991,12 @@
     if (matrix) {
       add(article, "p", "cycle-result-fact", `Latest checks: ${matrixOutcomeLabels[matrix.outcome] || "Unavailable"} · ${values(matrix.rows).length} check groups`);
       const detail = stage8ReportDetails(matrix);
-      if (detail) renderFacts(article, "facts", [["Actual check scope", detail.scope], ["Exclusions, unverified items, and limitations", detail.limitations]]);
+      if (detail) renderFacts(disclosure(article, "Check scope and limitations"), "facts", [["Actual check scope", detail.scope], ["Exclusions, unverified scope, and limitations", detail.limitations]]);
     }
     routeAnchor(article, `${stageTitle(mainStage)} — view details`, `#cycle/${cycle.sequence}/stage/${mainStage}`, "evidence-link", cycle.sequence);
-    add(article, "h3", null, "Work by stage");
-    renderCycleStageIndex(article, cycle);
-    add(article, "p", "detail-notice", "Select a stage to view the assessment and instructions, work performed, and judgment in order.");
+    const stages = disclosure(article, "Work by stage");
+    renderCycleStageIndex(stages, cycle);
+    add(stages, "p", "detail-notice", "Select a stage to view the situation assessment and instructions, work performed, and judgment in that order.");
     return section;
   }
 

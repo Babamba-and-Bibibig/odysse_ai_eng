@@ -159,6 +159,11 @@ pub(crate) fn after_hook(
         let options = CliOptions::parse(args)?;
         let root = std::fs::canonicalize(options.required_non_blank("repo-root")?)?;
         let session = input.runtime_session_id();
+        if resume || input.event_name() == "PostCompact" {
+            if let Err(error)=crate::read_reuse::compact(&root,session,input.raw()) {
+                eprintln!("Ody read-reuse reset skipped: {error}");
+            }
+        }
         let store = MemoryStore::new(&root, &current_scope(&root, session)?)?;
         let raw: Value = serde_json::from_slice(input.raw())?;
         let boundary =

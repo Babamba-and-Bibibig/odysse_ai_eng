@@ -30,6 +30,7 @@ use super::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StopReleaseAuthority {
     FinalClose,
+    PlanChange,
 }
 
 pub(super) struct StopBoundaryOutcome {
@@ -86,17 +87,19 @@ pub(super) fn route_stop_after_recovery(
 ) -> EntryResult<StopBoundaryOutcome> {
     let mut outcome = route_stop_boundary_with_outcome(input, database, Some(root.cycle_id), Some(root))?;
     let mut notice = recovery.notice;
-    if matches!(outcome.response.control_response(), CodexHookResponse::Block { .. })
+    if matches!(outcome.response.control_response(), CodexHookResponse::Block { .. } | CodexHookResponse::Continue)
         && let Some(head) = recovery.approval_wait_head
         && current_approval_wait_has_no_execution(input, database, root, head).unwrap_or(false)
     {
-        outcome = StopBoundaryOutcome::new(CodexHookResponse::Block {
-            reason: format!("The current assigned agent is awaiting actual host approval. Do not end with an incomplete final response. Tell the user about the request and the limits of what can be verified, then wait for the existing assigned agent's result and the host decision. Confirmation that the approval screen is not visible is a separate fault; do not repeatedly request the same approval or substitute for approval, interruption, or re-execution. The job cycle, stage, approvals, unfinished work, and formal return review remain intact.\n{notice}"),
-        }, None);
+        outcome = StopBoundaryOutcome::new(CodexHookResponse::Continue.with_notice(
+            format!("The current assigned agent is actually waiting for host approval. End only the current response and wait for the existing agent’s result and the host’s decision. Preserve the job cycle, stage, approval, unfinished work, and formal return review.\n{notice}")), None);
         notice.clear();
     }
     if recovery.recovery_failure_basis.is_some()
-        && matches!(outcome.response.control_response(), CodexHookResponse::Block { .. })
+        // Ending an idle response must not hide an independently established
+        // recovery failure. The exact current root/review/execution gates below
+        // still decide whether this is failure rather than ordinary waiting.
+        && matches!(outcome.response.control_response(), CodexHookResponse::Block { .. } | CodexHookResponse::Continue)
         && reviewed_recovery_has_no_execution(input, database, root).unwrap_or(false)
     {
         outcome = close_failed_cycle(
@@ -105,7 +108,7 @@ pub(super) fn route_stop_after_recovery(
             root,
             &format!(
                 // Factual failure evidence consumed after an actual root Stop, not an instruction to end a response.
-                "After formal recovery review, retrieval of the original execution evidence failed, and no execution is currently permitted. {notice}"
+                "After formal recovery review, recovery of the original execution evidence failed, and no execution is currently permitted. {notice}"
             ),
         )?;
         notice.clear();
@@ -125,85 +128,16 @@ pub(super) fn close_failed_cycle(
     root: &RootContext<'_>,
     reason: &str,
 ) -> EntryResult<StopBoundaryOutcome> {
-    use ody_domain::canonical_close::FailureTerminationEvidenceV1;
-    use ody_domain::canonical_evidence::{
-        CanonicalRole, CanonicalSourceEnvelope, CanonicalSourceInput, ProvenanceRef,
-        RuntimeProvenance,
-    };
-    let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, root.cycle_id)?;
-    let authority = ControlBoundaryService::recovery_authority_from_snapshot(snapshot.records())?;
-    validate_root_authority(root, &authority)?;
-    if input.observed_runtime_agent_id().is_some()
-        || input.runtime_session_id() != authority.runtime_session_id()
-        || super::root_formal_turn_status_in_records(input, snapshot.records())
-            != super::RootFormalTurnStatus::Current
-    {
-        return Ok(StopBoundaryOutcome::terminal_unresolved(
-            "Ody failure termination is handled only at the current formal root Stop.",
-        ));
+    // Callers have established an Ody progress failure, not a product FAIL or
+    // ordinary wait. Preserve the original snapshot and terminate before docs,
+    // canonical failure-close writes, History or external cancellation checks.
+    input.stop().ok_or("failure termination requires actual Stop")?;
+    let snapshot = CanonicalEvidenceStoreFactory.load_snapshot(database, root.cycle_id)?;
+    if snapshot.state().is_terminal() {
+        return Ok(StopBoundaryOutcome::terminal_unresolved("The original canonical terminal state is preserved."));
     }
-    let stop = input.stop().ok_or("failure termination requires actual Stop")?;
-    if snapshot.state().close_failed(reason).is_err() {
-        return Ok(StopBoundaryOutcome::terminal_unresolved(
-            "Ody does not automatically terminate states awaiting user input or already completed as failures.",
-        ));
-    }
-    if let Some(reason) = super::project_documents::prepare(
-        root, snapshot.records(), input, "failed", reason,
-    )? {
-        return Ok(StopBoundaryOutcome::new(CodexHookResponse::Block { reason }, None));
-    }
-    let reviewed = snapshot
-        .records()
-        .iter()
-        .map(|row| row.source().record_id().to_owned())
-        .collect::<Vec<_>>();
-    let attempt =
-        snapshot.state().attempt().ok_or("failure termination requires an unfinished attempt")?;
-    let summary = failure_summary(snapshot.state(), reason)?;
-    let evidence = FailureTerminationEvidenceV1::new(
-        snapshot.state(),
-        root.cycle_id,
-        reviewed.clone(),
-        input.raw().to_vec(),
-        reason,
-        &summary,
-    )?;
-    let hash = Sha256Digest::of_payload(input.raw());
-    let source = CanonicalSourceEnvelope::new(
-        CanonicalSourceInput {
-            record_id: format!("{}-codex-failure-termination-{hash}", root.cycle_id),
-            cycle_id: root.cycle_id.to_owned(),
-            source_ref: format!("{}:codex-failure-termination:{hash}", root.cycle_id),
-            stage: attempt.stage(),
-            role: CanonicalRole::Orchestra,
-            kind: CanonicalSourceKind::FinalClose,
-            captured_at: captured_at(),
-            runtime: RuntimeProvenance::new(
-                super::known("runtime_session_ref", stop.session_id())?,
-                super::known("runtime_turn_ref", stop.turn_id())?,
-                super::known("logical_agent_id", root.logical_id)?,
-                ProvenanceRef::NotApplicable,
-                ProvenanceRef::NotApplicable,
-            ),
-            related_source_record_ids: reviewed,
-        },
-        evidence.encode(),
-    )?;
-    CloseLifecycleService::new(CanonicalEvidenceStoreFactory.open_existing(database)?)
-        .final_close_failed(snapshot.state(), snapshot.records().len() as u64, source)?;
-    // The same observed Stop supplies terminal binding; no user input or Stop is manufactured.
-    let outcome =
-        route_stop_boundary_with_outcome(input, database, Some(root.cycle_id), Some(root))?;
-    let notice = if outcome.release_authority.is_some() {
-        summary
-    } else {
-        format!(
-            "The Ody failure termination record was stored, but terminal-history binding and association release were not confirmed. {reason}\n{:?}",
-            outcome.response
-        )
-    };
-    Ok(StopBoundaryOutcome::new(outcome.response.with_notice(notice), outcome.release_authority))
+    Ok(super::operational_exit::after_failed_stop(root, input, &snapshot,
+        "confirmed-progress-failure", reason))
 }
 
 pub(super) fn failure_summary(state: ody_domain::canonical_cycle::CycleState, reason: &str) -> EntryResult<String> {
@@ -303,6 +237,12 @@ pub(super) fn route_stop_boundary_with_outcome(
     root: Option<&RootContext<'_>>,
 ) -> EntryResult<StopBoundaryOutcome> {
     let snapshot = cycle_id.map(|id| CanonicalEvidenceStoreFactory.load_snapshot(database, id)).transpose()?;
+    if let (Some(snapshot), Some(root)) = (snapshot.as_ref(), root) {
+        if matches!(snapshot.state().view(), ody_domain::canonical_cycle::CycleStateView::EarlyTerminated(_)) {
+            // A terminal correction is immutable. Failed delivery/cleanup must not create a failure close.
+            return route_plan_change_stop(input, database, root, snapshot);
+        }
+    }
     let result = route_stop_boundary_inner(input, database, cycle_id, root);
     if let (Some(root), Some(snapshot)) = (root, snapshot.as_ref()) {
         let error = match &result {
@@ -315,6 +255,38 @@ pub(super) fn route_stop_boundary_with_outcome(
         }
     }
     result
+}
+
+fn route_plan_change_stop(input: &CodexHookInput, database: &Path, root: &RootContext<'_>,
+    snapshot: &ody_application::services::canonical_evidence_service::CanonicalCycleSnapshot,
+) -> EntryResult<StopBoundaryOutcome> {
+    use ody_application::services::stage3_early_termination as early;
+    let stop = input.stop().ok_or("plan change delivery requires actual Stop")?;
+    let authority = ControlBoundaryService::recovery_authority_from_snapshot(snapshot.records())?;
+    validate_root_authority(root, &authority)?;
+    let row = snapshot.records().last().ok_or("early terminal source absent")?;
+    if stop.session_id() != authority.runtime_session_id() || input.observed_runtime_agent_id().is_some()
+        || row.source().runtime().runtime_turn_ref().value() != Some(stop.turn_id()) {
+        return Ok(StopBoundaryOutcome::new(CodexHookResponse::Continue, None));
+    }
+    early::validate_record(row, &snapshot.records()[..snapshot.records().len()-1])?;
+    let reconciled = (|| -> EntryResult<()> {
+        let contract = NextOperationService::project_snapshot(root.cycle_id, snapshot)?;
+        let contract = super::constrain_next_operation_from_snapshot(contract, Path::new(root.bootstrap_root), snapshot, None)?;
+        if contract.execution_constraint().is_some() {
+            return Err("The protected command’s execution and result still need confirmation. Preserve the original execution evidence".into());
+        }
+        if prepare_terminal_history(database, Some(root.cycle_id), Some(root))? == TerminalCompositionDisposition::NotTerminal
+            || bind_terminal_history(input, database, root.cycle_id, root)? == TerminalCompositionDisposition::NotTerminal {
+            return Err("early termination History not confirmed".into());
+        }
+        Ok(())
+    })();
+    match reconciled {
+        Ok(()) => Ok(StopBoundaryOutcome::new(CodexHookResponse::Continue, Some(StopReleaseAuthority::PlanChange))),
+        Err(error) => Ok(StopBoundaryOutcome::new(CodexHookResponse::Continue.with_notice(
+            early::briefing(snapshot.records(), row, &format!("Connection cleanup incomplete: {error}. Keep the same termination record and retry only the cleanup."))?), None)),
+    }
 }
 
 fn route_stop_boundary_inner(
@@ -334,14 +306,8 @@ fn route_stop_boundary_inner(
             let authority = match ControlBoundaryService::recovery_authority_from_snapshot(snapshot.records()) {
                 Ok(authority) => authority,
                 Err(error) => {
-                    return Ok(StopBoundaryOutcome::new(
-                        CodexHookResponse::Block {
-                            reason: format!(
-                                "Ody Stop recovery authority is unavailable: {error:?}"
-                            ),
-                        },
-                        None,
-                    ));
+                    return Ok(StopBoundaryOutcome::terminal_failure(format!(
+                        "Ody Stop recovery authority is unavailable: {error:?}")));
                 }
             };
             let active = ActiveStopContext::new(cycle_id, authority.clone())?;
@@ -420,6 +386,10 @@ fn route_stop_boundary_inner(
                     )
                 })();
                 match constrained {
+                    Ok(contract) if contract.awaits_external_result() => {
+                        return Ok(StopBoundaryOutcome::new(CodexHookResponse::Continue.with_notice(
+                            "Wait for the actual results of the existing execution, host approval, and assigned agent’s return. Ending the current response does not end the job cycle or disconnect it, and does not require a new execution or another query of the same state."), None));
+                    }
                     Ok(contract) if contract.execution_constraint().is_some() => {
                         if contract.execution_constraint()
                             == Some(NextOperationExecutionConstraint::ProtectedOperationEffectUnknown)
@@ -448,6 +418,9 @@ fn route_stop_boundary_inner(
         }
         Some(StopDecision::WaitingForUser) => {
             return Ok(StopBoundaryOutcome::new(selected_response, None));
+        }
+        Some(StopDecision::EarlyTerminated) => {
+            return Err("early termination must use its dedicated delivery path".into());
         }
         Some(StopDecision::InterruptedHandoffComplete) => {
             return Ok(StopBoundaryOutcome::new(selected_response, None));
@@ -580,9 +553,10 @@ fn close_unresolved_protected_effect(
     let admissions = ody_project_system::codex_hook::BashAdmissionStore::new(root.bootstrap_root, root.cycle_id)?;
     let _lock = match admissions.try_cycle_control_lock() {
         Ok(lock) => lock,
-        Err(error) => return Ok(StopBoundaryOutcome::new(CodexHookResponse::Block {
-            reason: format!("Could not bind the protected command's state to termination: {error}. Preserving the existing execution state without terminating."),
+        Err(ody_project_system::codex_hook::BashAdmissionError::ControlBusy) => return Ok(StopBoundaryOutcome::new(CodexHookResponse::Block {
+            reason: "The current control boundary is busy. Preserving the original execution and actual wait.".into(),
         }, None)),
+        Err(error) => return Err(error.into()),
     };
     let snapshot = CanonicalEvidenceStoreFactory.load_snapshot(database, root.cycle_id)?;
     let contract = NextOperationService::project_snapshot(root.cycle_id, &snapshot)?;

@@ -160,6 +160,7 @@ pub fn requires_mode(input: &CodexHookInput) -> bool {
     input.is_pre_tool_use()
         && input.tool_activity().is_some_and(|tool| {
             input.bash_pre_tool().is_some()
+                || matches!(tool.tool_name.rsplit('.').next().unwrap_or(tool.tool_name), "exec_command" | "shell_command")
                 || tool.tool_name == "apply_patch"
                 || input.observed_runtime_agent_id().is_some()
                 || tool.kind != super::activity::ToolActivityKind::Ordinary
@@ -172,7 +173,7 @@ pub fn requires_mode(input: &CodexHookInput) -> bool {
 /// Selected from the installed association, never from an agent's claimed role or cwd.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceMode {
-    /// Ody maintenance, with read-only project access. Host permissions still apply.
+    /// Ody maintenance, with project reads and document-file writes. Host permissions still apply.
     Maintenance,
     /// Project work, with a read-only exception for common documents.
     WorkCycle,
@@ -238,9 +239,12 @@ pub fn pre(
             .and_then(|targets| {
                 targets.iter().try_for_each(|(_, path)| scope.check(cwd, path, false).map(|_| ()))
             })
-    } else if let Some(bash) = input.bash_pre_tool() {
+    } else if let Some(command) = input.bash_pre_tool().map(|bash|bash.command()).or_else(|| {
+        matches!(tool.tool_name.rsplit('.').next().unwrap_or(tool.tool_name), "exec_command" | "shell_command")
+            .then(||tool.input.get("cmd").or_else(||tool.input.get("command")).and_then(serde_json::Value::as_str)).flatten()
+    }) {
         input.shell_working_directory().and_then(|cwd|
-            scope.shell(bash.command(), cwd.as_deref().unwrap_or(Path::new(""))))
+            scope.shell(command, cwd.as_deref().unwrap_or(Path::new(""))))
     } else {
         let read = matches!(tool.tool_name, "Read" | "read_file" | "view_image" | "Grep" | "Glob");
         let mut result = Ok(());
@@ -254,7 +258,7 @@ pub fn pre(
     result.err().map(|reason| {
         let allowed = match mode {
             WorkspaceMode::Maintenance => {
-                "Ody maintenance area (including external research) and read access to project/. Project writes and execution are prohibited; existing execution permissions apply to external writes"
+                "Ody maintenance area (including external research), reading project/ materials and writing document files. Writing or executing product code requires job cycle authority; external writes remain subject to existing execution permissions"
             }
             WorkspaceMode::WorkCycle => "Project work under project/; read access to the Ody DB, shared documents, and formal verification evidence. The current root may add Ody harness and job cycle design issues to ody_doc/03_defects_and_cases.md only via a patch that preserves its existing content. Modifying, deleting, rewriting, or moving a Case and writing to other Ody documents, including 03_case_history.md, are prohibited. DB writes are allowed only through Ody's formal storage routes",
         };
@@ -360,27 +364,24 @@ impl Scope<'_> {
             return resolve(cwd, text);
         }
         let allowed = match self.mode {
-            WorkspaceMode::Maintenance => read || !path.starts_with(self.project_root),
-            WorkspaceMode::WorkCycle => {
-                path.starts_with(self.project_root)
-                    || read && ody_database(self.bootstrap_root, &path)
-                    || read && self.skill_resource(cwd, text, &path)
-                    || read
-                        && path.starts_with(self.bootstrap_root)
-                        && (super::product_effect::is_declared_evidence_read(
-                            cwd,
-                            self.bootstrap_root,
-                            self.evidence_files,
-                            text,
-                        ) || super::product_effect::is_declared_evidence_read(
-                            cwd, self.bootstrap_root, self.evidence_read_files, text,
-                        ) || document(&path)
-                            && !path.starts_with(self.bootstrap_root.join(".xavi/validation"))
-                            || path.is_dir()
-                                && path.starts_with(self.bootstrap_root.join("ody_doc")))
-            }
+            WorkspaceMode::Maintenance => read || !path.starts_with(self.project_root)
+                || document(&path),
+            WorkspaceMode::WorkCycle => read || path.starts_with(self.project_root),
         };
-        if allowed { Ok(path) } else { Err(path.display().to_string()) }
+        if allowed {
+            if !read && self.mode==WorkspaceMode::Maintenance && path.starts_with(self.project_root) {
+                match std::fs::metadata(&path) {
+                    Ok(meta) => {
+                        if !meta.is_file() {return Err("The document write target must be a file".into());}
+                        #[cfg(unix)] {use std::os::unix::fs::MetadataExt;
+                            if meta.nlink()>1{return Err("A document hardlink linked to another file cannot be modified directly".into());}}
+                    }
+                    Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{},
+                    Err(error)=>return Err(format!("Failed to inspect the document write target: {error}")),
+                }
+            }
+            Ok(path)
+        } else { Err(path.display().to_string()) }
     }
 
     fn skill_resource(&self, cwd: &Path, text: &str, resolved: &Path) -> bool {
@@ -530,6 +531,11 @@ impl Scope<'_> {
             *cwd = target;
             return Ok(());
         }
+        if self.mode==WorkspaceMode::Maintenance && fully_parsed && redirected_targets>0
+            && matches!(name,"echo"|"printf") && words.iter().all(|word|word.literal)
+            && super::product_effect::known_tool(executable,&words[..index],Some(cwd),self.project_root,inherited_path) {
+            return Ok(());
+        }
         let search_path = super::product_effect::execution_path(&words[..index], inherited_path);
         if executable.literal {
             match crate::execution_tools::resolve(cwd, &executable.value, search_path.as_deref()) {
@@ -552,6 +558,7 @@ impl Scope<'_> {
             if let Some(result) = self.copy_paths(args, cwd) {
                 result?;
                 // Copy remains a write/execution operation; only its operands differ.
+                if self.mode==WorkspaceMode::Maintenance {return Ok(());}
                 self.observe_access(cwd, ".");
                 return self.check(cwd, ".", false).map(|_| ());
             }
@@ -814,6 +821,12 @@ impl Scope<'_> {
         if !stdin_reader && !matches!(name, "echo" | "printf" | "pwd" | "true" | "false")
             && (!read || targets == 0) {
             self.observe_access(&command_cwd, ".");
+        }
+        if self.mode==WorkspaceMode::Maintenance && fully_parsed && targets>0
+            && matches!(name,"tee"|"touch"|"mv"|"rm") && words.iter().all(|word|word.literal)
+            && super::product_effect::known_tool(executable,&words[..index],Some(cwd),self.project_root,inherited_path) {
+            // All actual operands/redirections have passed the same document-path check.
+            return Ok(());
         }
         if self.mode == WorkspaceMode::WorkCycle && read && (targets > 0 || stdin_reader) {
             let workdir = resolve(&command_cwd, ".")?;
@@ -1132,7 +1145,7 @@ fn explicit_path(value: &str) -> bool {
 
 fn document(path: &Path) -> bool {
     path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| {
-        matches!(extension.to_ascii_lowercase().as_str(), "md" | "txt" | "rst" | "adoc" | "pdf")
+        matches!(extension.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdown" | "txt" | "rst" | "adoc" | "asciidoc" | "pdf" | "doc" | "docx" | "odt" | "rtf")
     })
 }
 

@@ -191,6 +191,9 @@ pub(crate) fn classify_recovery_plan(facts: &RecoveryPlanFacts<'_>) -> RecoveryP
         LifecyclePhaseV1::TerminalBound => RecoveryPlan::reject_before_write(
             "terminal-bound Project History cannot accept runtime recovery",
         ),
+        LifecyclePhaseV1::IndependentlyTerminated => RecoveryPlan::reject_before_write(
+            "independently terminated Project History cannot resume retired work",
+        ),
     }
 }
 
