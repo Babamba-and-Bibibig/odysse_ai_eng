@@ -130,23 +130,23 @@ The orchestrator uses the returned executable, argv, and stdin instructions. It 
 or arbitrarily adapt old commands to a new state. It writes semantic decisions and work content itself.
 Use existing Ody paths to retrieve original text and pass verified values. Refresh the query only when new state is needed.
 
-Preserve the returned object unchanged in a tool variable, and use the current command's `stdin_delivery_instructions`, execution environment,
-required inputs, and authority in actual execution. Output to the model the content, changes, and failures needed for a new decision.
-Do not re-output instructions, identifiers, or original text that have already been reviewed and remain unchanged. First read and assess
-newly introduced required conditions, alternatives, and review guidance, or those absent from context; reducing output must not omit execution conditions.
-For an actionable contract with `stdin.origin=InlineArgument`, place the authored original text unchanged in the provided argv's
-`--stdin-text` position, shell-quote each argument, and submit a single command with `tty=false` and empty stdin/EOF. Ody computes
-`auto` for the hash and length from the actual arguments. Do not create SHA256 helpers, PTY checks, or split transmission on this path.
-Pass original text exceeding OS argv capacity through the existing stdin contract in `details_argv`. Only then distinguish writing the PTY payload
-from waiting for command completion after the final EOF; do not automatically rerun an already started command after a transmission failure.
+Keep the returned object unchanged in a tool variable and use the current command's `stdin_delivery_instructions`, execution environment,
+required inputs and authority for actual execution. Apply the [status display example](skills/ody_skills/references/assistance.md#displaying-a-current-status) in the same call. Output the content, changes and failures the model needs for a new judgment.
+Do not output instructions, identifiers or original text again if they have already been reviewed and remain unchanged. First read and assess
+new required conditions, alternatives and review guidance, or those absent from context. Do not turn reduced output into omitted execution conditions.
+If the actionable contract specifies `stdin.origin=InlineArgument`, insert the authored original text unchanged into the provided argv's
+`--stdin-text` position, shell-quote each argument, and submit a single command with `tty=false` and empty stdin/EOF. Ody calculates
+`auto` hash and length values from the actual argument. Do not create a SHA256 helper, PTY check or split transfer for this path.
+Pass original text exceeding the OS argv capacity through the existing stdin contract in `details_argv`. Only then distinguish PTY payload writes
+from waiting for command completion after the final EOF, and do not automatically rerun an already-started command after a transfer failure.
 Apply the current contract's `project_shell_command_prefix` to the body of project program commands.
-Submit official Ody control and capture/seal operations as standalone commands using the provided executable and argv, without adding this prefix, environment assignments,
-or redirects. Use actionable's `argv`/`argv_bindings` directly; do not confuse them with the full response's separate `inline_input`.
-Follow [the document-checking guidelines](skills/ody-maintenance-docs/references/document-system.md#문서-확인) for official-document reads and Git checks.
-Handle length, hash, structured copying, and list generation inside the tool execution that uses those values. For a submission already decided upon,
-check the actual exit code and receipt, then continue through any necessary `refresh_argv` query in the same execution.
-Do not create an intermediate response that returns only a count or success status to the model before passing the same values again.
-At boundaries requiring new choices, failure assessment, user approval, or content review of instructions/returns, return the actual decision material.
+Submit official Ody control and capture/seal operations as standalone commands using the provided executable and argv, without this prefix, environment assignments or redirects.
+Use actionable `argv`/`argv_bindings` directly; do not confuse them with the separate `inline_input` in a full response.
+Follow the [document-checking guidance](skills/ody-maintenance-docs/references/document-system.md#문서-확인) for reading official documents and checking Git.
+Handle lengths, hashes, structured copying and list generation inside the tool execution that uses those values. For a submission already decided on,
+check its actual exit code and receipt, then continue through any necessary `refresh_argv` query in the same execution.
+Do not create an intermediate response that returns only counts or success to the model and then passes the same values back again.
+Return the actual decision material at boundaries requiring a new choice, failure handling, user approval, or review of instruction/return content.
 
 Read declared Ody evidence using direct `wc -c`, `shasum -a 256`, and restricted `sed -n` on absolute paths permitted by the current gate. Extract fields from already received JSON using the currently provided official `assist` and tool variables. Do not assume stdin pipelines or Python qualify as reading exceptions.
 For shared instructions and execution evidence, specify the exact absolute file path in the read command. Do not prepend
@@ -211,13 +211,15 @@ Initial instruction registration, review, execution, and return receipt for Stag
 
 ### 3.2 Stage 2 — Overall Planning and Self-Check
 
-- The orchestrator plans the objective, scope, non-goals, implementation direction, risks, required checks, and completion criteria.
-  First verify actual support for key dependencies; do not repeatedly investigate material already checked.
-  Limit initial file discovery to current source, manifests, and necessary documents. Do not mix generated records such as target and validation
+- Following the original Stage 1 request and the [product work scope criteria](ody_doc/01_full_implementation_plan.md#request-scope-and-cycle-work-unit), record in the existing plan the current evidence for each requested fix or feature, the outcomes to group in this cycle, and reasons for deferral. Link the items in the version approved at Stage 3 to subsequent instructions and final results.
+- Orchestra plans the goals, scope, non-goals, implementation direction, risks, required checks and completion criteria.
+  When creating a new check, distinguish the product behavior that must be reached after preparation, the checks permitted during implementation, and the results to observe in independent verification.
+  Confirm actual support for key dependencies first, and do not repeatedly investigate material already checked.
+  Limit initial file exploration to current source, manifests and necessary documents. Do not mix generated records such as target and validation
   into recursive listings; when historical evidence is needed, read only the relevant records separately.
-- Save the overall plan with `cycle plan`, check it directly, and deliver it to the user.
-- When ready, use the `PlanReadyForApproval` decision to enter the Stage 3 approval wait.
-  Ody stores the original plan and decision separately and does not permit Stage 4–8 product work before approval. Limited reporting of actual partial work follows [the separate reporting authority](#partial-report).
+- Save the full plan with `cycle plan`, review it directly, and deliver it to the user.
+- When ready, enter the Stage 3 approval wait with a `PlanReadyForApproval` judgment.
+  Ody stores the original plan and judgment separately and does not authorize Stage 4–8 product work before approval. Limited reporting of actual partial work follows [separate reporting authority](#partial-report).
 
 <a id="stage-3"></a>
 
@@ -267,14 +269,15 @@ Initial instruction registration, review, execution, and return receipt for Stag
 
 ### 3.6 Stage 6 — Independent Review
 
-- **Initial instruction:** Provide the review starter, approved requirements and plan, implementation results, and necessary diffs and direct call paths.
-  Include stored code-evidence references and selective retrieval instructions; do not judge review complete from references alone.
-  Instruct the worker not to assume the plan itself is correct, but to review actual missing requirements, behavioral errors, dependency direction, and regression impact.
-- **Worker scope:** Read-only independent review. Do not assign product-file modifications, test execution, or additions based on taste or future requirements.
-- **Return review:** Check each finding's triggering conditions, file location, actual impact, evidence, the modification scope needed to resolve the cause completely, and risks to core behavior.
-  Use Ody's designated structured findings list; do not treat the worker's proposals as the approval scope unchanged.
-- The orchestrator decides which findings to approve and passes them to Stage 7 with `AcceptedFixList`.
-  If there are no findings, preserve that fact. Do not invent things to fix or synthesize a transition that skips Stage 7.
+- **Initial instructions:** Provide the review starter, approved requirements and plan, implementation results, and the necessary diffs and direct call paths.
+  Also provide stored code-evidence references and selective lookup methods; do not treat references alone as completed review.
+  Do not assume the plan itself is correct: require review of actual requirement omissions, behavioral errors, dependency direction and regression impact.
+  Compare the preparation inputs of new tests against actual usage contracts, identifying the call path to the target behavior and unverified assumptions.
+- **Assigned scope:** Read-only independent review. Do not assign product file changes, test execution, or additions based on preference or future requirements.
+- **Return review:** Check each finding's triggering conditions, file location, actual impact and evidence, the change scope needed to fully resolve its cause, and risks to core behavior.
+  Use Ody's designated structured findings list; do not accept the assignee's proposals unchanged as the approved scope.
+- Orchestra decides which findings to approve and passes them to Stage 7 as `AcceptedFixList`.
+  If there are no findings, preserve that fact. Do not invent work to fix or synthesize a transition that skips Stage 7.
 
 <a id="stage-7"></a>
 

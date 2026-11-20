@@ -13,6 +13,8 @@ description: Distinguish design defects from implementation shortcomings when in
 
 ## First distinguish design defects from implementation shortcomings
 
+Before writing a proposed change, state the behavior to be changed and its triggering conditions in one line, and compare it with the latest user instruction or one goal clause that established that behavior. For example, if an error first appears during the final product inspection, report the original failure and terminate. Withdraw any proposal at that point to return to an earlier stage, and examine the cause missed during planning and review. If the user has changed the goal, state the changed conditions explicitly.
+
 **Some bugs arise because the overall logic and plan are sound, but the implementation is incomplete or incorrectly connected.** Do not conclude that the design is wrong based solely on error severity, repetition count, or symptoms spanning multiple files.
 
 - Directly compare intended behavior with the actual implementation. Check whether existing state-specific handling, validation functions, or storage/recovery features were not called, whether a function for another state was called incorrectly, or whether required branches, arguments, processing order, or caller/consumer connections are missing. Do not infer that functionality exists from declarations or function names alone; read the actual conditions, side effects, and other callers as well.

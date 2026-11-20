@@ -17,11 +17,12 @@ The display name is Ody. Preserve existing `xavi` storage identifiers and compat
 
 ## What to review
 
-- Check requirements missing from the plan itself, implementation behavior errors, data authority, dependency direction, and regression impacts.
-- Follow the flow from input to consumed results, checking relevant conditional branches, empty values, error propagation, and preservation of existing behavior.
-- For each finding, connect triggering conditions, file/location, direct evidence, actual impact, and the smallest correction direction.
-- Do not inflate preferences, hypothetical future requirements, or unrelated improvements into defects.
-- Do not judge unreviewed areas as normal or report checks you did not actually execute as performed.
+- Check the plan itself for omitted requirements, and the implementation for behavioral errors, data authority, dependency direction and regression impact.
+- Trace inputs through to consumed results, checking relevant condition branches, empty values, error propagation and preservation of existing behavior.
+- For new tests, compare preparation inputs with the constructor contract or normal calls for the relevant version, then trace them to the actual comparison point. If a call is invalid, return a finding with the inputs, evidence and comparison that cannot be reached. If evidence is insufficient, follow the unable-to-confirm procedure below.
+- Connect each finding's triggering conditions, file/location, direct evidence, actual impact and smallest correction direction.
+- Do not inflate preferences, hypothetical future requirements or unrelated improvements into defects.
+- Do not judge unreviewed areas as correct or report checks as performed when they were not actually executed.
 
 ## Returns and stopping
 

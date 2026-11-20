@@ -1193,7 +1193,7 @@ fn reconcile_case4_bash_post(
                     observation,
                     "Ody command execution started, but its result could not be determined (PartialOrUnknownEffect). The stored re-execution prohibition remains in force. Do not run the same command again.",
                 ),
-            }));
+            }.with_notice_kind(CodexHookNoticeKind::Error, "Protected command execution result unconfirmed · Do not rerun the same command.")));
         }
         if matches!(outcome, BashAdmissionPostOutcome::FreshExecution { .. }) {
             let notice = match activity_trace::record_command_sources(
@@ -1208,7 +1208,7 @@ fn reconcile_case4_bash_post(
                     *observations_replayed = Some(false);
                     return Ok(Some(CodexHookResponse::AddPostToolContext {
                         context: format!("The command result is confirmed, but activity logging failed: {error}"),
-                    }.with_notice("Command result confirmed · Activity logging failed")));
+                    }.with_notice_kind(CodexHookNoticeKind::Error, "Command result confirmed · activity recording failed")));
                 }
             };
             let notice = notice.unwrap_or_else(|| match outcome.admission().operation() {
@@ -1218,11 +1218,11 @@ fn reconcile_case4_bash_post(
             return Ok(Some(CodexHookResponse::Continue.with_notice(notice)));
         }
         if matches!(outcome, BashAdmissionPostOutcome::PreEffectRejected { .. }) {
-            return Ok(Some(CodexHookResponse::Continue.with_notice("Protected command denial before execution confirmed")));
+            return Ok(Some(CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Error, "Protected command rejection before execution confirmed")));
         }
         if matches!(outcome, BashAdmissionPostOutcome::ConfirmedNoEffect { .. }) {
-            return Ok(Some(CodexHookResponse::Continue.with_notice(
-                "Judgment record confirmed uncommitted; new execution requires separate admission validation",
+            return Ok(Some(CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Error,
+                "Judgment record confirmed uncommitted; new execution requires separate admission",
             )));
         }
         Ok(Some(CodexHookResponse::Continue))
@@ -1975,7 +1975,8 @@ fn handle_project(
     stdin.read_to_end(&mut raw)?;
     let input = CodexHookInput::parse(raw)?;
     if let Some(response) = termination::accept_end_before_observation(args, &input)? {
-        stdout.write_all(&response.encode(&input)?)?;
+        let end_state = Ok(stage_notice::NoticeState { label: "User termination request".into(), closeout: None });
+        stdout.write_all(&stage_notice::event_output(args, &input, &response, Some(&end_state), &mut HookReadPhase::default())?)?;
         stdout.flush()?;
         if let Err(error)=project_documents::acknowledge_output(args,&response) {
             eprintln!("Ody output the project context, but failed to save its delivery receipt: {error}");
@@ -2133,24 +2134,27 @@ fn handle_project(
             return Err(format!("{notice}\nActivity recording check: {}", trace_errors.join("; ")).into());
         }
     };
-    // All notices for this delivery share the post-routing closeout projection.
-    // A silent wait/replay must not trigger a display query of its own.
-    let show_state = input.session_start().is_none() && replayed != Some(true)
-        && (input.user_prompt().is_some()
-            || activity_trace::tool_notice(&input, &response, trace.as_ref()).is_some());
+    // Resolve the closeout label only for the matching user operation or an actual diagnostic.
+    let show_state = input.user_prompt().is_some_and(|p| is_user_termination_prompt(p.prompt()))
+        || (input.session_start().is_none() && replayed != Some(true)
+            && stage_notice::event_action(&response).is_some());
     let display = show_state.then(|| stage_notice::current_in_phase(args, &mut reads));
-    let closeout = display.as_ref().and_then(|result| result.as_ref().ok())
-        .and_then(|display| display.closeout.as_ref());
     if let Some(Ok(display)) = &display {
         response = display.accept_user_closeout(&input, response);
     }
-    if input.is_observation_only() && trace.is_none() {
+    if input.is_observation_only() && trace.is_none()
+        && !matches!(response.control_response(), CodexHookResponse::DenyPermission { .. }) {
         response = response.without_notice();
     }
-    if trace.is_some()
-        && let Some(notice) = input.tool_activity().and_then(|tool| tool.failure_notice())
-    {
-        response = response.with_notice_kind(CodexHookNoticeKind::Error, notice);
+    if let Some(tool) = input.tool_activity() && let Some(failure) = tool.failure_notice() {
+        let prior = match &response {
+            CodexHookResponse::WithNotice { kind: CodexHookNoticeKind::Error, notice: Some(text), .. }
+                if text != &failure => format!(" · {text}"),
+            _ => String::new(),
+        };
+        let actor = trace.as_ref().map_or("Tool", activity_trace::ActivityTrace::notice_actor);
+        response = response.with_notice_kind(CodexHookNoticeKind::Error,
+            format!("{failure}{prior} · {actor} · {} · call {}", tool.tool_name, tool.call_id));
     }
     if replayed == Some(true) && input.session_start().is_none() {
         response = response.without_notice();
@@ -2173,7 +2177,8 @@ fn handle_project(
         response =
             response.with_notice_kind(CodexHookNoticeKind::Error, format!("{failure}Activity recording failed: {}", trace_errors.join("; ")));
     }
-    if let Some(notice) = activity_trace::tool_notice_with_closeout(&input, &response, trace.as_ref(), closeout) {
+    if response.denial_summary().is_some() && replayed != Some(true)
+        && let Some(notice) = activity_trace::tool_notice(&input, &response, trace.as_ref()) {
         let kind = activity_trace::tool_notice_kind(&input, &response);
         response = response.with_notice_kind(kind, notice);
     }
@@ -2192,7 +2197,7 @@ fn handle_project(
         },
         _ => response,
     };
-    let encoded = stage_notice::encode_in_phase(args, &input, &response, display.as_ref(), &mut reads)?;
+    let encoded = stage_notice::event_output(args, &input, &response, display.as_ref(), &mut reads)?;
     let progress = trace.as_ref().and_then(|trace| {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
         match trace.prepare_report_in_phase(&input, &response, replayed, now, &mut reads) {
@@ -2213,7 +2218,6 @@ fn handle_project(
         },
         None => (encoded, None),
     };
-    let encoded = local_tool_notice::decorate(args, &input, encoded);
     let (encoded, observation_notice) = if let Some(notice) = observation_notice {
         match notice.decorate(&encoded) {
             Ok(decorated)=>(decorated,Some(notice)),
@@ -2223,6 +2227,9 @@ fn handle_project(
             }
         }
     } else { (encoded,None) };
+    let encoded = if progress.is_some() || observation_notice.is_some() || stage_notice::event_action(&response).is_some() {
+        local_tool_notice::decorate(args, &input, encoded)
+    } else { encoded };
     let encoded = if encoded.len() < 8192 { encoded } else { (|| -> EntryResult<Vec<u8>> {
         let options = CliOptions::parse(args)?;
         let root = Path::new(options.required_non_blank("repo-root")?);
@@ -2281,8 +2288,8 @@ fn handle_project_response_in_phase(
                 reads.clear();
                 return response;
             }
-            CodexHookResponse::Continue.with_notice(stage_notice::with_label(&format!(
-                "Could not determine the Ody startup state: {error}. The job cycle will not resume automatically. Check the existing association, then choose manual recovery {FORMAL_CYCLE_RECOVERY_MARKER} or termination {FORMAL_CYCLE_END_MARKER}."
+            CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Error, stage_notice::with_label(&format!(
+                "Could not verify the Ody startup state: {error}. The job cycle will not resume automatically. Check the existing association, then choose manual recovery {FORMAL_CYCLE_RECOVERY_MARKER} or termination {FORMAL_CYCLE_END_MARKER}."
             ), stage_notice::unavailable_label()))
         }));
     }
@@ -2309,13 +2316,13 @@ fn handle_project_response_in_phase(
             match response {
                 CodexHookResponse::WithNotice { response, notice, .. } => CodexHookResponse::WithNotice {
                     response,
-                    kind: CodexHookNoticeKind::ActionRequired,
+                    kind: CodexHookNoticeKind::Error,
                     notice: Some(match notice {
                         Some(existing) => format!("{existing}\n{guidance}"),
                         None => guidance,
                     }),
                 },
-                other => other.with_notice(guidance),
+                other => other.with_notice_kind(CodexHookNoticeKind::Error, guidance),
             }
         } else { response });
     }
@@ -2787,7 +2794,7 @@ fn handle_project_response_in_phase(
                         ).into_response());
                     }
                     return if released {
-                        project_documents::after_release(&bound_root, context.database_path(), input, response)
+                        project_documents::after_release(&bound_root, context.database_path(), input, response).map(stage_notice::ended)
                     } else { Ok(response) };
                 }
                 if input.subagent_start().is_some() {
@@ -3026,8 +3033,8 @@ fn handle_project_response_in_phase(
             ProjectHookAssociation::Unbound => {
                 if input.stop().is_some() {
                     return Ok(operational_exit::reconcile_terminal_stop(&manager, installation_id, bootstrap_root, input)
-                        .unwrap_or_else(|error| CodexHookResponse::Continue.with_notice(format!(
-                            "The remaining history processing for the Ody error termination could not be completed: {error}. The automatic-resumption association remains released, and repeating the same work is not required."
+                        .unwrap_or_else(|error| CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Error, format!(
+                            "Could not complete the remaining history processing for the Ody error termination: {error}. The automatic-resume association is detached; you are not required to repeat the same work."
                         ))));
                 }
                 if matches!(&bash_pre_guard, Case4BashPreGuard::BoundMutation) {
@@ -3043,15 +3050,15 @@ fn handle_project_response_in_phase(
                     return Ok(response);
                 }
                 if let Err(error) = operational_exit::review_before_new_cycle(&manager, installation_id, bootstrap_root) {
-                    return Ok(CodexHookResponse::Continue.with_notice(format!(
-                        "A new job cycle was not started. Execution and records from the previous error termination require review: {error}. General conversation and Ody maintenance can continue."
+                    return Ok(CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Error, format!(
+                        "No new job cycle was started. The execution and records from the previous error termination need review: {error}. Ordinary conversation and Ody maintenance can continue."
                     )));
                 }
                 if let Err(error) = crate::project_history_entrypoint::prepare_history_for_start(
                     &manager, installation_id, bootstrap_root, project_root, input, &captured_at(),
                 ) {
-                    return Ok(CodexHookResponse::Continue.with_notice(format!(
-                        "A new job cycle was not started. The previous cycle's history and termination evidence must be checked: {error}. You can continue ordinary conversation and Ody maintenance."
+                    return Ok(CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Error, format!(
+                        "No new job cycle was started. The previous cycle's history and termination evidence need verification: {error}. Ordinary conversation and Ody maintenance can continue."
                     )));
                 }
                 let cycle_id = formal_cycle_id(project_root, &input)?;
@@ -3244,9 +3251,9 @@ fn handle_project_response_in_phase(
                 if release_authority == Some(StopReleaseAuthority::PlanChange) {
                     let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(context.database_path(), context.cycle_id())?;
                     let row = snapshot.records().last().ok_or("early terminal source absent")?;
-                    return Ok(CodexHookResponse::Continue.with_notice(
+                    return Ok(CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Error,
                         ody_application::services::stage3_early_termination::briefing(snapshot.records(), row,
-                            &format!("Termination history has been bound, but association cleanup is incomplete: {error}. Retry only cleanup for the same termination record."))?));
+                            &format!("Termination history is bound, but association cleanup is incomplete: {error}. Retry only cleanup for the same termination record."))?));
                 }
                 return Ok(operational_exit::after_failed_stop(
                     &root, input, &stop_snapshot, "association-release", &error.to_string(),
@@ -3257,10 +3264,11 @@ fn handle_project_response_in_phase(
                 let row = snapshot.records().last().ok_or("early terminal source absent")?;
                 let briefing = ody_application::services::stage3_early_termination::briefing(
                     snapshot.records(), row, "Completed termination-history binding and job cycle association cleanup. No HTML report was generated.")?;
-                return Ok(response.with_notice(briefing));
+                return Ok(response.with_notice_kind(CodexHookNoticeKind::StageEnded, briefing));
             }
             return if release_authority.is_some() {
-                project_documents::after_release(&root, context.database_path(), input, response)
+                let response = project_documents::after_release(&root, context.database_path(), input, response)?;
+                Ok(stage_notice::ended(response))
             } else { Ok(response) };
         }
         let delegated_view = match state.view() {
@@ -3407,12 +3415,12 @@ fn association_failure_response(
         return Ok(CodexHookResponse::DenyPreTool { reason });
     }
     if input.tool_activity().is_some() {
-        return Ok(CodexHookResponse::AddPostToolContext { context: reason });
+        return Ok(CodexHookResponse::AddPostToolContext { context: reason.clone() }.with_notice_kind(CodexHookNoticeKind::Error, reason));
     }
     if input.stop().is_some() {
         // An unavailable installation cannot authorize mutation. It also cannot force
         // unlimited model turns to repair the same unavailable association.
-        return Ok(CodexHookResponse::Continue.with_notice(reason));
+        return Ok(CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Error, reason));
     }
     if input.user_prompt().is_some()
         || input.subagent_stop().is_some_and(|stop| !stop.stop_hook_active())
@@ -3434,7 +3442,7 @@ fn casual_recovery_notice_best_effort_in_phase(
         }
         CodexHookResponse::AddUserPromptContext {
             context: format!("Ody could not complete automatic attachment: {error}. The existing job cycle and stage restrictions remain in force. After checking stored evidence, you may choose manual recovery {FORMAL_CYCLE_RECOVERY_MARKER} or termination {FORMAL_CYCLE_END_MARKER}. The recovery marker requests a procedure; it does not guarantee resolution of storage-integrity errors. Distinguish automatic attachment failure, tool denial, response Stop and user termination when explaining the actual failure scope and required decisions."),
-        }
+        }.with_notice_kind(CodexHookNoticeKind::Error, format!("Ody automatic attachment failed: {error}"))
     })
 }
 
@@ -3458,8 +3466,8 @@ fn active_session_notice_in_phase(args: &[String], reads: &mut HookReadPhase) ->
             )));
         }
         ProjectHookAssociation::Pending(cycle) => {
-            return Ok(CodexHookResponse::Continue.with_notice(stage_notice::with_label(&format!(
-                "Ody job cycle {cycle}: startup preparation is incomplete. The task description is not yet available, and the cycle will not resume automatically. Check the original start input and stored state."
+            return Ok(CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Error, stage_notice::with_label(&format!(
+                "Startup preparation for Ody job cycle {cycle} is incomplete. The task description is not yet available, and the cycle will not resume automatically. Check the original start input and stored state."
             ), "Awaiting start")));
         }
         ProjectHookAssociation::Bound(cycle) => (cycle, String::new()),
@@ -3517,7 +3525,10 @@ fn active_session_notice_in_phase(args: &[String], reads: &mut HookReadPhase) ->
                 stage.number(),
             )
     };
-    Ok(CodexHookResponse::Continue.with_notice(stage_notice::with_label(&format!(
+    let kind = if matches!(state.view(), CycleStateView::Blocked(_) | CycleStateView::InterruptHandoffPending(_)) {
+        CodexHookNoticeKind::Error
+    } else { CodexHookNoticeKind::Status };
+    Ok(CodexHookResponse::Continue.with_notice_kind(kind, stage_notice::with_label(&format!(
         "{status} Task: {}.{pending}",
         cycle_request_summary(snapshot.records()),
     ), &display.label)))
@@ -3664,7 +3675,7 @@ fn casual_recovery_notice_in_phase(
         ) && authority.runtime_session_id() == input.runtime_session_id()
             && records.last().is_some_and(|record| record.source().payload() == input.raw())
         {
-            return clarification::observe(input, &context, &root);
+            return clarification::observe(input, &context, &root, None);
         }
         return next_operation_response(context.database_path(), &root);
     }
@@ -3675,20 +3686,21 @@ fn casual_recovery_notice_in_phase(
         ) {
             let continuation =
                 user_continuation::observe_in_snapshot(input, &context, &root, &authority, installation_id, snapshot);
-            let candidate = clarification::observe(input, &context, &root).unwrap_or_else(|error| {
+            let continuation_text = match &continuation {
+                Ok(CodexHookResponse::AddUserPromptContext { context }) => Some(context.as_str()),
+                _ => None,
+            };
+            let candidate = clarification::observe(input, &context, &root, continuation_text).unwrap_or_else(|error| {
                 CodexHookResponse::AddUserPromptContext {
-                    context: format!("Ody could not retain the candidate answer: {error}. The stored wait remains in force. Do not fabricate original text or a user event to resume work."),
+                    context: format!("Could not retain the Ody answer candidate: {error}. The stored wait remains in effect. Do not fabricate original text or user events to resume."),
                 }
             });
             return Ok(match continuation {
-                Ok(CodexHookResponse::Continue) => candidate,
-                Ok(CodexHookResponse::AddUserPromptContext { context }) => {
-                    candidate.with_notice(context)
-                }
+                Ok(CodexHookResponse::Continue | CodexHookResponse::AddUserPromptContext { .. }) => candidate,
                 Ok(response) => response,
                 Err(error) => CodexHookResponse::AddUserPromptContext {
                     context: format!(
-                        "Ody supplementary input was not retained: {error}. The current stage and authority remain unchanged."
+                        "The Ody supplementary input was not retained: {error}. The current stage and authority remain unchanged."
                     ),
                 },
             });
@@ -3698,7 +3710,7 @@ fn casual_recovery_notice_in_phase(
     let response = route_ongoing_runtime_recovery(input, context.database_path(), &root)?;
     if matches!(state.view(), CycleStateView::Waiting { reason: WaitReason::UserClarification, .. })
     {
-        return clarification::observe(input, &context, &root);
+        return clarification::observe(input, &context, &root, None);
     }
     Ok(response)
 }
@@ -5348,7 +5360,9 @@ fn route_delegated_post_in_snapshot(
     } else {
         format!("{} actor instruction receipt confirmed — awaiting results", stage_work_name(injection.attempt().stage()))
     };
-    Ok(CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Status, notice))
+    let worker = observation.logical_task_handle().or(observation.runtime_agent_candidate()).unwrap_or(&logical_task_name);
+    Ok(CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::AgentCreated,
+        format!("New worker created · {worker}\n{notice}")))
 }
 
 fn bind_retained_start_after_post(database: &Path, root: &RootContext<'_>) -> EntryResult<()> {
@@ -5691,7 +5705,7 @@ fn route_subagent_stop(
                 "Ody failed to retain the original return; canonical commitment cannot be claimed: {error}"
             );
             return Ok(if stop.stop_hook_active() {
-                CodexHookResponse::Continue.with_notice(reason)
+                CodexHookResponse::Continue.with_notice_kind(CodexHookNoticeKind::Error, reason)
             } else {
                 CodexHookResponse::Block { reason }
             });
@@ -5722,8 +5736,8 @@ fn route_subagent_stop(
             let extra = failure
                 .err()
                 .map_or_else(String::new, |e| format!("; failed to append the failure observation: {e}"));
-            CodexHookResponse::FinalizeSubagentStop.with_notice(format!(
-                "Actor return retained — awaiting formal correlation: {error}{extra}. After confirming completion of the original execution, process it at a subsequent recovery boundary."
+            CodexHookResponse::FinalizeSubagentStop.with_notice_kind(CodexHookNoticeKind::Error, format!(
+                "Worker return retained — awaiting formal association: {error}{extra}. Confirm completion of the original execution, then handle this at a subsequent recovery boundary."
             ))
         }
     })

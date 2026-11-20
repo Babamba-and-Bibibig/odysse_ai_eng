@@ -308,7 +308,7 @@ fn status(args: &[String]) -> CliResult<()> {
     let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, cycle_id)?;
     if let Some(known_hash) = known_work_input {
         let mut output = Vec::new();
-        write_snapshot_status(&snapshot, cycle_id, context, actionable, &mut output)?;
+        write_snapshot_status(&snapshot, cycle_id, context, actionable, reuse.as_ref(), &mut output)?;
         let mut value: serde_json::Value = serde_json::from_slice(&output)?;
         let prepared = &mut value["next_operation"]["prepared_instruction"];
         if prepared.is_object() {
@@ -328,7 +328,7 @@ fn status(args: &[String]) -> CliResult<()> {
         crate::read_reuse::deliver(reuse.as_ref(), output.as_bytes(), &mut io::stdout().lock())?;
         Ok(())
     } else {
-        let mut output=Vec::new();write_snapshot_status(&snapshot,cycle_id,context,actionable,&mut output)?;
+        let mut output=Vec::new();write_snapshot_status(&snapshot,cycle_id,context,actionable,reuse.as_ref(),&mut output)?;
         crate::read_reuse::deliver(reuse.as_ref(), &output, &mut io::stdout().lock())?;
         Ok(())
     }
@@ -408,6 +408,7 @@ fn write_snapshot_status(
     cycle_id: &str,
     context: RenderContext<'_>,
     actionable: bool,
+    delivery: Option<&crate::read_reuse::Delivery>,
     writer: &mut impl Write,
 ) -> CliResult<()> {
     let contract = NextOperationService::project_snapshot(cycle_id, snapshot)?;
@@ -421,9 +422,10 @@ fn write_snapshot_status(
         contract
     };
     let next_operation = if actionable {
-        let mut value: serde_json::Value = serde_json::from_str(
-            &crate::next_operation_renderer::render_actionable(&contract, context)?,
-        )?;
+        let mut value = crate::next_operation_renderer::actionable_value(&contract, context)?;
+        if let Some(key) = delivery.and_then(|delivery| delivery.guidance_key(&value)) {
+            value["guidance_sha256"] = key.into();
+        }
         if let Some(preparation) = contract.preparation() {
             value["prepared_instruction"]["fields"] = prompt_fields(preparation.exact_prompt())?;
             value["prepared_instruction"]["review_instruction"] = serde_json::json!(
@@ -1698,16 +1700,14 @@ fn write_dispatch_reservation(
     Ok(())
 }
 
-const REPORT_CONTENT_GUIDANCE: &str = "source-record-ids-must-match-visible-attempt. \
-    Write for a reader who has not seen this conversation or Ody's internal workflow. \
-    Explain each technical term's meaning and role before using it. Concision removes repetition, \
-    never important requirements, conditions, actions, results, reasons, impact, uncertainty or remaining work. \
-    In titles, summaries, prose and check tables, use the actual check purpose/name and explain PASS, FAIL \
-    and UNRUN with their observed reasons; B01/P03/P04 and internal state names are supporting references, \
-    not explanations. Never guess a check's meaning when evidence is absent. Separate facts from inference; \
-    explain what was compared before claiming no change. Report completion does not imply product completion. \
-    Review these content requirements before submission while preserving the exact versioned fields, \
-    correlation line, source identities and original evidence.";
+const REPORT_CONTENT_GUIDANCE: &str = "Write for a first-time reader. In the final attempt's summary connect \
+    purpose, actual change, observed effect, failure point and cause or uncertainty, user action (or none), \
+    and the next fix and check. For partial work give the last step reached and why checks were omitted. \
+    Use only each entry's sources; mark missing evidence. Define terms by their role. In headings, prose \
+    and tables name the check and explain each PASS, FAIL or UNRUN; IDs alone cannot explain outcomes. \
+    Preserve material conditions and distinguish inference from observation, code written from behavior \
+    verified, and report completion from product completion. Support no-change claims with the comparison. \
+    Keep exact versioned fields, correlation line, source identities and original evidence.";
 
 fn delegated_execution_contract(
     stage: CanonicalStage,
@@ -1720,7 +1720,7 @@ fn delegated_execution_contract(
             stage9_reporter_declaration(selected_version).1,
             REPORT_CONTENT_GUIDANCE,
             "raw-return-and-orchestra-judgment-remain-separate",
-            "all-stage1-through-stage8-presentations-decode",
+            "All supplied entries decode and explain the evidenced outcome.",
             "missing-or-mismatched-source-evidence",
         ));
     }
@@ -1748,8 +1748,8 @@ fn delegated_execution_contract(
              the approved work includes browser verification, first read \
              skills/ody_skills/references/browser-verification.md under BootstrapRoot. \
              No elapsed-time expiry grants or removes execution authority.",
-            "Return every required check as PASS, FAIL or UNRUN with actual evidence and reasons; \
-             the actual return remains unjudged until root review.",
+            "Return each required check's PASS, FAIL or UNRUN, reason and evidence. On setup failure \
+             distinguish checks reached from comparisons missed. Root reviews the return.",
             "After the first unexpected required-check failure or required-evidence mismatch, \
              stop remaining checks and preserve FAIL/UNRUN. Evaluate planned negative checks \
              against their contract. Do not edit product/test/fixture code or rerun a failed check \
@@ -1760,7 +1760,8 @@ fn delegated_execution_contract(
     if matches!(stage, CanonicalStage::Implementation | CanonicalStage::Correction) {
         return Ok((
             STORED_STAGE_CODE_CHANGE_SET_OUTPUT_CONTRACT,
-            "do not infer changes from the worktree; represent only exact changes made by this attempt",
+            "Report only this attempt's changes; never infer them from the worktree. For new tests, \
+             check setup inputs against the API and trace the comparison within scope.",
             "Ody code-evidence context supplies exact capture/seal argv; return only the program-issued reference",
             "capture before editing, seal after editing, and return the exact stored-evidence reference",
             "stop when a first-before snapshot is missing; never omit large text diffs to fit the model return",
@@ -1771,7 +1772,8 @@ fn delegated_execution_contract(
             STAGE_REVIEW_FINDING_SET_OUTPUT_CONTRACT,
             "do not modify product files or infer findings outside this exact review attempt; for a XAVI_STAGE_CODE_CHANGE_REFERENCE_V1 implementation return, use installed Ody code-evidence read --repo-root <BootstrapRoot> --record-id <evidence_record_id> and select --path for actual hunks; review the stored changes and direct callers, not only the compact reference",
             "canonical source identity is attached by the caller and must not be emitted",
-            "return one exact structured finding set",
+            "For changed tests, trace setup inputs through the API to the comparison. Return the exact \
+             finding set or identify missing evidence under the Review starter.",
             "stop on missing exact review evidence",
         ));
     }

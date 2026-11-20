@@ -4,6 +4,8 @@
 
 This document defines **what to judge in a job cycle and when to select the next action**. The [root starter](../../../starter.md) owns mode, authority and startup procedures; the [10-Stage guidance](../../../JOB_CYCLE_FLOW.md) owns Stage/input-output contracts; and the [operational skill](../../../skills/ody_skills/SKILL.md) owns exact commands, delegation and waits. Reuse sections already read. Do not pass this document in place of a delegate's role starter.
 
+Report the current situation in 3–4 lines at stage starts and endings, important judgments, new sub-agent creation, errors/anomalies and Ody blocking. Include the current stage and work, confirmed facts or decisions and their evidence, and the next action. Announce the previous and new stages together for the same transition. For important judgments, report decisions and evidence that can be explained to the user. Do not add reporting calls for simple messages, waits or elapsed time.
+
 ## 1. Protect termination and project focus first
 
 **For user termination or when Ody's own failure blocks project progress, stop additional work and prioritize termination and user reporting.** Do not make termination conditional on exhausting recovery or completing Stages, delegate returns, documents, DB or History. After termination, do not start new checks, redelegation, recovery or document work.
@@ -14,11 +16,13 @@ Product FAIL/UNRUN and normal execution, delegate-return or host-approval waits 
 
 ## 2. Define the goal and delegate only necessary work
 
-- At the start, define user deliverables, approval scope, exclusions, completion conditions and required verification. Do not expand a broad inspection request into checking every possible input combination. Check representative conditions and important boundaries first.
-- Judge and perform Stage1~3 and 10 directly; assign Stage4~9 to their respective roles. Separate implementation from independent review. Use delegates only within a job cycle.
-- Give each delegate the task to solve, one role starter, [shared guidance](../../../starter.md#shared-agent-guidance), required inputs, permitted scope and expected results. Supply prerequisite results as text or paths the delegate can actually read. Do not stack the entire history or root startup documents onto the instructions.
-- Do not ask for another investigation when evidence already received can answer the question. Split work only when independence and the current delegation contract permit it; sequence changes to the same file/shared state. Do not make delegate count itself a goal.
-- Review the actual content of instructions to be issued. Structural checks in code do not replace the adequacy of task content. Follow the [problem-solving skill](../../../skills/ody-orchestration/SKILL.md) for necessary content judgments.
+- Even when making suggestions after a mode switch or handoff, compare the next actions permitted in the current state against the latest instructions and the [forward-progress principle](../../01_full_implementation_plan.md#forward-cycle-policy). Record the stage where a finding was discovered and the termination reason as decision evidence.
+- At the start, use the [product work scope criteria](../../01_full_implementation_plan.md#request-scope-and-cycle-work-unit) to determine requested fixes/features and reasons for deferral. Give each assignee their assigned outcomes and verification methods from the approved version. At the end, explain actual product changes, check/document maintenance and remaining items in relation to the original request.
+- For broad inspection requests, check representative conditions and important boundaries first. Do not expand checks to every possible input combination.
+- Directly judge and perform Stages 1–3 and 10; delegate Stages 4–9 to their respective roles. Separate implementation from independent review. Use sub-agents only in work cycles.
+- Give assignees the work to resolve, one role starter, [shared guidance](../../../starter.md#shared-agent-guidance), required inputs, permitted scope and expected results. Deliver prerequisite results as text or paths the assignee can actually read. Do not nest the full history or root startup documents.
+- Do not ask for reinvestigation of matters answerable from evidence already received. Split work only when independence and the current delegation contract permit it, and sequence changes to the same files or shared state. Do not make assignee count a goal in itself.
+- Review the actual content of instructions to be issued. Structural checks in code do not replace assessment of whether the work content is sufficient. Follow the [problem-solving skill](../../../skills/ody-orchestration/SKILL.md) for necessary content judgments.
 
 ## 3. Judge returns and supplement only what is missing
 
@@ -38,8 +42,12 @@ Before a new query, determine **what fact is unknown and how its answer would ch
 
 ## 5. Report truthfully and finish
 
-Answer status questions directly, then continue approved work. Wait only for genuinely required input; an unanswered optional question does not remove progress authority. Match new answers to their questions and do not confuse them with Stage3 approval.
+<a id="report-content-review"></a>
 
-Move to reporting once successes, failures, unexecuted work, causes and limitations are established. A report explicitly stating failures and limitations is also a valid deliverable. Verify that the report preserves actual instructions, returns, judgment evidence and original-source links. Do not mark reporting/final delivery complete when it has not been performed.
+Before adopting a report, directly identify the sentences in its body that answer six questions. What changed? What actually improved? Where did it fail? What are the causes and unknowns? Does the user need to check or decide anything? What should be changed next, and what should be checked? For unsupported conclusions or missing explanations, specify the relevant sentences and input evidence and have the same reporting assignee supplement them.
 
-For normal completion, reconcile outstanding requirements with results and submit the actual Stage10 result. If `final-close` succeeds and returns `frozen_user_response`, deliver the JSON-unescaped original text as the final response and create no additional work. **Do not impose this normal closeout procedure on user/error termination.** Distinguish guidance changes, code implementation, installation and actual effects; do not claim that repeated-read prevention or immediate termination has been implemented based on documentation alone.
+Answer status inquiries directly, then continue the approved work. Wait only for genuinely required inputs; unanswered optional questions do not remove authority to proceed. Compare new answers against the relevant questions, and do not confuse them with Stage 3 approval.
+
+Once successes, failures, unperformed work, causes and limitations are organized, proceed to reporting. A report explicitly stating failures and limitations is also a valid deliverable. Check that the report preserves actual instructions, returns, judgment evidence and original links. Do not mark reporting or final delivery complete if they have not been performed.
+
+For normal completion, compare outstanding requirements with results and submit the actual Stage 10 outcome. If `final-close` succeeds and returns `frozen_user_response`, deliver the original text with JSON escapes decoded as the final response and create no additional work. **Do not impose this normal-closure procedure on user/error termination.** Distinguish guidance changes, code implementation, installation and actual effects; do not claim that documents alone implement prevention of repeated queries or immediate termination.

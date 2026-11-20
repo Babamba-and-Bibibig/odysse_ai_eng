@@ -191,7 +191,7 @@ pub(super) fn tool_notice_with_closeout(
     }
     let exit_code = tool.response.and_then(|value| value.get("exit_code")).and_then(Value::as_i64);
     let kind = tool_notice_kind(input, response);
-    if kind == CodexHookNoticeKind::Status
+    if matches!(kind, CodexHookNoticeKind::Status | CodexHookNoticeKind::AgentCreated)
         && matches!(response.control_response(), CodexHookResponse::Continue
             | CodexHookResponse::AddPostToolContext { .. }
             | CodexHookResponse::AddUserPromptContext { .. })
@@ -325,33 +325,36 @@ pub(super) fn tool_notice_with_closeout(
             notice.push_str(&format!("\nCloseout failure reason: {short}"));
         }
     }
-    if patch {
-        let targets = ody_project_system::codex_hook::product_effect::patch_target_paths(tool.input);
-        if let Some(targets) = targets {
-            notice.push_str("\npatch targets: ");
-            notice.push_str(&targets.iter().map(|path| {
-                // Filenames are data; keep terminal control characters out of notices.
-                path.chars().flat_map(char::escape_debug).collect::<String>()
-            }).collect::<Vec<_>>().join(", "));
+    // A denial receives its exact target at the final encoding boundary.
+    if denied.is_none() {
+        if patch {
+            let targets = ody_project_system::codex_hook::product_effect::patch_target_paths(tool.input);
+            if let Some(targets) = targets {
+                notice.push_str("\npatch targets: ");
+                notice.push_str(&targets.iter().map(|path| {
+                    // Filenames are data; keep terminal control characters out of notices.
+                    path.chars().flat_map(char::escape_debug).collect::<String>()
+                }).collect::<Vec<_>>().join(", "));
+            } else {
+                notice.push_str("\npatch targets unavailable (original text is in this call's trace)");
+            }
+        } else if let Some(argv) = ody {
+            // Protected commands may carry one-use admission tokens and full source text.
+            // Show their actual operation; retain arguments only in the original trace.
+            let operation = argv.iter().skip(1).take(2).filter(|word| !word.starts_with('-')).cloned().collect::<Vec<_>>().join(" ");
+            notice.push_str(&format!("\nCommand (summary): ody {operation} (original arguments are in this call's trace)"));
+        } else if command.is_some_and(|command| command.contains("--admission-token")) {
+            notice.push_str("\nCommand (summary): protected execution command (one-use execution token omitted; original text is in this call's trace)");
+        } else if let Some(command) = command {
+            let summary = command.lines().next().unwrap_or_default();
+            let short = summary.chars().take(160).collect::<String>();
+            let omitted = short.len() != command.len();
+            notice.push_str(&format!("\nCommand (summary): {short}{}", if omitted { " … (original text is in this call's trace)" } else { "" }));
         } else {
-            notice.push_str("\npatch targets unavailable (original text in this call's trace)");
-        }
-    } else if let Some(argv) = ody {
-        // Protected commands may carry one-use admission tokens and full source text.
-        // Show their actual operation; retain arguments only in the original trace.
-        let operation = argv.iter().skip(1).take(2).filter(|word| !word.starts_with('-')).cloned().collect::<Vec<_>>().join(" ");
-        notice.push_str(&format!("\nCommand (summary): ody {operation} (original arguments in this call's trace)"));
-    } else if command.is_some_and(|command| command.contains("--admission-token")) {
-        notice.push_str("\nCommand (summary): protected execution command (one-use execution token omitted; original text in this call's trace)");
-    } else if let Some(command) = command {
-        let summary = command.lines().next().unwrap_or_default();
-        let short = summary.chars().take(160).collect::<String>();
-        let omitted = short.len() != command.len();
-        notice.push_str(&format!("\nCommand (summary): {short}{}", if omitted { " … (original text in this call's trace)" } else { "" }));
-    } else {
-        for key in ["file_path", "path", "pattern", "target", "task_name"] {
-            if let Some(value) = tool.input.get(key).and_then(Value::as_str) {
-                notice.push_str(&format!("\nTarget({key}): {value}"));
+            for key in ["file_path", "path", "pattern", "target", "task_name"] {
+                if let Some(value) = tool.input.get(key).and_then(Value::as_str) {
+                    notice.push_str(&format!("\nTarget ({key}): {value}"));
+                }
             }
         }
     }
@@ -816,6 +819,11 @@ impl ActivityTrace {
         reads: &mut HookReadPhase,
     ) -> EntryResult<Option<RawEvidenceAppend>> {
         self.tool_event(input, reads)?.map(|event| self.record(event)).transpose()
+    }
+
+    pub(super) fn notice_actor(&self) -> &'static str {
+        if self.scope_only { "Role unconfirmed" }
+        else if self.role == CanonicalRole::Orchestra { "Orchestra" } else { "Worker" }
     }
 
     fn observed_role_name(&self) -> String {

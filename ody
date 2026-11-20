@@ -148,9 +148,10 @@ def plain(root, name, *, directory=False):
     current = root
     for i, part in enumerate(relative.parts):
         current = current / part
-        if not os.path.lexists(current):
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
             continue
-        info = current.lstat()
         folder = i < len(relative.parts) - 1 or directory
         if (folder and not stat.S_ISDIR(info.st_mode)) or (
                 not folder and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1)):
@@ -881,8 +882,98 @@ def update(root, *, project_doc=False, ody_doc=False, force=False):
             print("Initial installation was not performed. Run bash start.command if needed.")
 
 
+MODEL_GROUPS = ("astra", "sol")
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max", "ultra")
+
+
+def validate_models(settings):
+    if not isinstance(settings, dict) or set(settings) - {"astra", "sol", "reasoning_effort"}:
+        raise ValueError("expected astra, sol and optional reasoning_effort")
+    # The original two-ID format selected high effort for both groups.
+    efforts = settings.setdefault("reasoning_effort", {"astra": "high", "sol": "high"})
+    if not isinstance(efforts, dict) or set(efforts) != set(MODEL_GROUPS):
+        raise ValueError("reasoning_effort requires astra and sol")
+    for group in MODEL_GROUPS:
+        model = settings.get(group)
+        if not isinstance(model, str) or not model or not model.isprintable() or any(c.isspace() for c in model):
+            raise ValueError(f"{group}: expected a model ID")
+        if efforts[group] not in EFFORT_LEVELS:
+            raise ValueError(f"{group}: invalid reasoning_effort")
+    return settings
+
+
+def read_models(path):
+    return validate_models(json.loads(path.read_bytes()))
+
+
+def selected_models(root, options):
+    default = plain(root, "apps/ody-bootstrap/subagent-models.json")
+    local = plain(root, ".xavi/subagent-models.json")
+    if not (options.set or options.effort or options.reset):
+        try:
+            return local, read_models(local)
+        except FileNotFoundError:
+            return default, read_models(default)
+    local.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Serialize partial edits and reset. Readers see either complete file through atomic replace.
+    with plain(root, ".xavi/subagent-models.lock").open("a+b") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        if options.reset:
+            settings = read_models(default)
+            local.unlink(missing_ok=True)
+            return default, settings
+        source = local if local.exists() else default
+        if options.set and (options.effort or not source.exists()):
+            settings = {}
+        else:
+            settings = read_models(source)
+        if options.set:
+            settings.update(zip(MODEL_GROUPS, options.set))
+        if options.effort:
+            settings["reasoning_effort"] = dict(zip(MODEL_GROUPS, options.effort))
+        validate_models(settings)
+        save(local, settings)
+        return local, settings
+
+
+def manage_models(root, args):
+    parser = argparse.ArgumentParser(prog="./ody models", description="Ody Stage 4–9 subagent models")
+    parser.add_argument("--set", nargs=2, metavar=("ASTRA_MODEL", "SOL_MODEL"),
+                        help="save both model IDs for this workspace")
+    parser.add_argument("--effort", nargs=2, choices=EFFORT_LEVELS, metavar=("ASTRA_LEVEL", "SOL_LEVEL"),
+                        help="reasoning effort per group: " + ", ".join(EFFORT_LEVELS))
+    parser.add_argument("--reset", action="store_true", help="restore bundled models and effort")
+    options = parser.parse_args(args)
+    if options.reset and (options.set or options.effort):
+        parser.error("--reset must be used alone")
+    os.umask(0o077)
+    try:
+        source, models = selected_models(root, options)
+    except (OSError, ValueError) as error:
+        print(f"Ody models: {error}", file=sys.stderr)
+        return 1
+    print(f"Subagent models and reasoning effort ({source.relative_to(root)})")
+    print(f"  4·6·8 Planning·Review·Verification   {models['astra']} / {models['reasoning_effort']['astra']}")
+    print(f"  5·7·9 Implementation·Correction·Reporting   {models['sol']} / {models['reasoning_effort']['sol']}")
+    print("View ./ody models  ·  Change models ./ody models --set ASTRA_MODEL SOL_MODEL")
+    print("Reasoning effort ./ody models --effort ASTRA_LEVEL SOL_LEVEL  ·  Restore defaults ./ody models --reset")
+    print("Supported levels and usage ./ody models --help  ·  Update help ./ody update --help")
+    skill = root / "skills/ody_skills/SKILL.md"
+    try:
+        instructions = skill.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        instructions = ""
+    if ".xavi/subagent-models.json" not in instructions or "reasoning_effort.astra" not in instructions:
+        print("Check that the active operating skill's Delegation section has been updated to read the model and reasoning settings.", file=sys.stderr)
+    return 0
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Update Ody release source without AI calls.")
+    root = Path(__file__).resolve().parent
+    if sys.argv[1:2] == ["models"]:
+        return manage_models(root, sys.argv[2:])
+    parser = argparse.ArgumentParser(description="Ody · ./ody update · ./ody models --help",
+                                     usage="%(prog)s update [options] | %(prog)s models [--help]")
     parser.add_argument("command", choices=("update",))
     parser.add_argument("-project_doc", action="store_true", help="also back up and reset the nine default project documents to barebone templates")
     parser.add_argument("-ody_doc", action="store_true", help="also back up and reset release-owned default Ody documents to barebone templates")
@@ -890,7 +981,7 @@ def main():
     options = parser.parse_args()
     os.umask(0o077)
     try:
-        update(Path(__file__).resolve().parent, project_doc=options.project_doc,
+        update(root, project_doc=options.project_doc,
                ody_doc=options.ody_doc, force=options.force)
     except (OSError, ValueError, KeyError, TypeError) as error:
         print("Ody update stopped: " + str(error), file=sys.stderr)

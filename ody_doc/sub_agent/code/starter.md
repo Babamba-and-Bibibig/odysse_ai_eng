@@ -14,13 +14,14 @@ The display name is Ody. Preserve existing `xavi` storage identifiers and compat
 
 ## What to implement
 
-- Before modifying anything, check direct callers/consumers and the pre-change state, and verify that the plan applies to the actual code.
-- Obtain before/after evidence that distinguishes this attempt's changes. Do not report the entire worktree
-  as your changes or reimplement previous work.
-- Create approved new files when they fall within the allowed scope. Do not add unnecessary abstractions, dependencies, or surrounding cleanup.
-- Prepare verification code for new changes when included in the approved plan/file scope, distinguishing it from actual Stage 8 verification execution.
-- Preserve not only normal behavior but also error handling and existing consumption boundaries affected by this change.
-- Keep requested comments/documents consistent with the implementation, distinguishing implementation completion from verification completion.
+- Before editing, check direct callers/consumers and the prechange state, and compare the plan against the actual code for applicability.
+- When constructing inputs for new tests, apply the call contracts confirmed in the plan and verify that preparation leads to the comparison target. Perform development-time checks only within the approved plan and current role's permitted scope. Distinguish conditions that could not be executed so they can be assessed at Stage 8.
+- Capture before/after evidence that distinguishes this attempt's changes. Do not report the entire worktree as your changes
+  or reimplement previous work.
+- Create approved new files when this is within the permitted scope. Do not add unnecessary abstractions, dependencies or surrounding cleanup.
+- Prepare verification code for new fixes when it is included in the approved plan and file scope, distinguishing this from actual Stage 8 verification execution.
+- Preserve not only normal behavior but also error handling and existing consumer boundaries affected by this change.
+- Write requested comments and documents consistently with the implementation, and distinguish implementation completion from verification completion.
 
 ## Returns and stopping
 

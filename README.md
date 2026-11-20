@@ -74,15 +74,13 @@ If the settings below are disabled, apply them to your user configuration at `~/
 [features]
 hooks = true
 multi_agent = true
-
-[agents]
-default_subagent_model = "gpt-6.1-sol"
-default_subagent_reasoning_effort = "high"
 ```
 
-`hooks` enables event connections to Ody, and `multi_agent` enables role-specific subagents. `[agents]` sets the default model and reasoning effort for subagents. A model explicitly specified by a role takes precedence over the default. [Official configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference)
+`hooks` enables Ody event integration, and `multi_agent` enables role-based sub-agent execution. [Official configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference)
 
-The current [workflow operations skill](skills/ody_skills/SKILL.md#delegation) specifies **`gpt-6-astra` for planning, review, and verification, and `gpt-6.1-sol` for implementation, fixes, and reporting**, with reasoning effort set to `high`. Before installation, confirm that these models and subagents are available on the account and host you use. A configuration string alone cannot enable an unavailable model.
+Run `./ody models` in the Ody folder to view the current configuration file and models for each role. Replace the two arguments in `./ody models --set ASTRA_MODEL SOL_MODEL` with actual model names; they apply starting with the next sub-agent created from this folder. Use `./ody models --reset` to restore the distribution defaults. Personal choices are stored in `.xavi/subagent-models.json` and persist after updates. If an existing installation receives this feature for the first time and you have preserved its Ody documents, you must also merge the operational skill's Delegation section with the new version.
+
+Planning, review and verification use the first model; implementation, correction and reporting use the second. Reasoning effort is the degree of reasoning a model performs before answering. Both groups default to `high`. `./ody models --effort high medium` sets high for the first group and medium for the second. Check current values with `./ody models` and supported levels with `./ody models --help`. The models you use must be supported by your Codex host and account. [Role-based creation guidance](skills/ody_skills/SKILL.md#delegation)
 
 If organizational policy blocks project hooks, subagents, or required file access, check those permissions first. Installing Ody does not require blanket disabling of approval procedures or the sandbox. Keep your personal authentication, MCP, and plugin settings intact.
 

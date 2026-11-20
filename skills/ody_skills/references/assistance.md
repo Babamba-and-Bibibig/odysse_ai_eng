@@ -14,14 +14,41 @@ Continue the same source with `--offset <next_offset> --sha256 <sha256>` while `
 | --- | --- |
 | `page` | `{"text":<already obtained exact UTF-8>}`. Read all required text in nonoverlapping byte ranges, including a long single line. |
 | `select` | `{"documents":[{"id":<source>,"value":<observed JSON>}],"pointers":["/metadata/actor", ...]}`. Use explicit JSON pointers; absent and null are separate. Unselected nested bodies are omitted. |
-| `commands` | Current actionable JSON. Consume original argv/bindings, state, cwd prefix and execution conditions. Do not infer extra `--help`, `--version`, Git or interpreter permissions. |
+| `commands` | The inner actionable `status.next_operation`. Consume original argv/bindings, state, cwd prefix and execution conditions. Do not infer extra `--help`, `--version`, Git or interpreter permissions. |
 | `delegation` | Exact `cycle prompt --format fields` result. For Stage 6/7 supply `evidence:[{source:<actual source reference>,text:<actual findings or implementation return>}]` and the supplied `code_evidence_read_argv`. New Stage 7 prompts already carry the exact correction return in `cautions`; the helper extracts it and the supplied read argv when explicit values are absent. Review `missing`, read the actual basis, and send the preserved fields/evidence once. IDs alone are insufficient. Existing Stage7 `correction_source` remains authoritative; do not invent `correction_bases` in that work-input envelope. |
-| `definition` | `{"definition":<proposed actual managed definition>}`. At preparation, inspect the actual schema/example and validate the proposed definition once when needed: `definition.frozen` is an object containing `source`, `envelope` and `binary` arrays, and each check's `dependencies` is an array. Read these groups, commands and acceptance before making the semantic environment decision. Correct the identified field after rejection; do not resubmit unchanged input or repeat validation at every step. This does not capture files, prepare a product or alter a locked definition. |
-| `verification` | Current actionable JSON or the actual `verification prepare` review, with your `selections` array. Inspect `missing_reviewed_changes`, full observed checks and `input_review`. Write your own impact reasons; missing review does not imply Execute. Preserve actual `rerun_request` and engine candidates/blockers. Later input uses the supplied official `verification review-inputs` operation. |
+| `definition` | `{"definition":<proposed actual managed definition>}`. At preparation, inspect the actual schema/example and validate the proposed definition once when needed: `definition.frozen` is an object containing `source`, `envelope` and `binary` arrays, with the actual required inputs in all three (including the binary), and each check's `dependencies` is an array. Read these groups, commands and acceptance before making the semantic environment decision. Correct the identified field after rejection; do not resubmit unchanged input or repeat validation at every step. This does not capture files, prepare a product or alter a locked definition. |
+| `verification` | Pass `{verification_view: prep, selections}` for the actual preparation object with top-level `checks`, or use `status.next_operation.verification_view` in that field. A `review` wrapper is invalid. Inspect `missing_reviewed_changes`, full observed checks and `input_review`. Write your own impact reasons; missing review does not imply Execute. Preserve actual `rerun_request` and engine candidates/blockers. Later input uses the supplied official `verification review-inputs` operation. |
 | `diagnostic` | `{"facts":[{source,actor,stage,attempt,command,proposal,outcome,error,return,execution_receipt,limitations}]}`; include only facts actually available. The helper leaves cause unassessed. Distinguish a proposed/rejected call, process result and adopted return in the report. |
 | `case-append` | `{"existing":<exact current Case file>,"addition":<new problem block>}`. Recheck `before_sha256`, apply the prepared append-only `patch` once through the current root's existing allowed patch tool, and verify unchanged existing bytes plus `after_sha256`. The helper does not write. A changed original requires re-preparation, not deletion/cleanup of prior text. |
 
 If the host truncates a large hook context, its first line supplies `output read` argv. This reads the exact **Ody-produced response for that call** from its own hash-bound store, with original workspace/session/agent attribution. Continue with the returned hash/cursor. Keep the original response's control, source and version meanings; a newer `cycle status` is not the old call. Do not read arbitrary `hook_outputs` paths or widen temporary-directory access. A cache error means that exact fallback is unavailable, not that the original source was corrupt.
+
+<a id="displaying-a-current-status"></a>
+
+### Displaying a current status
+
+In the same tool call that received a complete, successfully parsed status, keep it in a tool variable and return the decision view below. Use the current object for commands. After a return, input, or transition, use the new head and its argv. For document diffs first use `git -C <root> ls-files --error-unmatch -- <exact path>` to establish which repository tracks the file.
+
+```js
+function decisionView(status, reviewed) {
+    const op = status.next_operation;
+    if (op?.view !== "actionable") return status;
+    const view = { ...op };
+    for (const key of ["refresh_argv", "refresh_argv_bindings", "details_argv", "details_argv_bindings"]) {
+        delete view[key]; // Available from the retained current status.
+    }
+    if (op.guidance_sha256 && reviewed?.guidance_sha256 === op.guidance_sha256 &&
+        typeof reviewed.project_shell_command_usage === "string" &&
+        op.project_shell_command_usage === reviewed.project_shell_command_usage &&
+        op.assistance && JSON.stringify(op.assistance) === JSON.stringify(reviewed.assistance)) {
+        delete view.project_shell_command_usage;
+        delete view.assistance;
+    }
+    return { ...status, next_operation: view };
+}
+```
+
+Pass `reviewed` from the original two guidance fields actually read in full in this receiver's current context. Promote them to reviewed only after the bounded outer delivery is confirmed complete. Missing data, truncation or compaction starts with no reviewed fields. The guidance digest binds both values to the cycle, receiver, turn and compaction epoch. A digest alone is insufficient. Store the whole current status separately before selecting or paging the decision view to fit the combined output budget. A failure, partial result, reused-field receipt or terminal control retains its original meaning. Consume exact command fields from the retained current object when needed.
 
 <a id="usage-and-cost"></a>
 

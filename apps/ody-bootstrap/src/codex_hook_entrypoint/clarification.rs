@@ -45,6 +45,7 @@ pub(super) fn observe(
     input: &CodexHookInput,
     context: &ResolvedProjectHookContext,
     root: &RootContext<'_>,
+    continuation: Option<&str>,
 ) -> EntryResult<CodexHookResponse> {
     let (contract, wait_id, rationale) = current_wait(context.database_path(), root.cycle_id)?;
     let digest = Sha256Digest::of_payload(input.raw()).to_string();
@@ -83,17 +84,18 @@ pub(super) fn observe(
             repository_root: Some(root.bootstrap_root),
         },
     )?;
-    let guidance = serde_json::json!({
+    let mut guidance = serde_json::json!({
         "schema": "xavi.clarification_candidate.v1",
         "cycle_id": root.cycle_id,
         "wait_record_id": wait_id,
         "waiting_question": rationale,
         "candidate_sha256": digest,
-        "selection_rule": "The Orchestra must judge whether the current user input is an actual answer to the stored question. Do not accept status inquiries, unrelated conversation, or instructions for other work; keep waiting. If accepting it as an answer, do not request a new keyword: execute the clarify command below in the current turn, then continue the next operation in the same Stage. For a partial answer, preserve the information received and ask again through ClarificationRequired only for the missing items. Observing a candidate is neither plan approval nor Stage advancement.",
+        "selection_rule": "The orchestra must determine whether the current user input is an actual answer to the stored question. Do not accept status inquiries, unrelated conversation or instructions for other work; keep waiting. If accepting it as an answer, do not request a new keyword: execute the clarify command below in the current turn, then continue the next action in the same Stage. For a partial answer, preserve the information received and ask only for the missing items through ClarificationRequired again. Observing a candidate is neither plan approval nor stage advancement.",
         "next_operation": serde_json::from_str::<serde_json::Value>(&next)?,
     });
+    if let Some(text) = continuation { guidance["continuation_context"] = text.into(); }
     Ok(CodexHookResponse::AddUserPromptContext { context: guidance.to_string() }
-        .with_notice("Answer candidate retained; awaiting the Orchestra's acceptance judgment"))
+        .with_notice("Answer candidate retained; awaiting the orchestra's acceptance decision"))
 }
 
 /// Reads provider bytes observed by the hook, or the exact already-accepted response on replay.

@@ -311,12 +311,12 @@ impl ActivityTrace {
         let label = event.label;
         let stage = display.label;
         let context = format!(
-            "Event-based progress report: {label}. Currently {stage}. Do not wait for the cause to be confirmed. Using evidence already received, briefly explain to the user the current work, last actual result, blocker, who must provide input and through which channel, and next action. Normal waits for approval, workers or commands are not failures; retain the same execution and authority. A new notification is not evidence of worker completion or PASS. After the first waiting explanation, do not report another timeout for an unchanged state or create queries, checks, monitors or model wake-ups solely for reporting. The one-minute communication rule during active work applies on actual root turns; an exact speaking interval is not guaranteed while the host provides no turn. This output receipt, an actual agentMessage, display on the user's screen and the user's reading are separate facts; anything not observed remains unconfirmed."
+            "Event-specific progress report: {label}. Currently {stage}. Report the confirmed facts, their impact and the next action in 3–4 lines. Preserve the original tool results and authority."
         );
-        Ok(Some(ProgressReport { _guard: guard, path: self.path.clone(),
+        Ok(Some(ProgressReport { accompanying: Vec::new(), stage_notice: None, _guard: guard, path: self.path.clone(),
             receipt: RawEvidenceInput { event_id, cycle_id: self.cycle.clone(),
                 user_turn_id: input.runtime_turn_id().map(str::to_owned), kind: REPORT_KIND.into(),
-                role_name: "Orchestra".into(), summary: format!("{label} context output · actual communication is separate"),
+                role_name: "Orchestra".into(), summary: format!("{label} context output · actual statement is separate"),
                 body: context.clone(), metadata_json: json!({"producer":"codex_hook",
                     "session":input.runtime_session_id(),"turn":input.runtime_turn_id(),
                     "event":input.event_name(),"input_hash":Sha256Digest::of_payload(input.raw()).to_string(),

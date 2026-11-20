@@ -2,6 +2,7 @@
 
 use super::*;
 use fs2::FileExt;
+use std::rc::Rc;
 use ody_application::services::raw_evidence_read_service::RawEvidenceReadService;
 use ody_evidence_db::development_trace::sqlite_raw_evidence_reader::SqliteRawEvidenceReader;
 use std::fs::{File, OpenOptions};
@@ -22,7 +23,9 @@ impl Drop for ProgressReportLock {
 
 pub(in crate::codex_hook_entrypoint) struct ProgressReport {
     // Held through output and receipt storage; concurrent hooks never both emit a slot.
-    _guard: ProgressReportLock,
+    _guard: Rc<ProgressReportLock>,
+    accompanying: Vec<RawEvidenceInput>,
+    stage_notice: Option<String>,
     path: PathBuf,
     receipt: RawEvidenceInput,
     context: String,
@@ -34,6 +37,11 @@ impl ProgressReport {
         encoded: &[u8],
     ) -> EntryResult<Vec<u8>> {
         let mut value: Value = serde_json::from_slice(encoded)?;
+        if let Some(notice) = &self.stage_notice {
+            let previous = value["systemMessage"].as_str().unwrap_or_default();
+            value["systemMessage"] = json!(if previous.is_empty() { format!("[Ody] {notice}") }
+                else { format!("{previous}\n{notice}") });
+        }
         if value.get("hookSpecificOutput").is_none() {
             value["hookSpecificOutput"] = json!({});
         }
@@ -49,10 +57,11 @@ impl ProgressReport {
         Ok(serde_json::to_vec(&value)?)
     }
 
+
     /// This proves stdout delivery of reporting context, never a model/user report.
     pub(in crate::codex_hook_entrypoint) fn acknowledge(&self) -> EntryResult<()> {
-        RawEvidenceWriteService::new(SqliteRawEvidenceWriter::open(&self.path)?)
-            .record(&self.receipt)?;
+        let writer = RawEvidenceWriteService::new(SqliteRawEvidenceWriter::open(&self.path)?);
+        writer.record_together(&self.receipt, &self.accompanying)?;
         Ok(())
     }
 }
@@ -67,19 +76,21 @@ impl ActivityTrace {
         now: u128,
         reads: &mut HookReadPhase,
     ) -> EntryResult<Option<ProgressReport>> {
-        if let Some(report) = self.prepare_blockage_report(input, response, replayed, now, reads)? {
-            return Ok(Some(report));
-        }
-        if let Some(report) = self.prepare_event_report(input, response, replayed, now, reads)? {
-            return Ok(Some(report));
+        let mut report = self.prepare_blockage_report(input, response, replayed, now, reads)?;
+        if report.is_none() && input.tool_activity().is_some_and(|tool| tool.failure_notice().is_some()) {
+            report = self.prepare_event_report(input, response, replayed, now, reads)?;
         }
         if input.tool_activity().is_some_and(|tool| tool.is_idle_wait()) {
-            return Ok(None);
+            return Ok(report);
         }
-        if let Some(report) = self.prepare_stage_report(input, response, replayed, now, reads)? {
-            return Ok(Some(report));
+        let stage = self.prepare_stage_report(input, response, replayed, now, reads, report.as_ref());
+        merge_report(&mut report, stage)?;
+        // Attach recent evidence only to an actual event. A clock boundary cannot open a report.
+        if report.is_some() {
+            let evidence = self.prepare_progress_report_in_phase(input, response, replayed, now, reads, report.as_ref());
+            merge_report(&mut report, evidence)?;
         }
-        self.prepare_progress_report_in_phase(input, response, replayed, now, reads)
+        Ok(report)
     }
 
     /// A first actual denial is independent of the periodic reporting slot. Successful
@@ -138,10 +149,10 @@ impl ActivityTrace {
         }
         let stage = super::super::stage_notice::state_label(snapshot.state());
         let context = format!("First blockage report: currently {stage}. Based on the original denial reason and the last actual result, briefly explain the current work, blockage, whose input is needed and its delivery route, and the next action to the user now. Do not wait for a confirmed cause or a periodic report. This guidance is not evidence that the user was actually informed. Correct immediately using the supplied correction values or wait for the original result, and route normal FAIL/UNRUN outcomes to reporting. Route only genuine Ody failures that cannot be resolved under current authority through the existing failure-review and an actual Stop. Re-querying the same facts, adding new checks, or delegating again does not resolve the blockage.");
-        Ok(Some(ProgressReport { _guard: guard, path: self.path.clone(),
+        Ok(Some(ProgressReport { accompanying: Vec::new(), stage_notice: None, _guard: guard, path: self.path.clone(),
             receipt: RawEvidenceInput { event_id, cycle_id:self.cycle.clone(),
                 user_turn_id:input.runtime_turn_id().map(str::to_owned), kind:kind.into(),
-                role_name:"Orchestra".into(), summary:"Initial blockage-report context emitted · actual communication is separate".into(),
+                role_name:"Orchestra".into(), summary:"Initial blockage-report context output · actual statement is separate".into(),
                 body:context.clone(), metadata_json:json!({"producer":"codex_hook",
                     "session":input.runtime_session_id(),"turn":input.runtime_turn_id(),
                     "event":input.event_name(),"input_hash":input_hash,"head_hash":head_hash,
@@ -159,7 +170,7 @@ impl ActivityTrace {
             && !input.tool_activity().is_some_and(|tool| tool.is_idle_wait())
             && input.observed_runtime_agent_id().is_none()
             && replayed != Some(true)
-            && matches!(input.event_name(), "PreToolUse" | "PostToolUse" | "UserPromptSubmit")
+            && matches!(input.event_name(), "PreToolUse" | "PostToolUse" | "UserPromptSubmit" | "PermissionRequest")
             && !matches!(response.control_response(),
                 CodexHookResponse::Block { .. }
                     | CodexHookResponse::DenyPreTool { .. }
@@ -173,13 +184,15 @@ impl ActivityTrace {
         replayed: Option<bool>,
         now: u128,
         reads: &mut HookReadPhase,
+        pending: Option<&ProgressReport>,
     ) -> EntryResult<Option<ProgressReport>> {
         if !self.can_report(input, response, replayed) || self.scope_only {
             return Ok(None);
         }
-        let Some(guard) = report_lock(&self.path)? else { return Ok(None) };
+        let Some(guard) = shared_report_lock(&self.path, pending)? else { return Ok(None) };
         let snapshot = reads.snapshot(&self.database, &self.cycle)?;
-        let Some(stage) = super::super::stage_notice::current_stage(snapshot.state()) else {
+        if snapshot.state().is_terminal() { return Ok(None); }
+        let Some(stage) = snapshot.state().current_stage() else {
             return Ok(None);
         };
         if root_formal_turn_status_in_records(input, snapshot.records()) != RootFormalTurnStatus::Current {
@@ -187,6 +200,39 @@ impl ActivityTrace {
         }
         let bootstrap = self.path.parent().and_then(Path::parent)
             .ok_or("stage report trace lacks BootstrapRoot")?;
+        let head = snapshot.records().last().ok_or("stage reporting requires a canonical head")?;
+        let head_hash = head.source().envelope_hash().to_string();
+        let event_id = format!("ody-stage-report-v1-{}-{head_hash}", Sha256Digest::of_payload(self.cycle.as_bytes()));
+        let mut stages = Vec::new();
+        let mut delivered_order = 0;
+        if self.path.try_exists()? {
+            let reader = RawEvidenceReadService::new(SqliteRawEvidenceReader::open_read_only(&self.path)?);
+            if let Some(previous) = reader.latest_cycle_kind(&self.cycle, STAGE_REPORT_KIND, None)? {
+                let metadata: Value = serde_json::from_str(&previous.metadata_json_raw)?;
+                if let Some(previous) = CanonicalStage::ALL.into_iter()
+                    .find(|s| Some(u64::from(s.number())) == metadata["stage"].as_u64()) {
+                    stages.push(previous);
+                    // Several commits can precede the next eligible root hook. Recover
+                    // actual intervening transitions instead of inventing a direct jump.
+                    let records = snapshot.records();
+                    let previous_id = metadata["head"].as_str();
+                    let matches_id = |row: &&StoredCanonicalSource| Some(row.source().record_id()) == previous_id;
+                    let previous_row = metadata["head_order"].as_u64()
+                        .and_then(|n| usize::try_from(n.checked_sub(1)?).ok())
+                        .and_then(|i| records.get(i)).filter(matches_id)
+                        .or_else(|| records.iter().rev().find(matches_id));
+                    if let Some(row) = previous_row {
+                        delivered_order = row.order().get();
+                        stages.extend(snapshot.stage_changes_after(delivered_order));
+                    }
+                    if stages.len() == 1 && stages[0] == stage
+                        && snapshot.report_decisions_after(delivered_order).len() == 0 {
+                        return Ok(None);
+                    }
+                }
+            }
+            if reader.show_cycle_event(&self.cycle, &event_id)?.is_some() { return Ok(None); }
+        }
         let project = bootstrap.join("project");
         let display = super::super::stage_notice::for_cycle(&RootContext { observations: Default::default(),
             bootstrap_root: path_text(bootstrap, "BootstrapRoot")?,
@@ -196,33 +242,61 @@ impl ActivityTrace {
         if display.closeout.as_ref().is_some_and(|owner| owner.kind != "normal" || !owner.owns(input)) {
             return Ok(None);
         }
-        let head = snapshot.records().last().ok_or("stage reporting requires a canonical head")?;
-        let head_hash = head.source().envelope_hash().to_string();
-        let event_id = format!("ody-stage-report-v1-{}-{head_hash}", Sha256Digest::of_payload(self.cycle.as_bytes()));
-        if self.path.try_exists()? {
-            let reader = RawEvidenceReadService::new(SqliteRawEvidenceReader::open_read_only(&self.path)?);
-            if let Some(previous) = reader.latest_cycle_kind(&self.cycle, STAGE_REPORT_KIND, None)? {
-                let metadata: Value = serde_json::from_str(&previous.metadata_json_raw)?;
-                // A retry/head change within one Stage is not a new Stage. Returning
-                // through another Stage is new and retains its own canonical head.
-                if metadata["stage"].as_u64() == Some(u64::from(stage.number())) {
-                    return Ok(None);
-                }
+        if crate::project_report_entrypoint::terminal_control(bootstrap, &self.cycle)?.is_some() {
+            return Ok(None);
+        }
+        if stages.is_empty() {
+            // A root hook can first arrive after multiple stages have already committed.
+            if let Some(first) = snapshot.records().first() {
+                stages.push(first.source().stage());
+                stages.extend(snapshot.stage_changes_after(first.order().get()));
             }
-            if reader.show_cycle_event(&self.cycle, &event_id)?.is_some() { return Ok(None); }
         }
         let label = super::super::stage_notice::state_label(snapshot.state());
-        let context = format!(
-            "Stage transition report: {label}. Briefly tell the user the stage name and what you will do in one sentence in the console now, then continue the current instructions. Use only evidence already received; do not perform additional lookups or tool calls, or infer completion."
-        );
+        if stages.last() == Some(&stage) { stages.pop(); }
+        let mut labels: Vec<_> = stages.iter().map(|s|
+            format!("Stage {} ({})", s.number(), stage_work_name(*s))).collect();
+        labels.push(label.clone());
+        let transition = labels.join(" → ");
+        let mut decisions = snapshot.report_decisions_after(delivered_order);
+        let count = decisions.len();
+        let decision = decisions.next_back().and_then(|row| {
+            use ody_domain::canonical_evidence::{PersistedCycleAction, PersistedControlKind};
+            let reason = match row.action()? {
+                PersistedCycleAction::Judgment(action) => action.rationale(),
+                PersistedCycleAction::WaitResume(action) => match action.reason() {
+                    ody_domain::canonical_cycle::WaitReason::UserClarification => "Work resumed with the user's answer",
+                    _ => "The user's decision was confirmed and the wait was released.",
+                },
+                PersistedCycleAction::Control(action) => match action.kind() {
+                    PersistedControlKind::VerificationInputReview => "The scope and handling of the new verification inputs were reviewed.",
+                    PersistedControlKind::PermissionDecision => "The decision on the permission-change request was recorded.",
+                    PersistedControlKind::DelegatedRestriction => "The worker's execution scope was restricted in accordance with the user's withdrawal.",
+                    PersistedControlKind::OperationalFailureReview => "Failure evidence was reviewed to determine whether work could continue.",
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            let reason: String = reason.chars().filter_map(|c| {
+                if c.is_whitespace() { Some(' ') } else if c.is_control() { None } else { Some(c) }
+            }).take(200).collect();
+            Some(format!("{count} judgments · latest rationale: {reason}"))
+        });
+        let heading = if labels.len() > 1 { "Stage end → start" }
+            else if decision.is_some() { "Judgment during stage" } else { "Stage start" };
+        let fact = decision.unwrap_or_else(|| "Stage entry was confirmed in the formal work record.".into());
+        let notice = format!("{heading} · {transition}\n{fact}\nNext action: {}", stage_action(stage));
+        let context = format!("Stage transition report: {notice}");
         Ok(Some(ProgressReport {
+            stage_notice: Some(notice),
+            accompanying: Vec::new(),
             _guard: guard,
             path: self.path.clone(),
             receipt: RawEvidenceInput {
                 event_id, cycle_id: self.cycle.clone(),
                 user_turn_id: input.runtime_turn_id().map(str::to_owned),
                 kind: STAGE_REPORT_KIND.into(), role_name: "Orchestra".into(),
-                summary: format!("{label} reporting context output · whether a report actually reached the user is separate"),
+                summary: format!("{label} report context output · whether a user-facing report was actually made is separate"),
                 body: context.clone(),
                 metadata_json: json!({"producer":"codex_hook", "stage":stage.number(),
                     "slot":self.report_started_at.and_then(|start| now.checked_sub(start))
@@ -230,7 +304,7 @@ impl ActivityTrace {
                     "attempt_sequence":snapshot.state().attempt().map(|attempt| attempt.sequence()),
                     "session":input.runtime_session_id(), "turn":input.runtime_turn_id(),
                     "event":input.event_name(), "input_hash":Sha256Digest::of_payload(input.raw()).to_string(),
-                    "head":head.source().record_id(), "head_hash":head_hash}).to_string(),
+                    "head":head.source().record_id(), "head_order":head.order().get(), "head_hash":head_hash}).to_string(),
                 received_at: format!("unix-nanos:{now}"),
             },
             context,
@@ -245,8 +319,10 @@ impl ActivityTrace {
         replayed: Option<bool>,
         now: u128,
         reads: &mut HookReadPhase,
+        pending: Option<&ProgressReport>,
     ) -> EntryResult<Option<ProgressReport>> {
-        if !self.can_report(input, response, replayed) {
+        if !self.can_report(input, response, replayed)
+            && !pending.is_some_and(|report| report.receipt.kind == "BlockageReportContextDelivered") {
             return Ok(None);
         }
         let Some(elapsed) = self.report_started_at.and_then(|start| now.checked_sub(start)) else {
@@ -256,7 +332,7 @@ impl ActivityTrace {
         if slot == 0 {
             return Ok(None);
         }
-        let Some(guard) = report_lock(&self.path)? else { return Ok(None) };
+        let Some(guard) = shared_report_lock(&self.path, pending)? else { return Ok(None) };
         let cycle_hash = Sha256Digest::of_payload(self.cycle.as_bytes());
         let event_id = format!("ody-progress-v2-{cycle_hash}-{slot}");
         let reader = self.path.try_exists()?.then(|| {
@@ -265,12 +341,6 @@ impl ActivityTrace {
         let mut previous = None;
         let mut candidates = Vec::new();
         if let Some(reader) = &reader {
-            // A stage report already uses this periodic slot. Another stage may
-            // still report immediately; ordinary results remain pending for later.
-            if let Some(stage_report) = reader.latest_cycle_kind(&self.cycle, STAGE_REPORT_KIND, None)? {
-                let metadata: Value = serde_json::from_str(&stage_report.metadata_json_raw)?;
-                if metadata["slot"].as_str() == Some(slot.to_string().as_str()) { return Ok(None); }
-            }
             // v1 receipts remain immutable and still suppress their delivered slot.
             for id in [&event_id, &format!("ody-progress-v1-{cycle_hash}-{slot}")] {
                 if reader.show_cycle_event(&self.cycle, id)?.is_some() { return Ok(None); }
@@ -294,6 +364,9 @@ impl ActivityTrace {
         if snapshot.state().is_terminal() { return Ok(None); }
         let bootstrap = self.path.parent().and_then(Path::parent)
             .ok_or("progress trace lacks BootstrapRoot")?;
+        if crate::project_report_entrypoint::terminal_control(bootstrap, &self.cycle)?.is_some() {
+            return Ok(None);
+        }
         let project = bootstrap.join("project");
         let display = super::super::stage_notice::for_cycle(&RootContext { observations: Default::default(),
             bootstrap_root: path_text(bootstrap, "BootstrapRoot")?,
@@ -335,33 +408,34 @@ impl ActivityTrace {
         let head_hash = head.source().envelope_hash().to_string();
         let progress_basis = meaningful_head(snapshot.records());
         let evidence_cursor = evidence.as_ref().map_or(0, |row| row.row_id);
+        let mut changed = true;
         if let Some(previous) = &previous {
             let metadata: Value = serde_json::from_str(&previous.metadata_json_raw)?;
-            // A v1 report described the then-observed state; never rewrite its receipt.
             let consumed = metadata["evidence_row_id"].as_i64().unwrap_or(previous.row_id);
-            if (metadata["progress_basis"] == progress_basis
-                || (metadata.get("progress_basis").is_none() && metadata["head_hash"] == head_hash))
-                && evidence_cursor <= consumed {
-                return Ok(None);
-            }
+            changed = (metadata["progress_basis"] != progress_basis &&
+                (metadata.get("progress_basis").is_some() || metadata["head_hash"] != head_hash))
+                || evidence_cursor > consumed;
+        }
+        if self.scope_only && !changed {
+            return Ok(None);
         }
         let stage = &display.label;
-        let evidence_label = evidence.as_ref().map_or("Formal work status".to_owned(), |row| row.summary.clone());
+        let evidence_label = if !changed { "No newly confirmed results since the last report".to_owned() }
+            else { evidence.as_ref().map_or("Formal work state".to_owned(), |row| row.summary.clone()) };
         let context = format!(
-            "5-minute interim report — this is an actual event with evidence not yet delivered ({} minutes since the job cycle started). Currently {stage}. Reporting evidence: {evidence_label}. Using evidence already received, report only changes in work, results, reasons for waiting, and remaining work since the last report to the user in 2–4 sentences. If the state is unchanged since the first waiting notice, do not report elapsed time, a wait timeout, or repeated statements from the parent as new progress. Do not infer PASS or completion by the responsible worker merely from a tool return or approval request. Do not add re-reading or reprinting of original text/logs, or interruption or rerunning of the responsible worker. Maintain normal approval waits and continue processing the original tool results, current authority, stage, and return review as before. While active, briefly explain the current work, last result, blockage, input provider and delivery route, and next action during the current root turn, following the 1-minute communication standard. Do not wait for this supplementary 5-minute guidance or create separate timers, queries, or model wake-ups.",
-            elapsed / 60_000_000_000,
+            "Status report evidence · {stage}. {evidence_label}. Report the results confirmed alongside this event and the next action in 3–4 lines.",
         );
         Ok(Some(ProgressReport {
-            _guard: guard,
+            accompanying: Vec::new(), stage_notice: None, _guard: guard,
             path: self.path.clone(),
             receipt: RawEvidenceInput {
                 event_id, cycle_id: self.cycle.clone(),
                 user_turn_id: input.runtime_turn_id().map(str::to_owned),
                 kind: "ProgressReportContextDelivered".into(),
                 role_name: "Orchestra".into(),
-                summary: "Five-minute progress reporting context output · whether a report actually reached the user is separate".into(),
+                summary: "Supplementary event-evidence context output · whether a user-facing report was actually made is separate".into(),
                 body: context.clone(),
-                metadata_json: json!({"producer":"codex_hook", "slot":slot.to_string(),
+                metadata_json: json!({"producer":"codex_hook", "slot":slot.to_string(), "evidence_changed": changed,
                     "session":input.runtime_session_id(), "turn":input.runtime_turn_id(),
                     "event":input.event_name(), "input_hash":Sha256Digest::of_payload(input.raw()).to_string(),
                     "head":head.source().record_id(), "head_hash":head_hash,"progress_basis":progress_basis,
@@ -383,12 +457,53 @@ fn meaningful_head(records: &[StoredCanonicalSource]) -> Value {
         || row.before_state() != row.after_state()).map(|row| row.source().envelope_hash().to_string()))
 }
 
-fn report_lock(path: &Path) -> EntryResult<Option<ProgressReportLock>> {
+fn stage_action(stage: CanonicalStage) -> &'static str {
+    match stage {
+        CanonicalStage::UserRequest => "Confirm the request's purpose and scope.",
+        CanonicalStage::OrchestraPlan => "Define the work sequence and completion criteria.",
+        CanonicalStage::UserApproval => "Wait for the user's plan approval or correction.",
+        CanonicalStage::ImplementationPlanning => "Detail the implementation approach within the approved scope.",
+        CanonicalStage::Implementation => "Modify the code according to the plan.",
+        CanonicalStage::Review => "Review the changes and remaining issues.",
+        CanonicalStage::Correction => "Review the findings and make the necessary corrections.",
+        CanonicalStage::Verification => "Perform the approved checks and verify the results.",
+        CanonicalStage::ReportClose => "Document the actual results and remaining conditions in the report.",
+        CanonicalStage::FinalReport => "Deliver the final results and close.",
+    }
+}
+
+fn merge_report(pending: &mut Option<ProgressReport>, next: EntryResult<Option<ProgressReport>>) -> EntryResult<()> {
+    let Some(first) = pending.as_mut() else { *pending = next?; return Ok(()) };
+    let next = match next {
+        Ok(Some(next)) => next,
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            eprintln!("Ody supplementary report preparation failed: {error}");
+            return Ok(());
+        }
+    };
+    if next.stage_notice.is_some() {
+        first.stage_notice = next.stage_notice;
+    }
+    first.context.push('\n');
+    first.context.push_str(&next.context);
+    first.accompanying.push(next.receipt);
+    Ok(())
+}
+
+fn shared_report_lock(path: &Path, pending: Option<&ProgressReport>) -> EntryResult<Option<Rc<ProgressReportLock>>> {
+    match pending {
+        Some(report) => Ok(Some(Rc::clone(&report._guard))),
+        None => report_lock(path),
+    }
+}
+
+fn report_lock(path: &Path) -> EntryResult<Option<Rc<ProgressReportLock>>> {
     // Shared by stage and periodic delivery; no monitor or execution deadline.
     let file = OpenOptions::new().read(true).write(true).create(true).truncate(false)
         .open(path.with_extension("progress-report.lock"))?;
     match file.try_lock_exclusive() {
-        Ok(()) => Ok(Some(ProgressReportLock(file))),
+        Ok(()) => Ok(Some(Rc::new(ProgressReportLock(file)))),
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
         Err(error) => Err(error.into()),
     }

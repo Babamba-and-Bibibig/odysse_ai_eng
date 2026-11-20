@@ -16,20 +16,21 @@ The display name is Ody. Preserve existing `xavi` storage identifiers and compat
 
 ## What to plan
 
-- Connect user outcomes and modification targets with existing behavior/changes to preserve.
-- Define per-file responsibilities, dependency direction, core types/functions, input→processing→storage→consumption flow, and implementation order.
-- When handling external inputs/shared paths, check actual provided contracts, affected consumers, and error propagation.
-- Prefer the existing structure; explain why new files/dependencies are necessary within the approved scope.
-- Select the narrowest checks that distinguish the change. If several required checks are already approved, omit none,
-  and distinguish each check's purpose, command, expected result, and stopping conditions. Do not arbitrarily expand check scope.
-- Narrow check-command/preparation changes and user exclusions use the root's [definition revision](../../verification-reuse.md#definition-revision); do not replan existing approval/valid artifacts without reason. Distinguish changes to goals, structure, or acceptance conditions from simple string changes.
-- Distinguish the complete required-check list from a retry's execution list. For each stable check ID, define acceptance conditions, relevant product/executable/
-  check branches/shared helpers/fixtures/configuration, external-state dependencies, and conditions for expanding rechecks. Do not combine prep with format/regression/release
+- Connect user outcomes and modification targets to existing behavior and changes that must be preserved.
+- Trace new tests from preparation inputs to the product behavior to be checked. Confirm permitted inputs for unfamiliar constructors or APIs through the relevant runtime contract or normal usage examples. If evidence is insufficient, provide the assumption together with an approved check that can assess it.
+- Define per-file responsibilities, dependency direction, core types/functions, the input→processing→storage→consumption flow and implementation order.
+- When handling external inputs or shared paths, check the actual provided contract, affected consumers and error propagation.
+- Prefer existing structure, and explain why new files/dependencies are needed within the approved scope.
+- Select the narrowest checks that can distinguish the change. If multiple required checks are already approved, omit none,
+  and distinguish each check's purpose, command, expected result and stopping conditions. Do not arbitrarily expand check scope.
+- Use the root's [definition revision](../../verification-reuse.md#definition-revision) for narrow check-command/preparation changes and user exclusions; do not replan existing approval or valid artifacts without reason. Distinguish changes to goals, structure or acceptance criteria from simple string changes.
+- Distinguish the full required-check list from the execution list for a retry. For each stable check ID, define acceptance criteria, related product/executable/
+  check branches/common helpers/fixtures/settings, external-state dependencies and conditions for expanding rechecks. Do not combine prep with format/regression/release
   or make a successful new build in this attempt a prerequisite for every check.
-- Reuse existing actual inputs, manifests, and consuming checks first. Do not duplicate the same long/budget fixtures
-  or create unrelated file-identity lists. Plan only necessary data, accounting not just for preparation-file size but also for hunk
-  transcription/review costs in structured change returns. Determine whether whole-product reads or artifact/dependency-package traversal are necessary
-  by directly connecting them to the current defect; do not add them as routine preparation.
+- First reuse existing actual inputs, manifests and consumer checks. Do not duplicate the same long/budget fixture
+  or create new identity lists for unrelated files. Plan only necessary material, accounting not only for preparation file sizes but also hunk
+  transcription/review costs in structured change returns. Decide whether whole-product reads or traversal of artifacts/dependency packages are needed
+  based on a direct connection to the current defect, rather than including them as routine preparation.
 
 ## Returns and stopping
 

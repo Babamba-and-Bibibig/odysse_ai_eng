@@ -52,7 +52,8 @@ pub(super) fn preserve_notice(response: CodexHookResponse, notice: String) -> Co
         CodexHookResponse::WithNotice { notice: Some(prior), .. } => format!("{prior}\n{notice}"),
         _ => notice,
     };
-    response.with_notice(notice)
+    let kind = response.notice_kind().unwrap_or(CodexHookNoticeKind::ActionRequired);
+    response.with_notice_kind(kind, notice)
 }
 
 pub(super) fn recover_output(
@@ -63,7 +64,14 @@ pub(super) fn recover_output(
     // Optional output recovery must not replace unrelated existing control decisions.
     match requests::recover_output(args, input, response.clone()) {
         Ok(recovered) => recovered,
-        Err(error) => preserve_notice(response, format!("Ody could not confirm pending request delivery: {error}. Do not consider delivery or execution complete.")),
+        Err(error) => {
+            let extra = format!("Ody pending-request delivery verification failed: {error}. Do not treat delivery or execution as complete.");
+            let notice = match &response {
+                CodexHookResponse::WithNotice { notice: Some(prior), .. } => format!("{prior}\n{extra}"),
+                _ => extra,
+            };
+            response.with_notice_kind(CodexHookNoticeKind::Error, notice)
+        },
     }
 }
 

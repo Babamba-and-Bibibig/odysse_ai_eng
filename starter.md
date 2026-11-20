@@ -97,12 +97,15 @@ The Ody root's `starter.md`, `ender.md`, and `ody_doc/` form a separate system f
 
 If the only request is `starter.md 읽어`, perform the document checks and briefing below. Investigate source, Git, or DB, or delegate, modify, check, install, or execute only within the scope of subsequent work instructions.
 
-1. Confirm that the fixed documents in the table and the plan files linked from the current 03 exist. If a required document is missing, report its path and impact.
-2. Read this document → 00 basic structure → 02 → 03 current list and statuses → 04 → 05 registration criteria and protection list. Read 00 and 03 details, 01, the full history, and historical archived materials only when needed for the task.
-3. Briefly report the confirmed current state and the designated next task. If there are no subsequent instructions, wait with `WAITING FOR USER INSTRUCTION`; if instructions already exist, continue. Do not resume an investigation that ended with a past handoff.
-4. After actual work instructions, check the current path, Git changes, and necessary portions of the target files. Do not repeatedly query the same already-confirmed state.
+1. Confirm that the fixed documents in the table and the plan files linked by the current 03 exist. If a required document is missing, report its path and the impact.
+2. Read this document → 00 basic structure → 02 → 03 current list/status → 04 → 05 registration criteria/protected list. Read the details of 00 and 03, 01, the full history and past archives only when needed for the task.
+3. When the root gives the first startup briefing in a session, run `./ody models` once from the Ody folder. Briefly relay to the user, in the edition's language, the models and reasoning levels for the two role groups shown in the terminal, along with the help for viewing, changing, restoring and updating them. If the query fails, report the observed error in one line and continue the briefing.
+4. Briefly report the confirmed current state and the designated next task. If a task has been designated, compare the established behavior affecting the current judgment with the user instruction or one relevant goal clause, and explain it in one line. If there are no further instructions, wait with `WAITING FOR USER INSTRUCTION`; if instructions are already present, continue. Do not resume an investigation that ended with a past handoff.
+5. After an actual work instruction, check the current path, Git changes and the necessary portions of the target files. Do not repeatedly query the same state already checked.
 
 ### Ody short-term memory
+
+When changing modes or restoring a handoff, carry forward the established behavior that affects the next proposed change and its basis. Preserve withdrawn proposals so that their original wording, reasons for withdrawal and current decisions remain distinguishable, and apply the parts changed by new user instructions to the next judgment.
 
 When important instructions, decisions, corrections, or verification results become settled, selectively save the original text needed for subsequent work and check the receipt. Use the current session and actual scope, and distinguish original text from your own notes. Do not save after every tool or stage or at fixed intervals, or wait for the turn immediately before compact. Follow `memory restore` and `next_argv` in the restoration guidance through completion, and compare restored notes against current approval and execution state. Do not use save or restore records as evidence of task success or understanding. Follow the [short-term memory contract](JOB_CYCLE_FLOW.md#precompact-memory) for details.
 

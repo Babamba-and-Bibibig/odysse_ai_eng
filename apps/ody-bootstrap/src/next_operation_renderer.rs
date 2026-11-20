@@ -97,6 +97,12 @@ impl OperationIntent {
 }
 
 pub(crate) fn render(contract: &NextOperationContract, context: RenderContext<'_>) -> String {
+    render_base(contract, context, false)
+}
+
+// Build the four auxiliary summaries directly. Their executable payloads belong
+// to the full view and are never consumed by the actionable view.
+fn render_base(contract: &NextOperationContract, context: RenderContext<'_>, actionable: bool) -> String {
     let refresh = refresh_command(contract, context);
     let initial_review = contract.initial_review_operation();
     let followup_review = contract.followup_review_operation();
@@ -105,7 +111,12 @@ pub(crate) fn render(contract: &NextOperationContract, context: RenderContext<'_
     let stage_transition = contract.stage_transition_operation();
     let partial_report = contract.partial_report_operation();
     let mut stdin_delivery = std::collections::BTreeMap::new();
-    for operation in [Some(contract), initial_review.as_ref(), followup_review.as_ref(), omission_report.as_ref(), runtime_recovery.as_ref(), stage_transition.as_ref(), partial_report.as_ref()].into_iter().flatten() {
+    let alternatives = [
+        initial_review.as_ref(), followup_review.as_ref(), omission_report.as_ref(),
+        runtime_recovery.as_ref(), stage_transition.as_ref(), partial_report.as_ref(),
+    ];
+    let stdin_sources = if actionable { &[][..] } else { alternatives.as_slice() };
+    for operation in std::iter::once(contract).chain(stdin_sources.iter().copied().flatten()) {
         if operation.operation().is_some_and(is_mutating_operation) {
             let payload = operation.inputs().iter().any(|input| input.origin() == RequiredInputOrigin::StdinPayload);
             stdin_delivery.insert(if payload { "payload" } else { "empty" }, stdin_delivery_instructions(payload));
@@ -113,6 +124,14 @@ pub(crate) fn render(contract: &NextOperationContract, context: RenderContext<'_
     }
     let auxiliary = |operation: &NextOperationContract| {
         format!("{{{}}}", render_operation_fields(operation, context))
+    };
+    let review = |operation: &NextOperationContract| {
+        if actionable {
+            format!("{{\"operation\":{},\"disposition\":{}}}",
+                optional_debug(operation.operation()), debug_value(operation.disposition()))
+        } else {
+            auxiliary(operation)
+        }
     };
     format!(
         "{{\"schema\":\"xavi.next_operation.v1\",\
@@ -136,8 +155,8 @@ pub(crate) fn render(contract: &NextOperationContract, context: RenderContext<'_
             .launch()
             .map_or_else(|| "null".to_owned(), |launch| render_launch(launch, context)),
         recovery::render_recovery(contract),
-        initial_review.as_ref().map_or_else(|| "null".to_owned(), auxiliary),
-        followup_review.as_ref().map_or_else(|| "null".to_owned(), auxiliary),
+        initial_review.as_ref().map_or_else(|| "null".to_owned(), review),
+        followup_review.as_ref().map_or_else(|| "null".to_owned(), review),
         contract.followup_launch().map_or_else(
             || "null".to_owned(),
             |(target, message)| {
@@ -158,7 +177,7 @@ pub(crate) fn render(contract: &NextOperationContract, context: RenderContext<'_
                 )
             }
         ),
-        omission_report.as_ref().map_or_else(|| "null".to_owned(), auxiliary),
+        omission_report.as_ref().map_or_else(|| "null".to_owned(), review),
         if let Some(repository_root) = context.repository_root.filter(|_| omission_report.is_some())
         {
             serde_json::json!([
@@ -178,8 +197,9 @@ pub(crate) fn render(contract: &NextOperationContract, context: RenderContext<'_
         } else {
             "null".to_owned()
         },
-        runtime_recovery.as_ref().map_or_else(|| "null".to_owned(), auxiliary),
-        serde_json::json!(contract.runtime_recovery_context()).to_string(),
+        runtime_recovery.as_ref().map_or_else(|| "null".to_owned(), review),
+        if actionable && contract.operation() != Some(NextOperation::RuntimeRecovery) { "null".into() }
+        else { serde_json::json!(contract.runtime_recovery_context()).to_string() },
         stage_transition.as_ref().map_or_else(|| "null".to_owned(), auxiliary),
         partial_report.as_ref().map_or_else(|| "null".to_owned(), auxiliary),
         serde_json::json!(contract.observed_timing()).to_string(),
@@ -247,15 +267,19 @@ pub(crate) fn render_actionable(
     contract: &NextOperationContract,
     context: RenderContext<'_>,
 ) -> Result<String, serde_json::Error> {
-    let mut value: serde_json::Value = serde_json::from_str(&render(contract, context))?;
+    serde_json::to_string(&actionable_value(contract, context)?)
+}
+
+pub(crate) fn actionable_value(
+    contract: &NextOperationContract,
+    context: RenderContext<'_>,
+) -> Result<serde_json::Value, serde_json::Error> {
+    let mut value: serde_json::Value = serde_json::from_str(&render_base(contract, context, true))?;
     let mut additional = Vec::new();
     for key in ["initial_review", "followup_review", "omission_report", "runtime_recovery"] {
         if let Some(operation) = value.as_object_mut().and_then(|object| object.remove(key)) {
             if !operation.is_null() {
-                additional.push(serde_json::json!({
-                    "operation": operation["operation"],
-                    "disposition": operation["disposition"],
-                }));
+                additional.push(operation);
             }
         }
     }
@@ -309,7 +333,7 @@ pub(crate) fn render_actionable(
         }
         value["verification_view"]["input_detail"] = serde_json::json!("Use the already reviewed check inputs; details_argv restores their full identities when needed. Hashes do not replace impact review.");
     }
-    serde_json::to_string(&value)
+    Ok(value)
 }
 
 pub(crate) fn operation_intent(

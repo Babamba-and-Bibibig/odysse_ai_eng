@@ -26,7 +26,7 @@ use ody_evidence_db::development_trace::{
     sqlite_raw_evidence_reader::SqliteRawEvidenceReader,
     sqlite_raw_evidence_writer::SqliteRawEvidenceWriter,
 };
-use ody_project_system::codex_hook::{CodexHookInput, CodexHookResponse};
+use ody_project_system::codex_hook::{CodexHookInput, CodexHookNoticeKind, CodexHookResponse};
 use ody_project_system::project_codex_hooks::{
     ProjectCodexHookManager, ProjectHookAssociation, ResolvedProjectHookContext,
 };
@@ -65,7 +65,7 @@ pub(super) fn accept_end_before_observation(
         Ok(value) => value,
         Err(error) => return Ok(Some(CodexHookResponse::AddUserPromptContext { context: format!(
             "Failed to save the Ody termination request: {error}. Stopping the current control path. The shared termination record, termination enforcement in other processes and after restart, and external program cancellation are unconfirmed. Immediately report obtained results and unfinished work without starting new work."
-        ) })),
+        ) }.with_notice_kind(CodexHookNoticeKind::Error, format!("Failed to save the termination request: {error}")))),
     };
     let Some(request) = accepted else {
         return Ok(Some(CodexHookResponse::AddUserPromptContext { context: no_admitted_cycle_context() }));
@@ -81,7 +81,7 @@ pub(super) fn accept_end_before_observation(
     Ok(Some(CodexHookResponse::AddUserPromptContext { context: format!(
         "The Ody job cycle was terminated at the user's request. {detail} Termination request: {}. Existing results and FAIL/UNRUN are preserved. Document, DB and History aftercare remains unfinished and is not a termination prerequisite. Actual cancellation of external programs is unconfirmed. Report obtained results and remaining work to the user; do not start additional checks, delegation, recovery or document work.",
         request.request_id
-    ) }))
+    ) }.with_notice_kind(CodexHookNoticeKind::StageEnded, format!("Job cycle ended at the user's request · {}\n{detail}", request.request_id))))
 }
 
 fn with_stop_receipt(response:CodexHookResponse,receipt:String)->CodexHookResponse {
