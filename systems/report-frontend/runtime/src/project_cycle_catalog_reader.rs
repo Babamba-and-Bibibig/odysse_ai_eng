@@ -17,7 +17,7 @@ use ody_application::ports::cycle_catalog_reader::{
     CycleCatalogReadError, CycleCatalogReadErrorKind, CycleCatalogReadResult, CycleCatalogReader,
 };
 use ody_application::services::canonical_evidence_service::{
-    CanonicalCycleSnapshot, CanonicalEvidenceService,
+    CanonicalCycleSnapshot,
 };
 use ody_application::services::control_boundary_service::ControlBoundaryService;
 use ody_application::services::delegated_lifecycle_service::followup as delegated_followup;
@@ -242,46 +242,19 @@ impl ProjectCycleCatalogReader {
         &self,
         discovered: &DiscoveredDatabase,
     ) -> CycleCatalogReadResult<Option<CycleProjectionDraft>> {
-        let store = ody_evidence_db::CanonicalEvidenceStoreFactory
-            .open_read_only(&discovered.database_path)
+        let cycle_id = &discovered.directory_id;
+        let (records, prefix_digests) = ody_evidence_db::CanonicalEvidenceStoreFactory
+            .load_report_cycle(&discovered.database_path, cycle_id)
             .map_err(|error| {
                 store_error(
-                    format!(
-                        "canonical database {} cannot be opened read-only",
-                        discovered.database_path.display()
-                    ),
+                    format!("cannot read report database {}", discovered.database_path.display()),
                     error,
                 )
             })?;
-        let cycle_ids = store.read_cycle_ids().map_err(|error| {
-            store_error(
-                format!(
-                    "canonical database {} job cycle identities cannot be read",
-                    discovered.database_path.display()
-                ),
-                error,
-            )
-        })?;
-        let cycle_id = match cycle_ids.as_slice() {
-            [] => return Ok(None),
-            [cycle_id] => cycle_id,
-            _ => {
-                return Err(integrity(format!(
-                    "canonical database {} must contain exactly one job cycle identity; observed {}",
-                    discovered.database_path.display(),
-                    cycle_ids.len()
-                )));
-            }
-        };
-        if cycle_id != &discovered.directory_id {
-            return Err(integrity(format!(
-                "job cycle directory identity {:?} does not match stored identity {:?}",
-                discovered.directory_id, cycle_id
-            )));
+        if records.is_empty() {
+            return Ok(None);
         }
-
-        let service = CanonicalEvidenceService::new(store);
-        let snapshot = service.read_cycle_snapshot(cycle_id).map_err(|error| {
+        let snapshot = CanonicalCycleSnapshot::replay(records).map_err(|error| {
             integrity(format!("job cycle {cycle_id:?} cannot be read and replayed: {error}"))
         })?;
         let first_captured_at = snapshot
@@ -292,6 +265,8 @@ impl ProjectCycleCatalogReader {
                 integrity(format!("job cycle {cycle_id:?} has an identity but no canonical records"))
             })?;
         Ok(Some(CycleProjectionDraft {
+            projection: Default::default(),
+            prefix_digests,
             database_path: discovered.database_path.clone(),
             first_captured_at,
             cycle_id: cycle_id.to_owned(),
@@ -370,6 +345,8 @@ struct DiscoveredDatabase {
 
 #[derive(Debug)]
 struct CycleProjectionDraft {
+    projection: std::cell::OnceCell<hierarchy::ProjectionIndex>,
+    prefix_digests: Vec<ody_domain::canonical_evidence::Sha256Digest>,
     database_path: PathBuf,
     first_captured_at: String,
     cycle_id: String,
@@ -685,10 +662,13 @@ fn factual_attempt_sequence(
         })
 }
 
-fn stage8_check_matrix(
+
+fn stage8_check_matrix_at(
     attempt_sequence: NonZeroU64,
     visible_records: &[&StoredCanonicalSource],
     attempt_lineage: &[&StoredCanonicalSource],
+    canonical: &[StoredCanonicalSource],
+    visible_cutoff: u64,
 ) -> CycleCatalogReadResult<Option<Stage8CheckMatrix>> {
     let lineage_returns = delegated_followup::select_result(attempt_lineage)
         .map_err(|_| integrity("one Stage 8 attempt lineage contains multiple child returns"))?
@@ -734,12 +714,30 @@ fn stage8_check_matrix(
         ));
     };
     let matrix = if injection.declares_stage8_check_matrix_contract() {
+        use ody_application::services::selective_verification::{
+            managed::stored_result, report_return_basis,
+        };
+        let basis =
+            report_return_basis(canonical, return_record, attempt_sequence).map_err(integrity)?;
+        // A covered fragment must still reject an invalid full-lineage return. A visible return
+        // can only use the evidence available at that segment's immutable cutoff.
+        let basis = if !visible_returns.is_empty()
+            && basis.last().is_some_and(|r| r.order().get() > visible_cutoff)
+        {
+            let end = canonical.partition_point(|r| r.order().get() <= visible_cutoff);
+            report_return_basis(&canonical[..end], return_record, attempt_sequence)
+                .map_err(integrity)?
+        } else {
+            basis
+        };
         match ody_application::services::selective_verification::validate_return_with_records(
-            &injection, return_record.source().payload(),
-            &attempt_lineage.iter().map(|r| (*r).clone()).collect::<Vec<_>>(),
+            &injection,
+            return_record.source().payload(),
+            basis,
         ) {
             Ok(matrix) => Some(matrix),
-            Err(_) if injection.decode_stage8_check_matrix_return(return_record.source().payload()).is_err()
+            Err(_) if !stored_result::is_reference(return_record.source().payload())
+                && injection.decode_stage8_check_matrix_return(return_record.source().payload()).is_err()
                 && reviewed_stage8_retry(&injection, selected_injection.unwrap(), return_record, attempt_lineage) => None,
             Err(error) => return Err(integrity(format!("Stage 8 typed check matrix cannot decode: {error}"))),
         }
@@ -1052,7 +1050,7 @@ fn project_stages(
         }
         if record_stage == CanonicalStage::Verification
             && let Some(matrix) =
-                stage8_check_matrix(attempt_sequence, &attempt_records, &attempt_records)?
+                stage8_check_matrix_at(attempt_sequence, &attempt_records, &attempt_records, records, u64::MAX)?
         {
             attempt = attempt.with_stage8_check_matrix(matrix);
         }

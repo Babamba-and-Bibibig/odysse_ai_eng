@@ -12,6 +12,8 @@ The display name is Ody, and the command is `ody`. Retain the existing `.xavi` a
 
 ## Shared guidelines for all assignees
 
+An agent inspects or changes model settings only when the user explicitly requests it. Do not include model guidance in the startup briefing. Each assignee uses the assigned model and reasoning level.
+
 This section is the canonical source of shared work guidance. `AGENTS.md` handles the initial reading and role-specific links. Do not additionally require sub-agents to read the rest of the root startup procedure or all of 00–05.
 
 - **Reading:** First check lengths and tool output limits, and bound the combined volume. If the limit is unknown, start with small ranges. Retrieve only truncated portions, and do not output the same already-read body again. Handle lengths, hashes, field extraction, and comparisons inside tools, receiving only results needed for judgment.
@@ -97,11 +99,10 @@ The Ody root's `starter.md`, `ender.md`, and `ody_doc/` form a separate system f
 
 If the only request is `starter.md 읽어`, perform the document checks and briefing below. Investigate source, Git, or DB, or delegate, modify, check, install, or execute only within the scope of subsequent work instructions.
 
-1. Confirm that the fixed documents in the table and the plan files linked by the current 03 exist. If a required document is missing, report its path and the impact.
-2. Read this document → 00 basic structure → 02 → 03 current list/status → 04 → 05 registration criteria/protected list. Read the details of 00 and 03, 01, the full history and past archives only when needed for the task.
-3. When the root gives the first startup briefing in a session, run `./ody models` once from the Ody folder. Briefly relay to the user, in the edition's language, the models and reasoning levels for the two role groups shown in the terminal, along with the help for viewing, changing, restoring and updating them. If the query fails, report the observed error in one line and continue the briefing.
-4. Briefly report the confirmed current state and the designated next task. If a task has been designated, compare the established behavior affecting the current judgment with the user instruction or one relevant goal clause, and explain it in one line. If there are no further instructions, wait with `WAITING FOR USER INSTRUCTION`; if instructions are already present, continue. Do not resume an investigation that ended with a past handoff.
-5. After an actual work instruction, check the current path, Git changes and the necessary portions of the target files. Do not repeatedly query the same state already checked.
+1. Check that the fixed documents in the table and the plan files linked by the current 03 exist. If any required document is missing, report its path and the impact.
+2. Read this document → 00 Basic Structure → 02 → 03 Current List and Status → 04 → 05 Registration Criteria and Protected List. Read the details of 00 and 03, 01, the full history and past archived materials only when needed for the task.
+3. Briefly report the verified current state and the designated next task. If a task has been assigned, compare the confirmed behavior affecting the current decision against the user's instructions or a relevant goal section, and explain it in one line. If there are no follow-up instructions, wait with `WAITING FOR USER INSTRUCTION`; if instructions are already available, continue. Do not resume an investigation that ended with a previous handoff.
+4. After receiving actual work instructions, check the current path, Git changes and the necessary portions of the target files. Do not repeatedly query the same state already checked.
 
 ### Ody short-term memory
 

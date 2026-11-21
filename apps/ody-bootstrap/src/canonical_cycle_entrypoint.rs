@@ -135,6 +135,14 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
 
 /// Reject known invalid submissions before consuming their protected execution authority.
 pub(crate) fn validate_protected_input(args: &[String], input: &[u8]) -> CliResult<()> {
+    prepare_protected_input(args, input, None).map(|_| ())
+}
+
+pub(crate) fn prepare_protected_input(
+    args: &[String],
+    input: &[u8],
+    prepare_report: Option<&mut bool>,
+) -> CliResult<Option<PreparedDispatch>> {
     if args.first().is_some_and(|command| command == "early-terminate") {
         stage3_early_termination::preflight(&args[1..], input)?;
     }
@@ -168,6 +176,12 @@ pub(crate) fn validate_protected_input(args: &[String], input: &[u8]) -> CliResu
                 options.required_non_blank("logical-agent-id")?,
                 &records[..order],
             )?;
+            if let Some(started) = prepare_report
+                && state.attempt().is_some_and(|a| a.stage() == CanonicalStage::ReportClose)
+            {
+                *started = true;
+                return Ok(Some(prepare_dispatch(&options, &records, || Ok(input.to_vec()))?));
+            }
             if state.attempt().is_some_and(|a| a.stage() == CanonicalStage::Verification) {
                 let text = std::str::from_utf8(input)?;
                 let authority = ControlBoundaryService::recovery_authority_from_snapshot(&records[..order])?;
@@ -180,7 +194,7 @@ pub(crate) fn validate_protected_input(args: &[String], input: &[u8]) -> CliResu
             }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(crate) fn run_protected(
@@ -300,7 +314,7 @@ fn status(args: &[String]) -> CliResult<()> {
         let head=ody_evidence_db::CanonicalEvidenceStoreFactory.open_read_only(database)?.read_head(cycle_id)?.ok_or("status has no head")?;
         let version=format!("{:?}:{}",head,crate::read_reuse::external_version(Path::new(root),cycle_id)?);
         Ok(Some(crate::read_reuse::Delivery::prepare(Path::new(root),session,boundary,
-            serde_json::json!({"kind":"cycle-status","cycle":cycle_id,"actionable":actionable,"known_work_input":known_work_input}),version)?))
+            serde_json::json!({"kind":"cycle-status","cycle":cycle_id,"actionable":actionable,"known_work_input":known_work_input,"spawn_settings_version":1}),version)?))
     })().unwrap_or_else(|error|{eprintln!("Ody read reuse skipped: {error}");None});
     if let Some(cache)=&reuse {
         match cache.replay(&mut io::stdout().lock()) {Ok(true)=>return Ok(()),Ok(false)=>{},Err(error)=>eprintln!("Ody read reuse skipped: {error}")}
@@ -308,7 +322,7 @@ fn status(args: &[String]) -> CliResult<()> {
     let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, cycle_id)?;
     if let Some(known_hash) = known_work_input {
         let mut output = Vec::new();
-        write_snapshot_status(&snapshot, cycle_id, context, actionable, reuse.as_ref(), &mut output)?;
+        let reusable = write_snapshot_status(&snapshot, cycle_id, context, actionable, reuse.as_ref(), &mut output)?;
         let mut value: serde_json::Value = serde_json::from_slice(&output)?;
         let prepared = &mut value["next_operation"]["prepared_instruction"];
         if prepared.is_object() {
@@ -325,11 +339,12 @@ fn status(args: &[String]) -> CliResult<()> {
             }
         }
         let output=format!("{value}\n");
-        crate::read_reuse::deliver(reuse.as_ref(), output.as_bytes(), &mut io::stdout().lock())?;
+        crate::read_reuse::deliver(reuse.as_ref().filter(|_| reusable), output.as_bytes(), &mut io::stdout().lock())?;
         Ok(())
     } else {
-        let mut output=Vec::new();write_snapshot_status(&snapshot,cycle_id,context,actionable,reuse.as_ref(),&mut output)?;
-        crate::read_reuse::deliver(reuse.as_ref(), &output, &mut io::stdout().lock())?;
+        let mut output=Vec::new();
+        let reusable = write_snapshot_status(&snapshot, cycle_id, context, actionable, reuse.as_ref(), &mut output)?;
+        crate::read_reuse::deliver(reuse.as_ref().filter(|_| reusable), &output, &mut io::stdout().lock())?;
         Ok(())
     }
 }
@@ -410,7 +425,7 @@ fn write_snapshot_status(
     actionable: bool,
     delivery: Option<&crate::read_reuse::Delivery>,
     writer: &mut impl Write,
-) -> CliResult<()> {
+) -> CliResult<bool> {
     let contract = NextOperationService::project_snapshot(cycle_id, snapshot)?;
     let contract = if let Some(bootstrap_root) = context.repository_root {
         crate::codex_hook_entrypoint::constrain_next_operation_from_snapshot(
@@ -452,7 +467,8 @@ fn write_snapshot_status(
         json_string(&format!("{:?}", contract.current_state())),
         next_operation,
     )?;
-    Ok(())
+    // A user can edit the model selection without changing the canonical cycle head.
+    Ok(contract.launch().is_none())
 }
 
 
@@ -491,6 +507,11 @@ fn write_snapshot_prompt(
             "logical_agent_id": launch.logical_agent_id(),
             "purpose": launch.purpose(),
         });
+        if contract.launch().is_some() && let Some(stage) = contract.current_stage() {
+            let (key, selection) = crate::next_operation_renderer::spawn_selection(
+                bootstrap_root, stage.number());
+            output[key] = selection;
+        }
         if include_fields {
             output["prompt_sha256"] = launch.prompt_hash().to_string().into();
             output["prompt_byte_length"] = launch.prompt_byte_length().into();
@@ -1035,6 +1056,121 @@ fn reserve_dispatch_with(
     read_work_input: impl FnOnce() -> CliResult<Vec<u8>>,
 ) -> CliResult<ProtectedMutationOutcome> {
     let options = CliOptions::parse(args)?;
+    let records = open_read_only_evidence(options.required_non_blank("db")?)?
+        .read_cycle(options.required_non_blank("cycle-id")?)?;
+    prepare_dispatch(&options, &records, read_work_input)?.commit()
+}
+
+pub(crate) struct PreparedDispatch {
+    database: String,
+    root: Option<std::path::PathBuf>,
+    state: CycleState,
+    order: u64,
+    source: CanonicalSourceEnvelope,
+    injection: CompleteDelegatedInjection,
+    reporter: Option<(crate::project_report_entrypoint::ReporterDispatchInput, CanonicalAnchorV1)>,
+}
+
+impl PreparedDispatch {
+    pub(crate) fn validate_before_effect(&self) -> CliResult<()> {
+        let (report, expected) = self.reporter.as_ref().ok_or("missing prepared report")?;
+        if expected.cycle_order() != self.order
+            || expected.after_state_hash() != ody_domain::canonical_evidence::CycleStateFingerprint::of(self.state).digest()
+        {
+            return Err("prepared report differs from its canonical anchor".into());
+        }
+        validate_report_head(Path::new(&self.database), self.source.cycle_id(), expected)?;
+        report.check_history(self.root.as_deref().ok_or("report root missing")?, false)?;
+        Ok(())
+    }
+
+    pub(crate) fn commit(self) -> CliResult<ProtectedMutationOutcome> {
+        let result = self.reserve()?;
+        result.emit(&mut io::stdout().lock())?;
+        Ok(result.outcome())
+    }
+
+    pub(crate) fn reserve(self) -> CliResult<CommittedDispatch> {
+        if let Some((report, _)) = &self.reporter {
+            if report.needs_reconciliation() {
+                stage_transition::reconcile_before_operation(&[
+                    "--db".into(),
+                    self.database.clone(),
+                    "--cycle-id".into(),
+                    self.source.cycle_id().into(),
+                ])?;
+                report.check_history(self.root.as_deref().ok_or("missing report root")?, true)?;
+            }
+            report.file.publish()?;
+        }
+        let appended = open_delegated(&self.database)?.reserve_dispatch(
+            self.state,
+            self.order,
+            self.source,
+            self.injection,
+        )?;
+        Ok(CommittedDispatch { appended, root: self.root })
+    }
+}
+
+fn validate_report_head(database: &Path, cycle: &str, expected: &CanonicalAnchorV1) -> CliResult<()> {
+    let (records, digests) =
+        ody_evidence_db::CanonicalEvidenceStoreFactory.load_report_cycle(database, cycle)?;
+    let head = records.last().ok_or("report dispatch head missing")?;
+    if head.order().get() != expected.cycle_order()
+        || head.source().record_id() != expected.record_id()
+        || head.after_state().digest() != expected.after_state_hash()
+        || head.source().envelope_hash() != expected.envelope_hash()
+    {
+        return Err("report dispatch head changed after preparation".into());
+    }
+    if digests.last() != Some(&expected.prefix_digest()) {
+        return Err("report dispatch canonical prefix changed".into());
+    }
+    Ok(())
+}
+
+/// The canonical receipt exists even if the caller disconnects before receiving its prompt.
+pub(crate) struct CommittedDispatch {
+    appended: ody_application::services::delegated_lifecycle_service::DispatchReservationAppend,
+    root: Option<std::path::PathBuf>,
+}
+
+impl CommittedDispatch {
+    pub(crate) fn outcome(&self) -> ProtectedMutationOutcome {
+        ProtectedMutationOutcome::from_receipt(self.appended.receipt())
+    }
+
+    pub(crate) fn emit(&self, writer: &mut impl Write) -> CliResult<()> {
+        let injection = self.appended.reservation().injection();
+        write_dispatch_reservation(injection.cycle_id(), injection, &self.appended.receipt(), self.root.as_deref(), writer)?;
+        writer.flush()?;
+        Ok(())
+    }
+}
+
+fn report_contract_version(
+    basis: &StoredCanonicalSource,
+    prefix: &[StoredCanonicalSource],
+) -> Stage9ReporterContractVersion {
+    if ody_application::services::partial_report::is_record(basis) {
+        Stage9ReporterContractVersion::V11
+    } else if matches!(basis.action(), Some(PersistedCycleAction::Judgment(action))
+            if action.kind() == JudgmentKind::AcceptedIncompleteForReport)
+    {
+        Stage9ReporterContractVersion::V10
+    } else if prefix.iter().any(ody_application::services::stage_transition::is_record) {
+        Stage9ReporterContractVersion::V9
+    } else {
+        Stage9ReporterContractVersion::V8
+    }
+}
+
+fn prepare_dispatch(
+    options: &CliOptions,
+    records: &[StoredCanonicalSource],
+    read_work_input: impl FnOnce() -> CliResult<Vec<u8>>,
+) -> CliResult<PreparedDispatch> {
     options.ensure_only(&[
         "db",
         "cycle-id",
@@ -1055,9 +1191,7 @@ fn reserve_dispatch_with(
             "--logical-agent-id must use only lowercase letters, digits, and underscores".into()
         );
     }
-    let evidence = open_evidence(database)?;
-    let records = evidence.read_cycle(cycle_id)?;
-    let (state, order, captured_at) = mutation_state(&records, record_id)?;
+    let (state, order, captured_at) = mutation_state(records, record_id)?;
     let prefix = &records[..order];
     let attempt = DelegatedAttempt::from_active(state)?;
     if let Some(stored) = records.get(order) {
@@ -1065,22 +1199,18 @@ fn reserve_dispatch_with(
         if options.value("purpose").is_some_and(|purpose| purpose != injection.purpose()) {
             return Err("--purpose differs from the stored dispatch purpose".into());
         }
-        let appended = open_delegated(database)?.reserve_dispatch(
+        return Ok(PreparedDispatch {
+            database: database.into(),
+            root: bootstrap_root,
             state,
-            order as u64,
-            stored.source().clone(),
+            order: order as u64,
+            source: stored.source().clone(),
             injection,
-        )?;
-        let outcome = print_dispatch_reservation(
-            cycle_id,
-            appended.reservation().injection(),
-            &appended.receipt(),
-            bootstrap_root.as_deref(),
-        )?;
-        return Ok(outcome);
+            reporter: None,
+        });
     }
     let purpose = options.required_non_blank("purpose")?;
-    let authority = open_control(database)?.recovery_authority(cycle_id)?;
+    let authority = ControlBoundaryService::recovery_authority_from_snapshot(prefix)?;
     let turn_id = durable_root_turn(prefix, &authority)?;
     let partial_basis = if attempt.stage() == CanonicalStage::ReportClose {
         let basis = ody_application::services::stage_transition::report_verification_basis(prefix)?;
@@ -1118,16 +1248,9 @@ fn reserve_dispatch_with(
     let reporter_basis = (attempt.stage() == CanonicalStage::ReportClose)
         .then(|| ody_application::services::stage_transition::report_verification_basis(prefix))
         .transpose()?;
-    let reporter_contract_version = reporter_basis.map(|basis| {
-        if partial_basis.is_some() { Stage9ReporterContractVersion::V11 }
-        else if matches!(basis.action(), Some(PersistedCycleAction::Judgment(action))
-            if action.kind() == JudgmentKind::AcceptedIncompleteForReport) {
-            Stage9ReporterContractVersion::V10
-        } else if prefix.iter().any(ody_application::services::stage_transition::is_record) {
-            Stage9ReporterContractVersion::V9
-        } else { Stage9ReporterContractVersion::V8 }
-    });
-    let mut reporter_handoff = None;
+    let reporter_contract_version =
+        reporter_basis.map(|basis| report_contract_version(basis, prefix));
+    let mut reporter = None;
     let caller_stage_work_input = if attempt.stage() == CanonicalStage::ReportClose {
         let project_roots = crate::project_context::resolve_project_roots(
             options.required_non_blank("repo-root")?,
@@ -1137,13 +1260,13 @@ fn reserve_dispatch_with(
         require_exact_cycle_database(bootstrap_root, cycle_id, Path::new(database))?;
         let project_text = project_root.to_str().ok_or("report project root is not valid UTF-8")?;
         if authority.repository_root() != project_text {
-            return Err("report repository root differs from durable cycle authority".into());
+            return Err("report repository root differs from durable job cycle authority".into());
         }
         let stage8_cutoff_record = reporter_basis.ok_or("Stage 9 reporter dispatch lacks its selected reporting basis")?;
         let stage8_cutoff = stored_anchor(database, cycle_id, stage8_cutoff_record)?;
         let selected_version = reporter_contract_version
             .ok_or("Stage 9 reporter dispatch lacks its selected contract version")?;
-        let handoff = crate::project_report_entrypoint::prepare_stage9_reporter_handoff(
+        let report = crate::project_report_entrypoint::plan_reporter_dispatch(
             bootstrap_root,
             project_root,
             cycle_id,
@@ -1151,6 +1274,7 @@ fn reserve_dispatch_with(
             &stage8_cutoff,
             selected_version,
         )?;
+        let handoff = &report.file.handoff;
         let expected_format = stage9_reporter_declaration(selected_version).0;
         if handoff.reporter_contract_version() != selected_version
             || handoff.format_identifier() != expected_format
@@ -1160,7 +1284,13 @@ fn reserve_dispatch_with(
             );
         }
         let stage_work_input = handoff.stage_work_input().to_owned();
-        reporter_handoff = Some(handoff);
+        let head = prefix.last().ok_or("missing report dispatch head")?;
+        let anchor = if head.order() == stage8_cutoff_record.order() {
+            stage8_cutoff
+        } else {
+            stored_anchor(database, cycle_id, head)?
+        };
+        reporter = Some((report, anchor));
         stage_work_input
     } else {
         let stage_work_input = String::from_utf8(read_work_input()?)
@@ -1214,8 +1344,9 @@ fn reserve_dispatch_with(
         ReportInjectionContract::NotApplicable
     };
     let work_information = if attempt.stage() == CanonicalStage::ReportClose {
-        reporter_handoff
+        reporter
             .as_ref()
+            .map(|(report, _)| &report.file.handoff)
             .ok_or("Stage 9 reporter dispatch lacks its frozen handoff")?
             .format_identifier()
             .to_owned()
@@ -1395,7 +1526,7 @@ fn reserve_dispatch_with(
             environment_sensitive controls PASS reuse, not host permissions; apply the work input host conditions and user exclusions \
             to this injection/check and its exact supplied run_argv before first start; \
             a completed or uncertain reservation is never restarted by changing host permission; \
-            definition version 2 argument_bindings are resolved by the runner from the canonical job cycle/attempt, never by editing embedded argv; v3 definition_revision and coverage are fixed by the stored transition; preserve excluded requirements as UNRUN and exact subcheck limitations, never edit the generated result")
+            definition version 2 argument_bindings are resolved by the runner from the canonical cycle/attempt, never by editing embedded argv; v3 definition_revision and coverage are fixed by the stored transition; preserve excluded requirements as UNRUN and exact subcheck limitations, never edit the generated result")
     } else if attempt.stage() == CanonicalStage::Verification {
         let executable = crate::project_context::current_executable()?;
         let root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())
@@ -1455,8 +1586,9 @@ fn reserve_dispatch_with(
     let injection =
         CompleteDelegatedInjection::new_with_authority(state, injection_input)?;
     if let Some(selected_version) = reporter_contract_version {
-        let handoff = reporter_handoff
+        let handoff = reporter
             .as_ref()
+            .map(|(report, _)| &report.file.handoff)
             .ok_or("Stage 9 reporter injection lacks its frozen handoff")?;
         if injection.stage9_reporter_contract_version() != Some(selected_version)
             || injection.work_information() != handoff.format_identifier()
@@ -1485,14 +1617,15 @@ fn reserve_dispatch_with(
         related,
         injection.encode(),
     )?;
-    let appended =
-        open_delegated(database)?.reserve_dispatch(state, order as u64, source, injection)?;
-    print_dispatch_reservation(
-        cycle_id,
-        appended.reservation().injection(),
-        &appended.receipt(),
-        bootstrap_root.as_deref(),
-    )
+    Ok(PreparedDispatch {
+        database: database.into(),
+        root: bootstrap_root,
+        state,
+        order: order as u64,
+        source,
+        injection,
+        reporter,
+    })
 }
 
 fn stored_dispatch_injection(
@@ -1651,22 +1784,6 @@ fn report_evidence_reference(record: &StoredCanonicalSource) -> CliResult<Report
     )?)
 }
 
-fn print_dispatch_reservation(
-    cycle_id: &str,
-    injection: &CompleteDelegatedInjection,
-    receipt: &CanonicalCommitReceipt,
-    bootstrap_root: Option<&Path>,
-) -> CliResult<ProtectedMutationOutcome> {
-    write_dispatch_reservation(
-        cycle_id,
-        injection,
-        receipt,
-        bootstrap_root,
-        &mut io::stdout().lock(),
-    )?;
-    Ok(ProtectedMutationOutcome::from_receipt(*receipt))
-}
-
 fn write_dispatch_reservation(
     cycle_id: &str,
     injection: &CompleteDelegatedInjection,
@@ -1682,6 +1799,9 @@ fn write_dispatch_reservation(
         "logical_agent_id": injection.logical_agent_id(),
         "purpose": injection.purpose(),
     });
+    let (key, selection) = crate::next_operation_renderer::spawn_selection(
+        bootstrap_root, injection.attempt().stage().number());
+    output[key] = selection;
     if let Some(bootstrap_root) = bootstrap_root {
         crate::delegated_prompt_file::materialize(
             bootstrap_root,

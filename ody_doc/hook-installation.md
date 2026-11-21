@@ -1,15 +1,15 @@
 # Installing after hook changes
 
-This document explains **how to apply changes to Ody code to the Ody installation you actually use**. In particular, after changing hook code, do not stop at saving the source or building it: complete the installation and checks below. People can follow these steps directly in a terminal; AI assistants also apply the execution instructions in the final section.
+This document explains **how to apply Ody code changes to the Ody installation you actually use**. In particular, after changing hook code, do not stop at saving the source or building it: complete the installation and verification below. People can follow these steps directly in a terminal; AI assistants must also apply the execution instructions in the final section.
 
 Use the single Ody folder containing this document as the installation target. Do not install another copy or language edition instead. Replace only `/path/to/ody` in the commands with **the actual absolute path of the Ody folder you intend to install**. Run the remaining commands in a terminal in that folder. Paths containing spaces work when enclosed in quotation marks.
 
 <a id="hook-install-quick-start"></a>
-## 1. Run these steps first
+## 1. What to run first, in order
 
-Once the changes and required checks are complete and the changes are saved in the current folder, proceed in this order. You do not need to commit before installing. The installer builds the current files.
+Once the changes and necessary checks are complete, and those changes are saved in the current folder, proceed in the following order. You do not need to commit before installing. The installer builds the current files.
 
-### Step 1: Enter the correct Ody folder
+### Step 1: Go to the correct Ody folder
 
 ```bash
 cd -P "/path/to/ody"
@@ -25,13 +25,13 @@ Check that `pwd` identifies the folder you intend to install. It must contain `C
 bash ./start.command
 ```
 
-This single command performs both **a build of the current source and an update of the actual installation**. Source must be converted into a file the computer can execute; this process is called a **build**. Here it produces a **release build** optimized for use. The first build may take longer than later builds because it downloads and compiles the required libraries. Do not judge it a failure or forcibly terminate it based on elapsed time alone.
+This single command both **builds the current source and updates the actual installation**. Source code must be converted into files the computer can run; this process is called a **build**. Here, it produces a **release build**, optimized for use. The first build downloads and compiles the required libraries, so it may take longer than subsequent builds. Do not judge it as failed or forcibly terminate it based on elapsed time alone.
 
-If an error occurs along the way, do not proceed to the success checks. Distinguish a build error from a skill-linking error or an error in the installation plan or configuration application. Section 8 explains how to respond.
+If an error occurs along the way, do not proceed to the success checks. Distinguish whether the error occurred during the build, skill linking, installation planning, or application of settings. Section 8 provides detailed guidance.
 
-### Step 3: Check the installation-completion output
+### Step 3: Check the installation completion output
 
-There must be a message confirming that installation and hook-configuration checks are complete. One of the following notices appears next. The English edition displays English wording with the same meaning.
+You must see a message confirming that installation and hook configuration checks are complete. One of the following messages then appears. The English edition displays an English sentence with the same meaning.
 
 | Final notice | Meaning and next action |
 | --- | --- |
@@ -41,13 +41,13 @@ There must be a message confirming that installation and hook-configuration chec
 
 ### Step 4: Run the installation verification below
 
-Run the verification code in section 4. If it succeeds, **verification of the actual installation update** is complete. If a fresh-session notice appeared, the host check in section 6 is also required. If Git commit/push or distribution to other people was requested, perform section 7 separately.
+Run the verification code in section 4. If it succeeds, you have also **confirmed the actual installation update**. If you were instructed to start a new session, the host checks in section 6 are also required. If Git commits, pushes, or distribution to others were requested, perform section 7 separately.
 
-## 2. Why building alone does not apply changes
+## 2. Why building alone does not apply the changes
 
-A **hook** connects events in Codex, such as session startup, user input or tool use, to an invocation of Ody. An external program that invokes Ody, such as Codex, is called the **host** here.
+A **hook** connects Ody so that Codex calls it when events occur, such as session startup, user input, or tool use. An external program that calls Ody, such as Codex, is called a **host** here.
 
-An installed Ody connects the following components.
+An Ody installation connects the following components.
 
 | Component | Purpose |
 | --- | --- |
@@ -62,17 +62,17 @@ The invocation flow is **host → managed hook command → stable gate → curre
 
 Therefore, even successful `cargo build`, `cargo test`, Git commit or Git push operations may leave the payload unchanged. The official installation command makes the installer inspect the new executable's contents and apply it while preserving installation relationships. Do not report creating or running `target/debug/ody` as an actual release installation.
 
-## 3. What to check before installation
+## 3. What to check before installing
 
 ### Required programs
 
-This installer assumes an environment capable of running Bash. Do not paste Bash commands directly into Windows PowerShell. First check whether that environment supports Ody and host hook execution.
+This installer assumes an environment that can run Bash. Do not paste Bash commands directly into Windows PowerShell. First confirm that Ody and host hook execution are supported in that environment.
 
 The current installation script checks Git, Cargo/Rust, Python 3, a C compiler, basic system commands, and the Codex app or CLI. The repository's minimum Rust version is governed by `rust-version` in `Cargo.toml`; it is currently 1.88. The installer does not automatically install the toolchain itself.
 
-Rust is the programming language used to implement Ody, and Cargo is the tool that manages builds of Rust code and the libraries it needs. A compiler is a program that converts source into executable code.
+Rust is the programming language used to implement Ody, and Cargo is the tool that manages Rust builds and required libraries. A compiler is a program that converts source code into executable code.
 
-Check the necessary commands only when a tool-related error occurs.
+Check the necessary commands only if a tool-related error occurs.
 
 ```bash
 git --version
@@ -82,7 +82,7 @@ python3 --version
 cc --version
 ```
 
-### Change verification and installation permission
+### Change verification and installation permissions
 
 - Complete the verification required for the code changes first. Follow the [protected-behavior guidance](05_read_before_path_that.md#fresh-verification) for check scope and fresh verification code. The installation checks in this document do not replace tests of the changed functionality itself.
 - If valid check results exist for the same source and only installation remains, do not repeat unrelated full checks merely because you are installing.
@@ -90,16 +90,16 @@ cc --version
 - First confirm the target: an update to this folder's installation or an installation from another folder. The original development folder and a downloaded distribution folder are separate installation targets.
 - If the user's instructions already approve installation, do not repeatedly request approval for the same installation. If the execution tool requires permission to write protected paths, follow that tool's permission procedure. Do not redirect user configuration elsewhere or unconditionally add `sudo` to avoid this issue.
 
-### Materials to preserve
+### Data to preserve
 
 Preserve the database (DB, which stores work data) and records in `.xavi/`, existing installation identity, user-added hooks, current work associations, and the product files and Git repository in `project/`. Do not overwrite an existing installation ID with a newly created one or copy another folder's receipt. The installer is designed to retain existing installation relationships when updating the same folder.
 
-Do not unconditionally end or unbind an existing job cycle merely because it exists. Let the official installer assess whether installation is allowed and inspect current associations; if it refuses, examine the actual error. Do not delete or terminate the user's work to force installation.
+Do not unconditionally end or disconnect an existing job cycle merely because it exists. Let the official installer determine whether installation is allowed and assess the current connection; if it refuses, inspect the actual error. Do not delete or terminate the user's work to force installation.
 
 <a id="hook-install-verification"></a>
 ## 4. Verify that the latest build is actually installed
 
-### 4.1 Quickly inspect status
+### 4.1 Quickly check the status only
 
 After the installation command succeeds, run this in the same folder.
 
@@ -107,7 +107,7 @@ After the installation command succeeds, run this in the same folder.
 ./target/release/ody hook status --repo-root "$PWD"
 ```
 
-It prints one line of **JSON**, a data format that pairs field names with values.
+A single line of **JSON** is printed. JSON is a data format that pairs item names with values.
 
 | Field | How to read it |
 | --- | --- |
@@ -122,9 +122,9 @@ It prints one line of **JSON**, a data format that pairs field names with values
 
 **Do not conclude that the latest source is installed from `configured=true` alone.** An older executable may also be properly configured. Compare the contents of the new build and installed copy.
 
-### 4.2 Check matching contents and actual entry together
+### 4.2 Check content matching and actual entry together
 
-Copy and run the entire code block below. It does not change the installation or create fake session events or job cycles. It compares the build file and installed copy using a **SHA-256 hash** calculated from the executable's contents, then checks read-only whether the actual gate can enter its payload.
+Copy and run the entire code block below. This code does not change the installation or create fake session events or job cycles. It compares the build file with the installed copy using a **SHA-256 hash** calculated from the executable's contents, and performs a read-only check that the actual gate can enter the payload.
 
 ```bash
 python3 - <<'PY'
@@ -169,11 +169,11 @@ print("Host session loading and the changed feature must be assessed separately.
 PY
 ```
 
-This check provides evidence that **this release file matches the actual installed copy and the actual entry path works**. It does not prove that the host has already read the new configuration or that every changed feature works correctly. The final English sentence explains that verification boundary.
+This check provides evidence that **this release file matches the actual installed copy and that the actual entry path works**. It does not prove that the host has already read the new settings or that every changed feature works correctly. The final English sentence explains this verification boundary.
 
 ## 5. What the official installer does internally
 
-Ordinary users need only run the command in section 1. Use the following sequence to explain results or locate an error. Do not manually substitute these internal steps in an arbitrary order.
+Ordinary users only need to run the command in section 1. The following sequence is for explaining results or locating errors. Do not manually substitute for these internal steps in an arbitrary order.
 
 1. **Check the target and tools:** Verify the source folder, required files and commands, and output paths.
 2. **Build the current source:** Use the current folder's `Cargo.toml` and `Cargo.lock` to run `cargo build --release --locked`, then check `target/release/ody`. `--locked` prevents arbitrary changes to the dependency lock file during installation. Do not install an older executable instead if the build fails.
@@ -188,9 +188,9 @@ Ordinary users need only run the command in section 1. Use the following sequenc
 Do not copy and reuse installation-plan hashes, installation IDs or executable paths from earlier responses. Use values calculated by the current tool from the current files. Directly replacing files in `.xavi/codex-hooks/` or editing only receipt hashes can break the relationship between the official installation and actual files.
 
 <a id="hook-install-session"></a>
-## 6. When is a fresh Codex session required?
+## 6. When is a new Codex session needed?
 
-Changing the installed payload and having the host read hook configuration are different operations. Follow the installer's final notice.
+Changing the installed contents and having the host read the hook settings are separate matters. Use the installer's final guidance to decide.
 
 | Change result | How it takes effect |
 | --- | --- |
@@ -198,7 +198,7 @@ Changing the installed payload and having the host read hook configuration are d
 | First installation `installed` or managed configuration change `configuration_updated` | `fresh_session_required=true`. Open a fresh session because an existing session may retain the previous configuration. |
 | Existing installation retained, such as `already_configured` | Check installation state and hashes. Do not unnecessarily repeat installation or session restarts. |
 
-If you receive a fresh-session notice, check in this order.
+If instructed to start a new session, check in the following order.
 
 1. Preserve current work and installation results. Do not delete existing work records to check a fresh session.
 2. Open **the same folder just installed** in Codex and check the folder-trust settings required by the host.
@@ -206,9 +206,9 @@ If you receive a fresh-session notice, check in this order.
 4. Start with an ordinary message and check the first response and any actual hook errors. Do not start a new product job cycle solely to verify installation.
 5. Record loading and first-invocation verification as complete only when actual host observations are available. Otherwise, distinguish completed installation and read-only entry checks from the fresh host observations still outstanding.
 
-The installer does not observe a fresh session in the host UI on your behalf. AI assistants must not invent successful host responses they have not observed. Also use saved actual observations when checking how hooks were invoked after an ordinary payload update.
+The installer does not observe the new session in the host interface for you. AI assistants must not invent successful host responses they have not observed either. When checking how an actual hook was called after an ordinary payload update, also use saved actual observations.
 
-## 7. Complete installation, commit, push and distribution separately
+## 7. Finish installation, commits, pushes, and distribution separately
 
 | Operation | What changes | What this alone does not complete |
 | --- | --- | --- |
@@ -218,7 +218,7 @@ The installer does not observe a fresh session in the host UI on your behalf. AI
 | Push | Commits on the specified Git remote | Installation on another person's computer or creation of Korean/English distributions |
 | Korean/English distribution | Reviewed public source for both language editions | Replacement of the user's current Ody installation |
 
-The installation command does not automatically commit or push Git changes. Conversely, receiving the latest changes through Git does not automatically update the installed copy. If both changes and installation were requested, verify both results. If commit and push were also requested, include the final document changes after reviewing them.
+The installation command does not automatically commit or push to Git. Conversely, obtaining the latest changes through Git does not automatically update the installed copy. If both changes and installation were requested, verify both results. If commits and pushes were also requested, review and include even the final documentation changes.
 
 When commit and push are approved, the default sequence is below. Replace `<CHANGED_FILES>` with the actual changed files and `<CHANGE_PURPOSE>` with a sentence describing the purpose of the change. This is an example to run after checking the target files, not a command to copy and execute unchanged.
 
@@ -236,72 +236,91 @@ Do not use `git add .` to include unrelated user changes indiscriminately. Check
 
 In a development environment operating source distributions in both languages, follow the official translation-review and publication procedures. Do not use this installation guide alone as a basis for directly editing generated edition files or manually manipulating review records or manifests to distribute them. In a recipient environment, follow the update instructions in that edition's [README](../README.md) and verify installation application using this document's procedure.
 
+<a id="recipient-update-recovery"></a>
+
+### Updating and recovering an existing distribution
+
+Run `./ody update` from the root of the distribution you use to update the program while preserving existing documents and `project/`. To also obtain Ody documents such as the new README, run `./ody update -ody_doc`. This option also replaces the root instructions and bundled skill documents. Files are backed up to `.xavi/updates/<id>/before/` before they are changed.
+
+If an older updater does not recognize the new option, you can run the official tool once with the following command. First confirm that `git remote get-url origin` points to the official remote for the current language edition (`Babamba-and-Bibibig/odysse_ai_kor` for Korean, `Babamba-and-Bibibig/odysse_ai_eng` for English). Keep the existing SSH/HTTPS URL and authentication method.
+
+```sh
+(
+  set -e
+  git fetch --no-tags --no-recurse-submodules origin main
+  ody_updater=$(mktemp ./.ody-update.XXXXXX)
+  trap 'rm -f -- "$ody_updater"' EXIT
+  git show FETCH_HEAD:ody > "$ody_updater"
+  python3 "$ody_updater" update -ody_doc
+)
+```
+
 <a id="hook-install-troubleshooting"></a>
-## 8. What to check after failure
+## 8. What to check when something fails
 
-When an error occurs, first identify **the folder used, command run, first failing step and actual error wording**. Resolve the cause before repeating execution under the same conditions. Without an installation-success message, do not assume success.
+When an error occurs, first check **the folder where you ran the command, the command itself, the first step that failed, and the actual error text**. Resolve the cause before repeating the command under the same conditions. Do not consider installation successful without an installation success message.
 
-| Symptom | First checks and response |
+| Symptom | What to check first and how to respond |
 | --- | --- |
-| `No such file or directory` or missing installation script | Check `pwd` and the folder contents. Determine whether you ran it in a product folder, build folder or another copy. For a distribution, use the installation command name supplied by that edition. |
-| Missing Git, Cargo, Rust, Python or compiler | Check the relevant version in section 3 and prepare the necessary program. For library-download failures, inspect the actual network, proxy or execution-tool permission error. |
-| Build failure | Start with the first compilation error. Fix it, then rerun the official installation command. Do not proceed with an older executable left behind. |
-| Build succeeds but `target/release/ody` is reported missing | Check Cargo's actual output path and current build settings such as `.cargo/config.toml` and `CARGO_BUILD_TARGET`. Do not arbitrarily copy another executable to manufacture installation success. |
-| Skill-linking error under `.agents/skills` | Check whether the path is a regular directory and whether writing is permitted. Do not delete existing user skills. Distinguish a notice preserving an existing same-name skill from an actual terminating error. |
-| Write denied under `.codex` or an installation path | Check the execution tool's protected-path and host-permission procedures. If actual installation permission already exists, handle only the tool permission. Do not unconditionally run with administrator privileges. |
-| Existing files in `project/` but no independent Git repository | Check where the existing product is stored and how it is connected to Git. Do not delete product files or arbitrarily initialize them to pass the check. |
-| Installation candidate changed | Check whether source, executable or configuration changed after planning. If another installation is running concurrently, check its actual work state. Do not reuse the previous candidate hash. |
-| Configuration differs from its original or installed contents | Check for user hook edits or changes by another tool. Preserve user changes and compare them with installation state. Do not overwrite the entire `.codex` configuration. |
-| Installed executable modified or missing | Investigate the actual mismatch between installed files and the receipt. Do not edit only receipt hashes or copy installation files from another folder. |
-| Installation lock or partial installation | Check for a running installation and whether official resumption is possible. Do not delete lock, staging or pending files merely because they are old. Preserve the exact originals and candidate. |
-| `configured=true` but the new code appears inactive | Use section 4.2 to compare hashes of the new release file and installed copy. Then check whether the host uses the same folder and whether a fresh-session notice was missed. |
-| `uninstall_required=true` appears | Do not uninstall based on this alone. It may appear for a normal installation. Updating does not unconditionally require removal first. |
-| Installation-entry check passes but the changed feature fails | Installation-path checks and feature checks are different. Investigate actual feature inputs, errors and related code. Do not turn installation success into a claim that the feature fix is complete. |
+| `No such file or directory` or a missing installation script | Check `pwd` and the folder contents. Check whether you ran it from a product folder, build folder, or another copy. For a distribution, use the installation command name provided with that edition. |
+| An error saying Git, Cargo, Rust, Python, or a compiler is missing | Check the relevant version in section 3 and prepare the required programs. If a library download fails, inspect the actual network, proxy, or execution-tool permission error. |
+| Build failure | Start with the first compilation error. Fix it, then rerun the official installation command. Do not proceed using an old executable left behind. |
+| The build succeeds, but `target/release/ody` is reported missing | Check Cargo's actual output path and current build settings, including `.cargo/config.toml` and `CARGO_BUILD_TARGET`. Do not arbitrarily copy another executable to manufacture installation success. |
+| A skill-linking error in `.agents/skills` | Check whether the path is a regular directory and whether it is writable. Do not delete existing user skills. Distinguish a notice about preserving an existing skill with the same name from an actual termination error. |
+| Write access denied to `.codex` or the installation path | Check the execution tool's protected-path procedures and host permission procedures. If actual installation permission already exists, handle only the tool permission. Do not unconditionally run as administrator. |
+| An error saying `project/` contains existing files but no independent Git repository | Check the existing product's storage location and Git connection. Do not delete product files or arbitrarily initialize a repository to pass the check. |
+| An error saying the installation candidate has changed | Check whether the source, executable, or settings changed after the plan was calculated. If another installation is in progress concurrently, check its actual work status. Do not reuse the previous candidate hash. |
+| An error saying the settings differ from the original or installed contents | Check for user hook edits or changes by other tools. Preserve user changes and compare them with the installation state. Do not overwrite the entire `.codex` configuration. |
+| An executable is modified or missing | Investigate the actual mismatch between the installed files and the receipt. Do not merely change the receipt's hash or copy installed files from another folder. |
+| Installation lock or partial installation state | Check whether an installation is running and whether official resumption is possible. Do not delete lock, staging, or pending files merely because they are old. Preserve the exact original and candidate. |
+| `configured=true`, but the new code does not seem to be applied | Use section 4.2 to compare the new release file's hash with the installed copy's hash. Then check whether the host uses the same folder and whether you missed guidance to start a new session. |
+| `uninstall_required=true` appears | Do not uninstall based on this alone. It may appear even in a normal installation. Updating does not unconditionally require uninstalling first. |
+| The installation entry check passes, but the changed feature fails | Installation-path checks and feature checks are different. Investigate actual feature inputs, errors, and related code. Do not present installation success as completion of the feature fix. |
 
-Do not troubleshoot by deleting all of `.xavi/`, deleting installation receipts, resetting user configuration, transplanting another installation ID or force-pushing a remote. These are not default installation steps. Determine why the official installer refuses and use an authorized recovery path.
+Do not delete all of `.xavi/`, delete installation receipts, reset user settings, transplant another installation ID, or force-push to a remote for troubleshooting. These actions are not part of the standard installation procedure. Determine why the official installer refuses and use an allowed recovery path.
 
-## 9. How to assess and communicate completion
+## 9. How to judge and communicate completion
 
-Distinguish results according to the scope actually requested. The following is a format example; fill it with actual verified values.
+Separate the results according to the scope actually requested. The following is a format example; fill it in with actual verified values.
 
 ```text
-Target: the Ody folder actually installed
+Target: Ody folder where installation actually took place
 Change verification: checks performed and actual results
 Build: success/failure
-Installation: success/failure, whether existing installation identity was retained
-Content comparison: release file and installed-copy SHA-256 match/mismatch
-Entry check: actual gate -> payload, hook_entry=ready, mutated=false
-Host: fresh session unnecessary/required, whether actually observed
+Installation: success/failure, whether the existing installation identity was retained
+Content comparison: release file and installed copy SHA-256 match/mismatch
+Entry verification: actual gate -> payload, hook_entry=ready, mutated=false
+Host: new session unnecessary/required, whether actually observed
 Git: if requested, commit and actual push results, remaining changes
-Distribution: if requested, actual preparation/publication results by language
+Distribution: if requested, actual preparation/publication results for each language
 Remaining work: items not actually verified or that failed
 ```
 
-Do not manufacture session events during installation checks as a substitute for host observations. Do not copy a developer's previous installation results as another user's installation success. Report build, installation, host loading, feature verification, Git application and distribution only to the extent each was actually checked.
+Do not artificially create session events during installation checks as a substitute for host observations. Do not copy a developer's previous installation results as proof of another user's successful installation. Report builds, installation, host loading, feature verification, Git changes, and distribution only to the extent each was actually verified.
 
 <a id="hook-install-ai"></a>
 ## 10. Execution instructions to give an AI assistant
 
-You can include the following with an installation request. These instructions do not require renewed approval for installation already requested. They clarify the target, actual results and preservation of user materials.
+You can provide the following with an installation request. These instructions do not require obtaining approval again for an installation already requested. They clarify the target, actual results, and preservation of user data.
 
 ```text
-Apply the approved changes in this Ody folder through actual installation.
+Apply the approved changes in this Ody folder to the actual installation.
 
 1. Check the current folder and Git changes, and read this entire document and the mandatory instructions for your current role.
-2. Distinguish source changes, checks and actual installation. Complete the verification required for the approved changes.
+2. Distinguish source changes, checks, and actual installation. Complete the verification required for the approved changes.
 3. Run bash ./start.command, the official installation command in the same folder.
-   It builds the current source in release mode, then installs while preserving installation identity and user materials.
-4. Do not stop at a successful build. Check the installation command's actual completion or error output.
-5. Use section 4.2 of this document to verify matching hashes between the release file and installed copy, and actual gate entry.
-6. If a notice requires a fresh session, communicate that condition accurately.
-   Do not invent successful fresh host sessions or changed-feature results that you did not directly observe.
-7. If commit and push were requested, review through the final document changes and include only the relevant changes.
-   Verify the remote too, and disclose any remaining uncommitted changes.
-8. If distribution was also requested, follow the official per-language review and publication procedures.
-   Do not describe a development Git push or test-environment installation as an installation for actual use or public distribution.
-9. Do not manually reset installation IDs, receipts, locks, databases, user hooks or product materials.
-10. Continue work already approved, and handle the execution tool's protected-path permissions through the official procedure.
-    If an actual error blocks progress, first explain the failing step, evidence, preserved results and remaining actions.
+   This command builds the current source in release mode, then installs it while preserving installation identity and user data.
+4. Do not stop merely because the build succeeds. Check the installation command's actual completion and error output.
+5. Use section 4.2 of this document to verify matching hashes for the release file and installed copy, and actual gate entry.
+6. If instructed that a new session is required, communicate that condition precisely.
+   Do not invent successful new host sessions or changed-feature results you have not directly observed.
+7. If commits and pushes were requested, review even the final documentation changes and include only the relevant changes.
+   Verify the remote as well, and disclose any remaining uncommitted changes.
+8. If distribution was also requested, follow the official review and publication procedure for each language.
+   Do not describe a development Git push or a test-environment installation as a real-use installation or public distribution.
+9. Do not manually reset installation IDs, receipts, locks, databases, user hooks, or product data.
+10. Continue work already approved, and handle execution-tool protected-path permissions through official procedures.
+    If blocked by an actual error, first explain the failed step, evidence, preserved results, and remaining actions.
 ```
 
-Installation behavior is governed by `start.command` at the repository root, `apps/ody-bootstrap/src/codex_hook_entrypoint.rs` and `systems/project-system/src/project_codex_hooks.rs`. When the installer changes, check this document's commands, output interpretation, verification and fresh-session conditions against the actual code as well.
+The authoritative references for installation behavior are `start.command` at the repository root, `apps/ody-bootstrap/src/codex_hook_entrypoint.rs`, and `systems/project-system/src/project_codex_hooks.rs`. When the installer changes, check this document's commands, output interpretation, verification, and new-session conditions against the actual code as well.

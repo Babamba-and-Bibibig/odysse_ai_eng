@@ -95,7 +95,6 @@ mod activity_trace;
 mod stage_notice;
 mod read_phase;
 mod host_observation;
-mod local_tool_notice;
 mod document_sources;
 use read_phase::HookReadPhase;
 pub(crate) mod clarification;
@@ -1451,7 +1450,37 @@ fn run_protected_cycle_with_preparer(args:&[String],stdin:&mut impl Read,
     actual_argv.extend_from_slice(args);
     let admission = store.authenticate_pending(admission_id, raw_token)?;
 
-    let prepared = (|| -> EntryResult<(Vec<String>, Vec<u8>,Option<PreparedRecoveryObservation>)> {
+    let reject_before_execution = |error: &dyn std::fmt::Display,
+                                   report: bool|
+     -> Box<dyn std::error::Error + Send + Sync> {
+        let rejected = store.reject_pending(admission_id, raw_token);
+        if report {
+            use ody_application::services::operational_failure_service::{
+                FailureEffect, FailurePoint,
+            };
+            let effect =
+                if rejected.is_ok() { FailureEffect::NotStarted } else { FailureEffect::Unknown };
+            eprintln!(
+                "{}",
+                crate::operational_failure_entrypoint::diagnostic(
+                    bootstrap_root,
+                    admission.canonical_database_path(),
+                    cycle_id,
+                    FailurePoint::ProtectedOperation,
+                    admission.operation(),
+                    admission_id,
+                    &error.to_string().replace(raw_token, "[redacted]"),
+                    effect
+                )
+            );
+        }
+        match rejected {
+            Ok(_) => format!("Ody protected mutation PreEffectRejected: {error}").into(),
+            Err(reason) => format!("Ody protected mutation failed before effect ({error}); terminal rejection also failed: {reason}").into(),
+        }
+    };
+    let mut preparing_report = false;
+    let prepared = (|| -> EntryResult<(Vec<String>, Vec<u8>,Option<PreparedRecoveryObservation>,Option<crate::canonical_cycle_entrypoint::PreparedDispatch>)> {
         admission.verify_materialized_protected_argv(admission_id, raw_token, &actual_argv)?;
         if admission.installation_id() != installation_id
             || admission.cycle_id() != cycle_id
@@ -1495,23 +1524,14 @@ fn run_protected_cycle_with_preparer(args:&[String],stdin:&mut impl Read,
         } else {
             read_case4_stdin(stdin, admission.stdin())?
         };
-        crate::canonical_cycle_entrypoint::validate_protected_input(&mutation_args, &exact_input)?;
+        let dispatch=crate::canonical_cycle_entrypoint::prepare_protected_input(&mutation_args,&exact_input,Some(&mut preparing_report))?;
         let recovery=prepare_observation(&mutation_args,&exact_input,
             admission_id,admission.runtime_session_id())?;
-        Ok((mutation_args, exact_input,recovery))
+        Ok((mutation_args, exact_input,recovery,dispatch))
     })();
-    let (mutation_args, exact_input,prepared_recovery) = match prepared {
+    let (mutation_args, exact_input, prepared_recovery, prepared_dispatch) = match prepared {
         Ok(prepared) => prepared,
-        Err(error) => {
-            let rejection = store.reject_pending(admission_id, raw_token);
-            return Err(match rejection {
-                Ok(_) => format!("Ody protected mutation PreEffectRejected: {error}").into(),
-                Err(rejection_error) => format!(
-                    "Ody protected mutation failed before effect ({error}); terminal rejection also failed: {rejection_error}"
-                )
-                .into(),
-            });
-        }
+        Err(error) => return Err(reject_before_execution(&error, preparing_report)),
     };
 
     let _control_lock = match store.try_cycle_control_lock() {
@@ -1541,6 +1561,13 @@ fn run_protected_cycle_with_preparer(args:&[String],stdin:&mut impl Read,
             return Err(format!("Ody protected recovery PreEffectRejected: {error}").into());
         }
     }
+    if let Some(dispatch) = &prepared_dispatch {
+        if let Err(error) = dispatch.validate_before_effect().and_then(|()| {
+            termination::require_no_stop_request(&manager, installation_id, cycle_id)
+        }) {
+            return Err(reject_before_execution(&error, true));
+        }
+    }
     if let Err(error) = store.begin_execution(admission_id, raw_token) {
         return Err(match store.reject_pending(admission_id, raw_token) {
             Ok(_) => format!(
@@ -1553,10 +1580,18 @@ fn run_protected_cycle_with_preparer(args:&[String],stdin:&mut impl Read,
             .into(),
         });
     }
+    let report_started = prepared_dispatch.is_some();
+    let mut dispatch_output = None;
     let mut recovery_output=None;
     let result = if let Some(prepared)=&prepared_recovery {
         crate::canonical_cycle_entrypoint::run_prepared_recovery(&mutation_args,exact_input,prepared).map(|output|{
             let outcome=output.outcome;recovery_output=Some(output);outcome
+        })
+    } else if let Some(dispatch) = prepared_dispatch {
+        dispatch.reserve().map(|output| {
+            let outcome = output.outcome();
+            dispatch_output = Some(output);
+            outcome
         })
     }else if admission.operation() == "RecordDelegationOmission" {
         crate::canonical_cycle_entrypoint::omission_report::record(&admission, exact_input)
@@ -1583,7 +1618,7 @@ fn run_protected_cycle_with_preparer(args:&[String],stdin:&mut impl Read,
                 ody_application::services::operational_failure_service::FailurePoint::ProtectedOperation,
                 admission.operation(), admission_id, &error.to_string().replace(raw_token, "[redacted]"),
                 if confirmed_no_commit { ody_application::services::operational_failure_service::FailureEffect::ConfirmedNoCommit }
-                else if crate::operational_failure_entrypoint::required_operation_failure(error.as_ref()) {
+                else if report_started || crate::operational_failure_entrypoint::required_operation_failure(error.as_ref()) {
                     ody_application::services::operational_failure_service::FailureEffect::Unknown
                 } else { ody_application::services::operational_failure_service::FailureEffect::NotStarted });
             eprintln!("{message}");
@@ -1639,6 +1674,11 @@ fn run_protected_cycle_with_preparer(args:&[String],stdin:&mut impl Read,
     };
     completion?;
     drop(_control_lock);
+    if let Some(output) = dispatch_output {
+        output.emit(&mut io::stdout().lock()).map_err(|error| format!(
+            "report reservation is committed and classified, but prompt delivery failed: {error}"
+        ))?;
+    }
     if let Some(output)=recovery_output {
         let notice=host_observation::prepare_notice(bootstrap_root,installation_id,
             admission.runtime_session_id(),&Sha256Digest::of_payload(admission_id.as_bytes()).to_string())
@@ -1983,6 +2023,15 @@ fn handle_project(
         }
         return Ok(());
     }
+    // A stopped trace owner cannot consume the native control-hook deadline. The formal
+    // End path above never enters the supplementary database.
+    let _observation_budget = ody_evidence_db::development_trace::TraceAccessBudget::new(
+        std::time::Duration::from_millis(if input.event_name() == "Interrupt" {
+            250
+        } else {
+            1500
+        }),
+    );
     let mut trace_errors = Vec::new();
     let mut reads = HookReadPhase::for_hook(args);
     let queue_only = input.is_pre_tool_use()
@@ -2227,9 +2276,6 @@ fn handle_project(
             }
         }
     } else { (encoded,None) };
-    let encoded = if progress.is_some() || observation_notice.is_some() || stage_notice::event_action(&response).is_some() {
-        local_tool_notice::decorate(args, &input, encoded)
-    } else { encoded };
     let encoded = if encoded.len() < 8192 { encoded } else { (|| -> EntryResult<Vec<u8>> {
         let options = CliOptions::parse(args)?;
         let root = Path::new(options.required_non_blank("repo-root")?);

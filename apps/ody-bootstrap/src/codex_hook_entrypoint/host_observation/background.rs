@@ -3,12 +3,25 @@ use super::*;
 use ody_application::services::raw_evidence_read_service::RawEvidenceReadService;
 use ody_evidence_db::development_trace::sqlite_raw_evidence_reader::SqliteRawEvidenceReader;
 
-pub(in crate::codex_hook_entrypoint) fn register_collection(root:&Path,request:&ObservationRequest)->EntryResult<bool> {
+pub(in crate::codex_hook_entrypoint) fn register_collection(root:&Path,request:&ObservationRequest)->EntryResult<()> {
     if !request.background(){return Err("collection producer requires activity purpose".into());}
-    let store=store::Store::open(root)?;
-    let replayed=store.contains_request(request)?;
-    store.prepare(request)?;
-    Ok(replayed)
+    use super::super::activity_trace::pending::{on_storage_error,Pending};
+    let retained = super::super::activity_trace::pending::first_request(root, request)?;
+    let request = retained.as_ref().unwrap_or(request);
+    let result = prepare_collection(root, request).map(|_| ());
+    on_storage_error(&root.join(".xavi/development_trace.sqlite3"), result, || {
+        Ok(Pending::Request(request.clone()))
+    })
+}
+
+pub(in crate::codex_hook_entrypoint) fn prepare_collection(
+    root: &Path,
+    request: &ObservationRequest,
+) -> EntryResult<ObservationRequest> {
+    if !request.background() {
+        return Err("expected an activity collection request".into());
+    }
+    store::Store::open(root)?.prepare(request)
 }
 
 pub(in crate::codex_hook_entrypoint) fn drain_collection(args:&[String],stdin:&mut impl std::io::Read)->EntryResult<()> {
@@ -36,9 +49,10 @@ pub(in crate::codex_hook_entrypoint) fn drain_pending(
     root:&Path,installation:&str,context:&ObservationContext,
     mut observe:impl FnMut(ObservationRequest,&query::ObservationLock)->ObservationReceipt,
 )->EntryResult<()> {
-    let _=context.background_remaining();
+    let _budget = ody_evidence_db::development_trace::TraceAccessBudget::new(context.background_remaining());
     let Some(owner)=query::ObservationLock::acquire(root,installation,true)? else{return Ok(())};
     let path=root.join(".xavi/development_trace.sqlite3");
+    super::super::activity_trace::pending::recover(root,installation,|| !context.background_remaining().is_zero())?;
     if !path.exists(){return Ok(());}
     let reader=RawEvidenceReadService::new(SqliteRawEvidenceReader::open_read_only(path)?);
     let mut cursor=0;

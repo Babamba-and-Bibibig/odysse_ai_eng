@@ -1,5 +1,6 @@
 use crate::json_string;
 use std::fmt::Debug;
+use std::path::Path;
 use ody_application::services::next_operation_service::{
     DecisionAlternative, DelegationLaunchContract, NextOperation, NextOperationContract,
     RequiredInput, RequiredInputOrigin,
@@ -7,6 +8,7 @@ use ody_application::services::next_operation_service::{
 use ody_domain::canonical_evidence::Sha256Digest;
 
 mod recovery;
+mod spawn_settings;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RenderContext<'a> {
@@ -153,7 +155,7 @@ fn render_base(contract: &NextOperationContract, context: RenderContext<'_>, act
         json_array(refresh.bindings.iter().map(render_binding)),
         contract
             .launch()
-            .map_or_else(|| "null".to_owned(), |launch| render_launch(launch, context)),
+            .map_or_else(|| "null".to_owned(), |launch| render_launch(launch, context, contract.current_stage().map(|stage| stage.number()))),
         recovery::render_recovery(contract),
         initial_review.as_ref().map_or_else(|| "null".to_owned(), review),
         followup_review.as_ref().map_or_else(|| "null".to_owned(), review),
@@ -172,7 +174,7 @@ fn render_base(contract: &NextOperationContract, context: RenderContext<'_>, act
             |material| {
                 format!(
                     "{{\"material\":{},\"read_argv\":{}}}",
-                    render_launch(material, context),
+                    render_launch(material, context, None),
                     slot_array(&launch_command(contract, context).argv)
                 )
             }
@@ -962,7 +964,8 @@ fn render_alternative(alternative: &DecisionAlternative) -> String {
     )
 }
 
-fn render_launch(launch: &DelegationLaunchContract, context: RenderContext<'_>) -> String {
+fn render_launch(launch: &DelegationLaunchContract, context: RenderContext<'_>, stage: Option<u8>) -> String {
+    let settings = stage.map(|number| spawn_selection(context.repository_root.map(Path::new), number));
     let prompt_file = context.repository_root.map_or(serde_json::Value::Null, |root| {
         crate::delegated_prompt_file::reference(
             std::path::Path::new(root),
@@ -975,7 +978,7 @@ fn render_launch(launch: &DelegationLaunchContract, context: RenderContext<'_>) 
          \"logical_agent_id\":{},\"expected_logical_parent_id\":{},\
          \"expected_runtime_session_id\":{},\"expected_runtime_turn_id\":{},\
          \"target_role\":{},\"purpose\":{},\"prompt_sha256\":{},\"prompt_byte_length\":{},\"prompt_file\":{},\
-         \"expected_boundary\":{}}}",
+         \"expected_boundary\":{}{}}}",
         json_string(launch.dispatch_id()),
         json_string(launch.injection_record_id()),
         json_string(&launch.injection_hash().to_string()),
@@ -989,7 +992,18 @@ fn render_launch(launch: &DelegationLaunchContract, context: RenderContext<'_>) 
         launch.prompt_byte_length(),
         prompt_file,
         debug_value(launch.expected_boundary()),
+        settings.map_or_else(String::new, |(key, value)| format!(",\"{key}\":{value}")),
     )
+}
+
+pub(crate) fn spawn_selection(root: Option<&Path>, stage: u8) -> (&'static str, serde_json::Value) {
+    let Some(root) = root else {
+        return ("spawn_settings_error", "missing BootstrapRoot for delegated model selection".into());
+    };
+    match spawn_settings::resolve(root, stage) {
+        Ok(selection) => ("spawn_settings", serde_json::json!(selection)),
+        Err(error) => ("spawn_settings_error", error.to_string().into()),
+    }
 }
 
 fn debug_value(value: impl Debug) -> String {
