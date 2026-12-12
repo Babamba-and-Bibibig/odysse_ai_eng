@@ -84,17 +84,23 @@ pub(super) fn verification_review_wait(
 }
 
 pub(super) fn managed_execution_gate(input: &CodexHookInput, snapshot: &CanonicalCycleSnapshot, bootstrap_root: &Path) -> EntryResult<Option<CodexHookResponse>> {
+    use ody_project_system::codex_hook::workspace_scope::{check_managed_read, ManagedReadDenial};
     if input.is_pre_tool_use() && input.bash_pre_tool().is_some()
         && matches!(snapshot.state().view(), CycleStateView::Active(a)
             if a.stage() == CanonicalStage::Verification)
     {
         let view = DelegatedLifecycleService::project_snapshot(snapshot.records(), snapshot.state())?;
         if view.injection().is_some_and(|i| ody_application::services::selective_verification::managed::is_managed(i.stage_work_input()))
-            && !ody_project_system::codex_hook::workspace_scope::managed_read_only(input, bootstrap_root)
+            && let Err(denial) = check_managed_read(input, bootstrap_root)
         {
-            return Ok(Some(CodexHookResponse::DenyPreTool {
-                reason: "This Stage 8 uses per-check execution records. Run checks with the injected verification run command; for redelivery or an uncertain termination, query the existing run with verification status.".into(),
-            }));
+            let reason = match denial {
+                ManagedReadDenial::DocumentPath(position) => format!(
+                    "In this Git document read, the path after -- at position {position} cannot be confirmed as an allowed document. Check the repository location and specify an exact document path without wildcards or links."
+                ),
+                ManagedReadDenial::Shell(reason) => reason,
+                ManagedReadDenial::Other => "The entire command cannot be confirmed as an allowed read in this Stage 8. Request reads separately with explicit paths and arguments. Run actual checks with the injected verification run command; for retransmission or an unclear termination, query the existing run with verification status.".into(),
+            };
+            return Ok(Some(CodexHookResponse::DenyPreTool { reason }));
         }
     }
     Ok(None)

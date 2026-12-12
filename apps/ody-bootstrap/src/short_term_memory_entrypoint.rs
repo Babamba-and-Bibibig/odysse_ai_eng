@@ -57,6 +57,9 @@ fn run_with_output(args: &[String], output: &mut impl Write) -> Result<()> {
         "cursor",
     ])?;
     let root = std::fs::canonicalize(options.required_non_blank("repo-root")?)?;
+    if !MemoryStore::enabled(&root)? {
+        return Err("Ody memory is off. Run ./ody memory on to enable it.".into());
+    }
     let session = options.required_non_blank("session-id")?;
     let current_scope = current_scope(&root, session)?;
     let selected_scope = options.value("scope");
@@ -164,6 +167,9 @@ pub(crate) fn after_hook(
                 eprintln!("Ody read-reuse reset skipped: {error}");
             }
         }
+        if !MemoryStore::enabled(&root)? {
+            return Ok(None);
+        }
         let store = MemoryStore::new(&root, &current_scope(&root, session)?)?;
         let raw: Value = serde_json::from_slice(input.raw())?;
         let boundary =
@@ -214,12 +220,15 @@ fn save_guidance(args: &[String], input: &CodexHookInput, response: CodexHookRes
     if !matches!(response.control_response(), CodexHookResponse::Continue | CodexHookResponse::AddUserPromptContext { .. }) {
         return response;
     }
-    let context = (|| -> Result<String> {
+    let context = (|| -> Result<Option<String>> {
         let options = CliOptions::parse(args)?;
-        Ok(json!({"name":"ody memory save guidance",
+        if !MemoryStore::enabled(Path::new(options.required_non_blank("repo-root")?))? {
+            return Ok(None);
+        }
+        Ok(Some(json!({"name":"ody memory save guidance",
             "save_argv_prefix":[std::env::current_exe()?.to_string_lossy(), "memory", "save",
                 "--repo-root", options.required_non_blank("repo-root")?, "--session-id", input.runtime_session_id()],
-            "instruction":"In both maintenance and job cycle modes, select and save newly important original text when instructions, decisions, corrections or verification results settle. Do this during work, not at an unavailable pre-compaction model turn. Do not save every tool call or repeat the full history. Append --task and --input-json; notes need title, summary and string sections objective, scope, decisions, changes, verification, remaining, next_action, references. Preserve selected source text verbatim and distinguish your own notes. Check the save receipt. PreCompact freezes pending selections; after compact follow Ody's restore_argv/next_argv until done. Ody handles delivery and deletion, including protection of newer saves."}).to_string())
+            "instruction":"In both maintenance and job cycle modes, select and save newly important original text when instructions, decisions, corrections or verification results settle. Do this during work, not at an unavailable pre-compaction model turn. Do not save every tool call or repeat the full history. Append --task and --input-json; notes need title, summary and string sections objective, scope, decisions, changes, verification, remaining, next_action, references. Preserve selected source text verbatim and distinguish your own notes. Check the save receipt. PreCompact freezes pending selections; after compact follow Ody's restore_argv/next_argv until done. Ody handles delivery and deletion, including protection of newer saves."}).to_string()))
     })();
     fn attach(response: CodexHookResponse, addition: String) -> CodexHookResponse {
         match response {
@@ -233,7 +242,8 @@ fn save_guidance(args: &[String], input: &CodexHookInput, response: CodexHookRes
         }
     }
     match context {
-        Ok(context) => attach(response, context),
+        Ok(Some(context)) => attach(response, context),
+        Ok(None) => response,
         Err(error) => append_notice(response, &format!("Ody short-term memory save guidance failed: {error}")),
     }
 }

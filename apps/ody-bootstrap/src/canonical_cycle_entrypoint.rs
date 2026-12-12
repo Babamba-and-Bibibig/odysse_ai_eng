@@ -57,6 +57,7 @@ use ody_domain::project_report::ReportEvidenceReference;
 
 use crate::codex_hook_entrypoint::stored_source_is_formal_turn;
 use crate::next_operation_renderer::{RenderContext, render as render_next_operation};
+use crate::operational_failure_entrypoint::RejectedOperation;
 use crate::{CliOptions, is_codex_agent_name, json_string};
 
 type CliResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -166,14 +167,16 @@ pub(crate) fn prepare_protected_input(
         runtime_recovery::preflight(&args[1..], input)?;
     } else if args.first().is_some_and(|command| command == "dispatch") {
         let options = CliOptions::parse(&args[1..])?;
+        let (dispatch_id, logical_agent_id) = dispatch_identity(&options)?;
         let records = open_read_only_evidence(options.required_non_blank("db")?)?
             .read_cycle(options.required_non_blank("cycle-id")?)?;
         let (state, order, _) = mutation_state(&records, options.required_non_blank("record-id")?)?;
         if records.get(order).is_none() {
+            options.required_non_blank("purpose")?;
             validate_delegated_identities_are_fresh(
                 DelegatedAttempt::from_active(state)?,
-                options.required_non_blank("dispatch-id")?,
-                options.required_non_blank("logical-agent-id")?,
+                dispatch_id,
+                logical_agent_id,
                 &records[..order],
             )?;
             if let Some(started) = prepare_report
@@ -188,7 +191,10 @@ pub(crate) fn prepare_protected_input(
                 let project = Path::new(authority.repository_root());
                 crate::verification_entrypoint::diagnostics::dispatch_preparation(
                     project, options.required_non_blank("db")?, &records[..order], || {
-                        let captured = ody_project_system::verification_inputs::prepare_request(text, project)?;
+                        let captured = ody_project_system::verification_inputs::prepare_request_for_attempt(
+                            text, project, options.required_non_blank("cycle-id")?,
+                            DelegatedAttempt::from_active(state)?.sequence().get(),
+                        )?;
                         Ok(selective_verification::preflight(&captured, &records[..order])?)
                     })?;
             }
@@ -258,6 +264,10 @@ fn require_empty_input(input: Vec<u8>) -> CliResult<()> {
 }
 
 fn status(args: &[String]) -> CliResult<()> {
+    status_to(args, &mut io::stdout().lock())
+}
+
+pub(crate) fn status_to(args: &[String], writer: &mut impl Write) -> CliResult<()> {
     let options = CliOptions::parse(args)?;
     options.ensure_only(&["db", "cycle-id", "repo-root", "format", "known-work-input-sha256", "read-session", "read-boundary"])?;
     let actionable = match options.value("format") {
@@ -303,26 +313,32 @@ fn status(args: &[String]) -> CliResult<()> {
                 "terminal_control":true,"status":if user_requested { "interrupted" } else { "failed" },
                 "detail":detail,"next_operation":{"kind":"terminated","new_execution_allowed":false},
                 "canonical_completion":"not_implied","external_cancellation":"unconfirmed"});
-            writeln!(io::stdout().lock(), "{output}")?;
+            writeln!(writer, "{output}")?;
             return Ok(());
         }
     }
     let executable = canonical_executable()?;
     let context = RenderContext { executable: &executable, database, repository_root };
+    // A pre-effect rejection changes the trace without advancing the canonical
+    // head. Use the same indexed read for the cache version and the advice.
+    let rejection = repository_root.and_then(|root| RejectedOperation::latest(Path::new(root), cycle_id));
     let reuse = (|| -> CliResult<Option<crate::read_reuse::Delivery>> {
         let (Some(root),Some(session),Some(boundary))=(repository_root,options.value("read-session"),options.value("read-boundary")) else {return Ok(None)};
         let head=ody_evidence_db::CanonicalEvidenceStoreFactory.open_read_only(database)?.read_head(cycle_id)?.ok_or("status has no head")?;
-        let version=format!("{:?}:{}",head,crate::read_reuse::external_version(Path::new(root),cycle_id)?);
+        let mut version=format!("{:?}:{}",head,crate::read_reuse::external_version(Path::new(root),cycle_id)?);
+        if let Some(rejected) = &rejection {
+            version.push_str(&format!(":failure-review-v1:{}:{executable}", rejected.id));
+        }
         Ok(Some(crate::read_reuse::Delivery::prepare(Path::new(root),session,boundary,
             serde_json::json!({"kind":"cycle-status","cycle":cycle_id,"actionable":actionable,"known_work_input":known_work_input,"spawn_settings_version":1}),version)?))
-    })().unwrap_or_else(|error|{eprintln!("Ody read reuse skipped: {error}");None});
+    })().unwrap_or_else(|error|{eprintln!("Skipping Ody read reuse: {error}");None});
     if let Some(cache)=&reuse {
-        match cache.replay(&mut io::stdout().lock()) {Ok(true)=>return Ok(()),Ok(false)=>{},Err(error)=>eprintln!("Ody read reuse skipped: {error}")}
+        match cache.replay(writer) {Ok(true)=>return Ok(()),Ok(false)=>{},Err(error)=>eprintln!("Skipping Ody read reuse: {error}")}
     }
     let snapshot = ody_evidence_db::CanonicalEvidenceStoreFactory.load_snapshot(database, cycle_id)?;
     if let Some(known_hash) = known_work_input {
         let mut output = Vec::new();
-        let reusable = write_snapshot_status(&snapshot, cycle_id, context, actionable, reuse.as_ref(), &mut output)?;
+        let reusable = write_snapshot_status(&snapshot, cycle_id, context, actionable, reuse.as_ref(), rejection.as_ref(), &mut output)?;
         let mut value: serde_json::Value = serde_json::from_slice(&output)?;
         let prepared = &mut value["next_operation"]["prepared_instruction"];
         if prepared.is_object() {
@@ -339,12 +355,12 @@ fn status(args: &[String]) -> CliResult<()> {
             }
         }
         let output=format!("{value}\n");
-        crate::read_reuse::deliver(reuse.as_ref().filter(|_| reusable), output.as_bytes(), &mut io::stdout().lock())?;
+        crate::read_reuse::deliver(reuse.as_ref().filter(|_| reusable), output.as_bytes(), writer)?;
         Ok(())
     } else {
         let mut output=Vec::new();
-        let reusable = write_snapshot_status(&snapshot, cycle_id, context, actionable, reuse.as_ref(), &mut output)?;
-        crate::read_reuse::deliver(reuse.as_ref().filter(|_| reusable), &output, &mut io::stdout().lock())?;
+        let reusable = write_snapshot_status(&snapshot, cycle_id, context, actionable, reuse.as_ref(), rejection.as_ref(), &mut output)?;
+        crate::read_reuse::deliver(reuse.as_ref().filter(|_| reusable), &output, writer)?;
         Ok(())
     }
 }
@@ -424,6 +440,7 @@ fn write_snapshot_status(
     context: RenderContext<'_>,
     actionable: bool,
     delivery: Option<&crate::read_reuse::Delivery>,
+    rejection: Option<&RejectedOperation>,
     writer: &mut impl Write,
 ) -> CliResult<bool> {
     let contract = NextOperationService::project_snapshot(cycle_id, snapshot)?;
@@ -436,6 +453,10 @@ fn write_snapshot_status(
     } else {
         contract
     };
+    let review = rejection
+        .filter(|rejected| rejected.is_current(snapshot, &contract))
+        .zip(context.repository_root)
+        .map(|(rejected, root)| rejected.guidance(Path::new(context.executable), Path::new(root)));
     let next_operation = if actionable {
         let mut value = crate::next_operation_renderer::actionable_value(&contract, context)?;
         if let Some(key) = delivery.and_then(|delivery| delivery.guidance_key(&value)) {
@@ -455,9 +476,19 @@ fn write_snapshot_status(
                 );
             }
         }
+        if let Some(review) = review {
+            value["failure_review"] = review;
+        }
         value.to_string()
     } else {
-        render_next_operation(&contract, context)
+        let rendered = render_next_operation(&contract, context);
+        if let Some(review) = review {
+            let mut value: serde_json::Value = serde_json::from_str(&rendered)?;
+            value["failure_review"] = review;
+            value.to_string()
+        } else {
+            rendered
+        }
     };
     writeln!(
         writer,
@@ -1166,11 +1197,7 @@ fn report_contract_version(
     }
 }
 
-fn prepare_dispatch(
-    options: &CliOptions,
-    records: &[StoredCanonicalSource],
-    read_work_input: impl FnOnce() -> CliResult<Vec<u8>>,
-) -> CliResult<PreparedDispatch> {
+fn dispatch_identity(options: &CliOptions) -> CliResult<(&str, &str)> {
     options.ensure_only(&[
         "db",
         "cycle-id",
@@ -1180,10 +1207,6 @@ fn prepare_dispatch(
         "purpose",
         "repo-root",
     ])?;
-    let database = options.required_non_blank("db")?;
-    let cycle_id = options.required_non_blank("cycle-id")?;
-    let bootstrap_root = prompt_bootstrap_root(&options, database, cycle_id)?;
-    let record_id = options.required_non_blank("record-id")?;
     let dispatch_id = options.required_non_blank("dispatch-id")?;
     let logical_agent_id = options.required_non_blank("logical-agent-id")?;
     if !is_codex_agent_name(logical_agent_id) {
@@ -1191,6 +1214,19 @@ fn prepare_dispatch(
             "--logical-agent-id must use only lowercase letters, digits, and underscores".into()
         );
     }
+    Ok((dispatch_id, logical_agent_id))
+}
+
+fn prepare_dispatch(
+    options: &CliOptions,
+    records: &[StoredCanonicalSource],
+    read_work_input: impl FnOnce() -> CliResult<Vec<u8>>,
+) -> CliResult<PreparedDispatch> {
+    let (dispatch_id, logical_agent_id) = dispatch_identity(options)?;
+    let database = options.required_non_blank("db")?;
+    let cycle_id = options.required_non_blank("cycle-id")?;
+    let bootstrap_root = prompt_bootstrap_root(options, database, cycle_id)?;
+    let record_id = options.required_non_blank("record-id")?;
     let (state, order, captured_at) = mutation_state(records, record_id)?;
     let prefix = &records[..order];
     let attempt = DelegatedAttempt::from_active(state)?;
@@ -1318,7 +1354,9 @@ fn prepare_dispatch(
     } else if attempt.stage() == CanonicalStage::Verification {
         let project = Path::new(authority.repository_root());
         crate::verification_entrypoint::diagnostics::dispatch_preparation(project, database, prefix, || {
-            let captured = ody_project_system::verification_inputs::prepare_request(&caller_stage_work_input, project)?;
+            let captured = ody_project_system::verification_inputs::prepare_request_for_attempt(
+                &caller_stage_work_input, project, cycle_id, attempt.sequence().get(),
+            )?;
             Ok(selective_verification::prepare(&captured, prefix, attempt,
                 authority.runtime_session_id(), &turn_id)?)
         })?
@@ -1462,7 +1500,7 @@ fn prepare_dispatch(
             .map(|path| path.strip_prefix(&evidence_prefix).unwrap_or(path)).collect::<Vec<_>>())?;
         let managed = selective_verification::managed::is_managed(&stage_work_input);
         let evidence_contract = if managed {
-            "MANAGED V2 evidence declarations authorize reading exact files; only the official runner writes its execution outputs. They do not authorize delegate mkdir, redirect, Add File, or product preparation outside the runner."
+            "Managed verification evidence declarations authorize reading exact files; only the official runner writes its execution outputs. They do not authorize delegate mkdir, redirect, Add File, or product preparation outside the runner."
         } else { VERIFICATION_EVIDENCE_PATH_CONTRACT };
         let preparation_contract = if managed {
             "The runner creates its declared runtime directories and captures outputs. Read the work input's prerequisite artifacts, responsible role/stage, completion evidence and host requirements before running. Product preparation must already be completed by an authorized Implementation/Correction role, or be an explicitly reviewed part of the complete registered check. Never register preparation alone as a quality PASS. If prerequisites are missing, preserve UNRUN and the concrete missing condition for root review and reporting; Stage 8 must not perform earlier-stage product work; do not manufacture a failed check to obtain correction authority."
@@ -1526,7 +1564,7 @@ fn prepare_dispatch(
             environment_sensitive controls PASS reuse, not host permissions; apply the work input host conditions and user exclusions \
             to this injection/check and its exact supplied run_argv before first start; \
             a completed or uncertain reservation is never restarted by changing host permission; \
-            definition version 2 argument_bindings are resolved by the runner from the canonical cycle/attempt, never by editing embedded argv; v3 definition_revision and coverage are fixed by the stored transition; preserve excluded requirements as UNRUN and exact subcheck limitations, never edit the generated result")
+            definition versions 2 and 3 argument_bindings are resolved by the runner from the canonical cycle/attempt, never by editing embedded argv; request v3 definition_revision and coverage are fixed by the stored transition; preserve excluded requirements as UNRUN and exact subcheck limitations, never edit the generated result")
     } else if attempt.stage() == CanonicalStage::Verification {
         let executable = crate::project_context::current_executable()?;
         let root = bootstrap_root.as_deref().or_else(|| Path::new(authority.repository_root()).parent())

@@ -88,6 +88,6 @@ pub fn view(
             "can_seal_under_current_evidence":seal.is_ok() && actor.is_ok(),
             "reason":seal.err().or_else(|| actor.err())},
         "host_permission":"unknown","fresh_input_integrity":"rechecked-at-execution",
-        "instruction":"These are current canonical conditions, not new authority. The original worker uses its original run/result command; current actor, inputs, restrictions, reservations, host permission and stop guards are checked again at execution. A sealed or returned assignment cannot resume."}),
+        "instruction":"These conditions reflect stored evidence only. The original worker uses its original run/result command. Execution rechecks actor, command paths, inputs, restrictions, reservations, host permission and stop guards. A sealed or returned assignment cannot resume."}),
     )
 }

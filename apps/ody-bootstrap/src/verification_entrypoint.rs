@@ -149,14 +149,15 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     }
     if action == "prepare" {
         let preparation = (|| -> Result<serde_json::Value> {
-            if !snapshot.state().attempt().is_some_and(|a| a.stage().number() == 8) {
-                return Err("prepare requires the current Stage 8 attempt".into());
-            }
+            let attempt = snapshot.state().attempt().filter(|a| a.stage().number() == 8)
+                .ok_or("prepare requires the current Stage 8 attempt")?;
             let raw = options.required_non_blank("input-json")?;
-            if managed::request_definition(raw)?.is_none() {
-                return Err("prepare expects a fresh v2 definition".into());
+            if !managed::is_managed(raw) {
+                return Err("prepare expects a fresh managed request (v2 before revision, v3 with the latest stored definition_revision)".into());
             }
-            let captured = verification_inputs::prepare_request(raw, project)?;
+            let captured = verification_inputs::prepare_request_for_attempt(
+                raw, project, cycle, attempt.sequence().get(),
+            )?;
             Ok(managed::review(&captured, records)?)
         })();
         let review = preparation.map_err(|error| {
@@ -292,17 +293,12 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     ody_application::services::delegated_restriction_service::active(records, &injection)?.deny_program_start()?;
     let command = execution::command(&injection, records, check_id)?;
     managed::allow_start(&injection, records, check_id)?;
-    let declared = control_boundary_service::verification_evidence_files(
-        injection.stage_work_input(),
-        cycle,
-        injection.attempt().sequence().get(),
-    )?;
-    let runtime = control_boundary_service::verification_runtime_directories(
+    let (declared, runtime) = control_boundary_service::verification_command_paths(
         injection.stage_work_input(),
         root.to_str().ok_or("invalid root")?,
         cycle,
         injection.attempt().sequence().get(),
-    );
+    )?;
     let executable = verification_inputs::command_executable(project, &command)
         .map_err(|error| format!("verification check {check_id:?}: {error}"))?;
     ody_project_system::codex_hook::workspace_scope::verification_command_resolved(
@@ -312,7 +308,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         &executable,
         &declared,
         &runtime,
-    )?;
+    ).map_err(|error| format!("verification check {check_id:?}: {error}. No reservation was made by this call. Preserve prior results and review the command under the current definition before requesting a new attempt."))?;
     // A valid project path is not permission for the Test delegate to modify product files.
     // Apply the same effect gate as direct host execution to the actual registered argv.
     let workdir = verification_inputs::project_path(project, &command.cwd)?;
@@ -394,6 +390,10 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             // Hashing stays outside the control lock. A capture is not an OS write lock.
             let captured = verification_inputs::capture_for_injection(project, &injection)?;
             managed::matches_snapshot(&injection, &captured.snapshot)?;
+            let executable = captured.executables.get(check_id).ok_or("captured executable is missing")?;
+            ody_project_system::codex_hook::workspace_scope::verification_command_resolved(
+                root, project, &command, executable, &declared, &runtime,
+            )?;
             Ok(captured)
         }, |captured| {
             let executable = captured.executables.get(check_id).ok_or("captured executable is missing")?;

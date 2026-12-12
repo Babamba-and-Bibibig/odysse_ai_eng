@@ -2,12 +2,12 @@
 
 ## Role and Usage
 
-Briefly record the purpose, changed files, behavioral changes, check results, and remaining conditions of recent actual work. Check the current state at the next start and update it when closing actual work. As product-specific changes accumulate, move details of older problems and attempts to the [history](03_case_history.md) and keep the current state concise.
+Briefly record the purpose, changed files, behavioral changes, check results and remaining conditions for recent work. Read this when starting the next task and update it at normal closeout. Keep detailed evidence for resolved problems in [Case History](03_case_history.md).
 
 ## Current State
 
-Only the documentation scaffold for the initial distribution is present. Product implementation, builds, checks, installation, deployment, and real-world observation have not yet been performed. Do not record provision of the scaffold as completed product work or verification of automatic closeout.
+This template has no product-work records yet. If an existing product is connected, distinguish its confirmed initial state from the current changes. The presence of default documents alone does not establish implementation, checks, installation or automatic closeout.
 
 ## Recording Criteria
 
-After actual work, record the date, request, changes, commands run and their results, FAIL/UNRUN, observational limitations, related Cases and history, and the designated next task. Do not mark unrun checks as PASS or extend a previous PASS to cover all new changes.
+Record the date, request, whether changes actually occurred, commands executed and their results, reasons for unexecuted work and unverified scope. When citing earlier check results, identify their original target and applicability to the current work. Link related Cases and the user-specified [next task](04_next_session_work.md) in the relevant record.

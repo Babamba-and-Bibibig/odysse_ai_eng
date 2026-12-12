@@ -4,7 +4,7 @@
 
 ## Recent work
 
-No Ody work has yet been recorded in this user environment. The distributor's past work, checks, and installation results are not inherited. Follow the [README](../README.md) for distribution scope and the known scope of platform verification.
+No Ody work has been recorded in this environment yet. The distributor's past work, checks and installation results are not inherited. See [README](../README.md) for installation and the first task.
 
 ## Recording criteria
 

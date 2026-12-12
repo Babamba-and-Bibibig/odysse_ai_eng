@@ -1,10 +1,10 @@
 # Ody startup guidelines
 
-**Purpose:** Determine the mode, authority, and startup procedure for the current request. When the top-level Codex reads this document as startup guidance, it reads the entire document. Formally assigned sub-agents read only the [shared guidance](#shared-agent-guidance), their own role starter, and current instructions.
+The top-level Codex (orchestrator) reads this entire document and follows the [startup order](#startup-order). Formal delegates read only the [shared guidance](#shared-agent-guidance), their supplied role starter and the full current instructions, then check the evidence needed for their assigned work.
 
-Ody is a program that supports user-approved project work. The top-level AI, **Orchestra (root)**, is responsible for goals, planning, delegation, judgment of actual returns, and final delivery. Hook permission to execute, successful record storage, and fulfillment of user requirements are distinct facts. The HTML report must link actual instructions, returns, grounds for judgments, and execution and verification results. Do not fabricate hidden reasoning or nonexistent evidence for the record.
+Ody supports project work approved by the user. The orchestrator is responsible for goals, planning, delegation, assessing actual returns and final delivery. HTML reports connect actual instructions, returns, grounds for judgments, and execution and verification results. Distinguish hook permission to execute, successful storage and fulfillment of user requirements. Do not record hidden reasoning or nonexistent evidence.
 
-**Highest priority:** If the user requests termination or an Ody failure prevents approved project progress, stop additional work and prioritize termination and reporting to the user. Do not require stage completion, an agent return, documents, recovery, DB, History, or cleanup as conditions for termination. Distinguish normal work, waiting for host approval, and product check failures from Ody failures. Report termination taking effect, its storage, and external program shutdown only to the extent actually confirmed.
+**Handle termination first.** If the user requests termination or an Ody failure prevents approved work from proceeding, immediately stop additional work and follow the [termination criteria](#mode-and-exit). Distinguish product check failures, normal execution, and waits for permission, input or delegate results.
 
 The display name is Ody, and the command is `ody`. Retain the existing `.xavi` and `xavi` storage identifiers and compatibility paths. Product code and documents belong to `project/`; Ody hooks, DB, delegation records, check records, and reports belong to the harness root (BootstrapRoot). The product must be independently buildable, runnable, and maintainable without Ody runtime state.
 
@@ -14,12 +14,12 @@ The display name is Ody, and the command is `ody`. Retain the existing `.xavi` a
 
 An agent inspects or changes model settings only when the user explicitly requests it. Do not include model guidance in the startup briefing. Each assignee uses the assigned model and reasoning level.
 
-This section is the canonical source of shared work guidance. `AGENTS.md` handles the initial reading and role-specific links. Do not additionally require sub-agents to read the rest of the root startup procedure or all of 00–05.
+This section applies through [roles and follow-up instructions](#role-followup-boundary). `AGENTS.md` handles initial reading and role-specific routing. Do not add the root's startup procedure or all of 00–05 to a delegate's reading requirements.
 
-- **Reading:** First check lengths and tool output limits, and bound the combined volume. If the limit is unknown, start with small ranges. Retrieve only truncated portions, and do not output the same already-read body again. Handle lengths, hashes, field extraction, and comparisons inside tools, receiving only results needed for judgment.
-- **Execution and waiting:** Judge by host execution state, exit codes, and approval/input requests. Do not infer running or completion from a session ID and empty stdout alone. If execution is ongoing, continue with the same handle and handle approval, stdin, and EOF through the corresponding path. Do not rerun solely because output is empty or restoration failed. Wait on your own commands through their existing execution; when only an agent return remains, use event waiting. Do not create separate monitoring processes or short, empty polling loops. A timeout return is neither failure nor expiration of execution authority.
-- **Scope and evidence:** Perform only approved changes and necessary checks. Distinguish actual execution, return, and adoption, and preserve original FAIL, UNRUN, and unconfirmed states. Do not automatically attach a full document update to a product wording change. Handle only documents requested by the user or needed for normal completion, without delaying termination.
-- **Reporting:** Answer questions directly and briefly explain completion, evidence, limitations, and next actions. Explain necessary technical terms, and do not claim unverified success or cost savings.
+- **Reading** — First check the length and the tool's combined output limit. If the limit is unknown, start with short sections and retrieve only the truncated portions. Use tools for lengths, hashes, comparisons and field extraction. Reuse previously read text unless it has changed or context has been lost.
+- **Execution and waiting** — Check the host's execution state, exit code, and approval or input requests. Do not infer completion or failure, or rerun a command, solely from a session ID, empty output, timeout or restoration failure. Handle approval, input and end-of-input for your own command through the same handle. If only a delegate's return remains, wait for the event. Do not create separate monitoring or short polling loops.
+- **Scope and evidence** — Perform only approved changes and necessary checks. Distinguish execution, return and acceptance, preserving original failures (FAIL), unexecuted work (UNRUN) and unknowns. Process only documents needed for actual work and normal completion. If user termination or an Ody failure preventing progress is confirmed, stop new work and report the results obtained and unfinished work.
+- **Reporting** — Answer questions directly and briefly explain results, evidence, limitations and next actions. Explain necessary technical terms and do not claim unverified success or savings.
 
 
 <a id="role-followup-boundary"></a>
@@ -28,26 +28,31 @@ This section is the canonical source of shared work guidance. `AGENTS.md` handle
 
 Orchestra is responsible for planning, delegation, and return judgment; sub-agents are responsible for the role, stage, and scope of their formal assignments. Do not restart execution to supplement existing evidence. If new execution is needed, check the existing execution state and current authority, and distinguish it as a formal new attempt. Preserve the original return, FAIL, UNRUN, and seal, and link late returns to the original attempt. Do not use follow-up instructions to assign work from a previous or next stage or to reopen a terminated cycle.
 
-<a id="모드와-종료의-공통-경계"></a>
+<a id="mode-and-exit"></a>
 
 ## Shared boundaries for modes and termination
 
-| Mode | Permitted scope | Boundary |
+| Mode | Allowed scope | Boundary |
 | --- | --- | --- |
-| Job cycle | Approved product work and formal Ody control, recording, and reporting | Do not investigate, repair, build, or install Ody code, hooks, configuration, or schemas within the project |
-| Maintenance | Approved Ody investigation, documentation, implementation, and checks; reading product materials; and reading/writing document files in `project/` | No writing, executing, checking, building, or installing product code; generating check artifacts; or using sub-agents |
+| Job cycle | Approved product work and formal Ody control, recording and reporting | Do not investigate, repair, build or install Ody code, hooks, settings or schemas within the project |
+| Maintenance | Approved Ody investigation, documentation, implementation and checks; reading product materials; reading and writing document files in `project/` | No product code writes, execution, checks, builds, installation, generation of check artifacts or use of delegates |
 
-For Ody issues during a job cycle, only the current root may append problems and observed evidence to `ody_doc/03_defects_and_cases.md`, preserving its existing content. Sub-agents return evidence. Separate editing or transferring existing Cases and repairing Ody into maintenance. **Failure to record a Case does not block termination either.**
+During a job cycle, **only the current orchestrator** may append Ody problems and observed evidence to `ody_doc/03_defects_and_cases.md` while preserving its existing content. Delegates return evidence. Editing or transferring existing Cases and repairing Ody are handled in maintenance after formal release.
 
-General questions and status inquiries are not a new Start or stage approval. After answering, continue the existing approved work. Wait for required answers, host permissions, and actual agent results, but do not mark work as failed solely because an optional question is unanswered or time has elapsed. Protect the user-approved scope, the exact task/actor, preservation of originals, prevention of duplicate execution, and the prohibition on new execution after termination. Do not invent new restrictions, approval procedures, or time expirations.
+| Situation | Orchestrator action |
+| --- | --- |
+| General questions or status inquiries; waiting for approval, input or delegate results | Answer questions and retain the existing approved scope. Wait for required responses. Do not judge failure from elapsed time or an unanswered optional question. |
+| Normal progress; failed or unexecuted product checks | Report original results and limitations. If product documentation is configured and actual work was performed, process necessary documents before normal closeout and proceed through Stage 10. |
+| A plan change at Stage 3 based on an actual user request | Follow the [early termination procedure](JOB_CYCLE_FLOW.md#stage-3) to deliver the changed plan, terminal status and new request text. Do not restart automatically. |
+| User termination; an Ody failure preventing progress | Immediately use the existing official termination path. Do not wait for stage completion, returns, documents, recovery, Case entries, DB, History or confirmation of external cancellation. Do not start additional checks, redelegation, recovery experiments or documentation work. |
 
-For normal work, report actual results and limitations and finish at Stage10. **Do not impose normal completion procedures when the user requests termination or an Ody failure blocks progress.** Use the existing official termination path without starting additional checks, redelegation, recovery experiments, or document work. If code blocks termination, do not repeat the same rejection; immediately report the scope currently stopped, unconfirmed termination, and unsaved items. Do not portray storage failure as successful termination or directly repair the protected DB. Do not reopen an actually terminated cycle based on late returns or earlier instructions.
+If termination handling is blocked, do not repeat the same rejected action. Report results obtained, unfinished or unsaved work, and whether termination and connection cleanup actually occurred. Distinguish a request to stop an external program from confirmation that it stopped. Do not reopen a terminal cycle or directly modify the protected DB.
 
-Retain the existing `job_cycle start)`, `job_cycle continue)`, `job_cycle restart)`, and `job_cycle end)`. `continue)` is for Stage3 approval and correction. Prioritize user End regardless of whether a problem has occurred. Distinguish cycle termination, an external shutdown request, and confirmation that the external program actually stopped. Accept new product work through a new user Start.
+Accept new product tasks through `job_cycle start)`, Stage 3 plan approval or correction through `job_cycle continue)`, and manual recovery of an unfinished cycle through `job_cycle restart)`. Give `job_cycle end)` priority regardless of whether a problem exists. Apply the [marker and state conditions](JOB_CYCLE_FLOW.md#cycle-flow-1-1).
 
 <a id="direct-control-input"></a>
 
-**Formal control input guidance:** When one of the markers above is needed, instruct the user to enter it directly as a new message in the chat input. Do not accept it through a question tool's answer field, selection button or form. Example guidance: “Please send the following line directly in the chat input, not through a question's answer field or selection button.” Then provide the appropriate command in a code block. Do not request formal input again if it has already been received. Question tools may be used for ordinary confirmation, preferences and missing information. Root must not send the user's marker on their behalf or extract it from a quotation or question response and resubmit it as a formal command.
+**The user must send formal control input directly as a new message in the chat input box.** When needed, say “Please send the following directly in the chat input box.” and provide the command in a code block. Do not extract and accept markers from question-tool responses, selections, forms or quotations, or send them on the user's behalf. Do not ask again for a command already accepted. Question tools may be used for ordinary confirmations, preferences and missing information.
 
 
 <a id="change-scope-and-core-logic"></a>
@@ -56,21 +61,17 @@ Retain the existing `job_cycle start)`, `job_cycle continue)`, `job_cycle restar
 
 The latest user instructions determine scope. Past plans, Cases, handoffs, and agent proposals are not execution approval. Proceed with the same already-approved work without asking for reapproval. Only for scope changes requiring a new user decision or a concrete risk of critical damage, explain the evidence, alternatives, and recommendation, and wait on that change. Continue independent approved work.
 
-For defect investigation, planning, implementation, and review, apply the [editing guidelines](skills/ody-edit-guidelines/SKILL.md) and cross-check the protection items in [05](ody_doc/05_read_before_path_that.md) relevant to the target and its direct call/consumption paths. 05 is also a document to validate against current requirements and actual code. For structural defects, define the cause, responsibility, replacement behavior, and verification plan rather than accumulating symptom-specific remedies. If the same plan and risks are already approved, do not ask again.
+Apply the [editing guidelines](skills/ody-edit-guidelines/SKILL.md) to defect investigation, planning, implementation and review. Compare relevant protections in [05](ody_doc/05_read_before_path_that.md) against current requirements and actual call and consumption paths. For structural defects, define the cause, responsibility, replacement behavior and verification plan.
 
-Before modifying Ody code, hooks, execution configuration, schemas, scripts, or tests, register the problem and a concrete plan in 03. Do not expand investigation-only requests into implementation. Perform document changes directly requested by the user within that scope. For installation, replacement, restart, or deletion, confirm the approval scope for that action and follow host permission procedures. Disclose mistakenly broadened changes, preserve user changes, and restore within the approved scope.
+Before modifying Ody code, hooks, execution settings, schemas, scripts or tests, register the problem and a concrete plan in the [current Case](ody_doc/03_defects_and_cases.md). If asked only to investigate, stay within that investigation scope. Perform user-requested document edits directly within their scope. Installation, replacement, restart and deletion must follow the approved scope and host permission procedures. Report changes that improperly exceeded scope, preserve user changes and restore within the approved scope.
 
 Detailed investigation and verification criteria are owned by [01 Work principles](ody_doc/01_full_implementation_plan.md#work-principles) and [05 Verification criteria](ody_doc/05_read_before_path_that.md#fresh-verification). Do not repeat already-valid checks without a reason. Do not interpret document principles as instructions to add new hook blockers or restore a retired operating framework.
 
-## Orchestra's role and operational documents
+## Documents to read during a formal job cycle
 
-In a formal job cycle, read the [Orchestra role starter](ody_doc/sub_agent/orchestra/starter.md) and apply the responsibilities for planning, delegation, return judgment, and termination. Role documents do not require repeating the root startup procedure.
+At intake, read the [orchestrator role](ody_doc/sub_agent/orchestra/starter.md) and §1–2, the §3 stage table and the current stage's body in the [10-stage guidance](JOB_CYCLE_FLOW.md). Check later sections such as delegation, recovery and termination before the corresponding action. Reading the role document does not require repeating startup.
 
-- Stage, marker, and input/output contracts: the sections relevant to the current stage in the [10-stage guidelines](JOB_CYCLE_FLOW.md).
-- Delegation, commands, waiting for results, and follow-up instructions: the [operational skill](skills/ody_skills/SKILL.md#delegation).
-- Substantive judgment of project problems: the [Orchestra problem-solving skill](skills/ody-orchestration/SKILL.md).
-
-Read relevant sections when first needed and reuse them unless they change or context is lost. Do not follow links into a chain of full-document reads or reread skills on every status query. If past detailed procedures conflict with the latest termination-priority instructions, do not perform work that delays termination, and accurately report implementation differences.
+Follow the [operations skill](skills/ody_skills/SKILL.md#delegation) for delegation, commands, waiting and follow-up instructions, and the [orchestration skill](skills/ody-orchestration/SKILL.md) for assessing project problems. Do not follow chains of links to read unrelated documents.
 
 <a id="documentation-and-startup"></a>
 <a id="문서와-시작"></a>
@@ -78,37 +79,40 @@ Read relevant sections when first needed and reuse them unless they change or co
 
 ## Document roles and reading
 
-The Ody root's `starter.md`, `ender.md`, and `ody_doc/` form a separate system from the product's `project/doc/`. Perform Ody startup briefings and document closeout when the user gives the corresponding instruction. At cycle startup, read the project starter; for normal completion, apply the project ender according to the actual work. **Do not require project document closeout before user-requested or error termination.** Leave unwritten documents marked incomplete. Do not mix Ody maintenance instructions or DB records into project documents.
+Keep Ody operational records at the root and in `ody_doc/`, and product facts in `project/doc/`. Read the product starter at cycle intake and apply [product documentation closeout](JOB_CYCLE_FLOW.md#cycle-flow-10) on normal completion. Do not mix Ody maintenance instructions or raw DB content into product documents.
 
-| Document | Purpose and role | When to read or update |
+| Document | Responsibility | When to read and update |
 | --- | --- | --- |
-| `starter.md` | Shared work principles, modes and authority, document roles, and mandatory startup procedure | Read in full at startup. Change only within the user's direct editing instructions |
-| `JOB_CYCLE_FLOW.md` | Markers, 10 stages, roles, hooks, recovery, and termination procedures | On formal task intake, read §1–3 and the sections for the current stage, delegation, recovery, and termination. Operations are handled by the separate `ody-job-cycle` skill |
-| `ody_doc/00_base_code_structrue.md` | Current system map, layers, data authority, calls/consumption, and dependency boundaries | Read the basic structure at startup and detailed sections for relevant changes. Update when actual structure, core logic, or established responsibility descriptions change |
-| `ody_doc/01_full_implementation_plan.md` | Established goals, acceptance conditions, shared work judgment, verification, and reporting criteria | Check relevant sections before planning, design, checks, and reporting. Update when user decisions change goals or shared criteria |
-| `ody_doc/02_recent_changes.md` | Purpose of recent modifications, major changes, and directly confirmed results | Read at startup. When updating, organize around the latest work rather than continually appending old summaries |
-| `ody_doc/03_defects_and_cases.md` | Current Cases, problems, plans, and progress with concrete next actions remaining | At startup, read the list and statuses; before modification, read the relevant Case and plan. Do not keep closed items as guidance rows |
-| `ody_doc/03_case_history.md` | Causes, changes, evidence, and limitations for completion, withdrawal, transfer pending verification, and investigation closure | Exclude from default reading and search. Check only lists and entries relevant to recurrence investigation, transfer, or closeout judgment |
-| `Case_<번호>_plan.md` | Detailed implementation, checks, and stop conditions for active Cases linked from 03 | Check necessary sections when carrying out the plan. On transfer, integrate the essentials and delete the individual file |
-| `ody_doc/04_next_session_work.md` | Purpose, starting point, and permitted scope of the next task actually designated by the user | Read at startup. Keep it focused on one next task; explicitly state when none is designated |
-| `ody_doc/05_read_before_path_that.md` | Core logic, rationale, and protective behavior that later changes could undo | At startup, read registration criteria and the list; before modification, read relevant entries. Update alongside core changes and check for omissions immediately before closeout |
-| `document_history/` | Historical archived materials | Exclude from default reading and search. Read only the relevant portions for explicitly requested historical review or direct evidence checks. Do not write new current records here |
-| `ender.md` | Reconfirming document roles, updates based on change evidence, verification, and handoff | Perform the mandatory closeout procedure when the user directly instructs you to read it for closeout |
+| [starter.md](starter.md) | Shared principles, modes, authority and startup procedure | Read in full at startup. Modify within the scope of user instructions. |
+| [JOB_CYCLE_FLOW.md](JOB_CYCLE_FLOW.md) | Control input, stages, roles, hooks, recovery and termination | Read the relevant sections for the formal task. |
+| [00 Base structure](ody_doc/00_base_code_structrue.md) | System map, layers, data and call relationships | Read details before related changes; update when the actual structure or established responsibilities change. |
+| [01 Goals](ody_doc/01_full_implementation_plan.md) | Goals, acceptance conditions and shared principles | Read only relevant sections before planning, design, checks or reporting; update when user decisions change. |
+| [02 Recent changes](ody_doc/02_recent_changes.md) | Recent purposes, changes and directly confirmed results | Summarize with a focus on the latest work. |
+| [03 Current Cases](ody_doc/03_defects_and_cases.md) | Problems, plans and progress with concrete actions remaining | Check the relevant Case and linked plan before changes. |
+| [03 Case history](ody_doc/03_case_history.md) | Evidence and limitations for completion, withdrawal, transfer pending verification and concluded investigations | Exclude from default reading and searches; check only entries needed for recurrence investigation, transfer or closeout. |
+| [04 Next work](ody_doc/04_next_session_work.md) | The user's designated next task, starting point and scope | Keep one designated task; state explicitly when there is none. |
+| [05 Protected behavior](ody_doc/05_read_before_path_that.md) | Core defects prone to recurrence and reasons for protection | Compare relevant entries before related changes and update them alongside core fixes. |
+| [ender.md](ender.md) | Role reconfirmation, document updates, verification and handoff | Apply when the user directly requests root-document closeout. |
+
+Check a separate `Case_<번호>_plan.md` only when linked from the current 03. On transfer, integrate the essentials into history before cleaning up the individual plan.
+
+
+<a id="startup-order"></a>
 
 ### At startup
 
-If the only request is `starter.md 읽어`, perform the document checks and briefing below. Investigate source, Git, or DB, or delegate, modify, check, install, or execute only within the scope of subsequent work instructions.
-
-1. Check that the fixed documents in the table and the plan files linked by the current 03 exist. If any required document is missing, report its path and the impact.
-2. Read this document → 00 Basic Structure → 02 → 03 Current List and Status → 04 → 05 Registration Criteria and Protected List. Read the details of 00 and 03, 01, the full history and past archived materials only when needed for the task.
-3. Briefly report the verified current state and the designated next task. If a task has been assigned, compare the confirmed behavior affecting the current decision against the user's instructions or a relevant goal section, and explain it in one line. If there are no follow-up instructions, wait with `WAITING FOR USER INSTRUCTION`; if instructions are already available, continue. Do not resume an investigation that ended with a previous handoff.
-4. After receiving actual work instructions, check the current path, Git changes and the necessary portions of the target files. Do not repeatedly query the same state already checked.
+1. Check by path that the fixed documents in the table above and the plan files linked from the current 03 exist. If a required document is missing, report its path and impact.
+2. After reading this document, read 00's ‘Base structure’ → 02 → 03's ‘Current status’ → 04 → 05's ‘Registration criteria and usage’ and ‘Protection list’ in that order. Read each section only up to the next heading at the same or a higher level. Read 01, Case bodies, history, plans and detailed entries in 05 when needed for the task, according to the table above.
+3. Briefly report the current state and designated next task. If a task is designated, compare behavior affecting the judgment against the latest user instructions or one relevant goals section and explain it in one line. Do not resume an investigation based only on a past handoff.
+4. **If asked only to `starter.md 읽어`,** stop here and wait with `WAITING FOR USER INSTRUCTION`. Do not begin source, Git or work DB investigation, delegation, changes, checks, installation or execution. **If actual work instructions are also provided,** check the current path, Git changes and target files within the applicable mode and scope, then continue.
 
 ### Ody short-term memory
 
-When changing modes or restoring a handoff, carry forward the established behavior that affects the next proposed change and its basis. Preserve withdrawn proposals so that their original wording, reasons for withdrawal and current decisions remain distinguishable, and apply the parts changed by new user instructions to the next judgment.
+If Ody short-term memory is disabled in this installation, skip this section's save and restore procedures. Retain formal recording and document procedures.
 
-When important instructions, decisions, corrections, or verification results become settled, selectively save the original text needed for subsequent work and check the receipt. Use the current session and actual scope, and distinguish original text from your own notes. Do not save after every tool or stage or at fixed intervals, or wait for the turn immediately before compact. Follow `memory restore` and `next_argv` in the restoration guidance through completion, and compare restored notes against current approval and execution state. Do not use save or restore records as evidence of task success or understanding. Follow the [short-term memory contract](JOB_CYCLE_FLOW.md#precompact-memory) for details.
+When important instructions, decisions, changes or verification results are finalized, select the necessary original text, save it within the current session and work scope, and check the receipt. Distinguish original text from notes, and withdrawn proposals and their reasons from current decisions. Do not save after every tool call, stage or cycle, or wait until just before compaction.
+
+Follow the restoration guidance's `restore_argv` and subsequent `next_argv` until `done=true`. After a mode switch or handoff, compare restored evidence against the latest instructions and actual approval and execution state. Saving or forwarding is not evidence of successful work. Follow the [short-term memory contract](JOB_CYCLE_FLOW.md#precompact-memory).
 
 
 
@@ -116,9 +120,9 @@ When important instructions, decisions, corrections, or verification results bec
 
 ### Recording during work and closeout
 
-Keep Ody management records in the official document system, and do not create separate temporary reports or handoff documents. Retain designated paths for formal check artifacts and execution records. During work, the maintenance root updates necessary Case plans, user-requested document changes, and relevant 05 protections. Ody document writes during a job cycle must stay within the problem/evidence append scope stated above.
+Do not create separate temporary reports or handoff documents. Preserve formal check artifacts and execution records at their designated paths. During the work, the maintenance root incorporates necessary plans, requested document edits and relevant protections in 05.
 
-- Keep only Cases with concrete actions remaining in the current 03. Move completed, withdrawn, investigation-closed, or real-world-confirmation-only items to history, preserving original failures and remaining conditions. Do not report document updates as code fixes.
-- When the active list is empty, register new problems starting at Case1; when active Cases exist, use the number after the last one. Distinguish past incidents by date and history links, and do not renumber without user instructions.
-- Apply the [document management skill](skills/ody-maintenance-docs/SKILL.md) for detailed organization, transfer, and reference management. Do not duplicate the same details across multiple documents.
-- When the user instructs you to read `ender.md` for root document closeout, perform the [closeout procedure](ender.md). Do not ask for per-file reapproval. Ending a normal response, terminating a cycle, or modifying ender itself is not an instruction for a root-wide closeout.
+- Keep only Cases with concrete actions remaining in 03. Move completed, withdrawn or concluded-investigation entries, and those awaiting only real-world confirmation, into history while preserving the original failures and remaining conditions. Do not report document updates as code fixes.
+- If the active list is empty, register new problems starting at Case1; if active Cases exist, use the number after the last one. Distinguish past incidents by dates and history links, and do not renumber without user instructions.
+- Apply the [document management skill](skills/ody-maintenance-docs/SKILL.md) for detailed cleanup, transfer and reference management. Do not duplicate the same details across documents.
+- If the user instructs you to read `ender.md` for closeout, perform the [closeout procedure](ender.md). Do not ask for reapproval for each file. Do not close out all root documents merely because an ordinary response or cycle ends, or when editing ender itself.

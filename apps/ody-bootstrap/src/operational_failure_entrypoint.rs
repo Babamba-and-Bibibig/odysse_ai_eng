@@ -28,6 +28,12 @@ use serde_json::json;
 use std::{error::Error, path::Path};
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
+mod rejected_operation;
+pub(crate) use rejected_operation::{RejectedOperation, read_argv};
+
+// Keep the displayed text with the registered failure-review messages.
+const REJECTED_OPERATION_GUIDANCE: &str = "Review the original rejection before using this operation. Correct an identified input error. For a blocking Ody fault use query_argv as the current root. Preserve earlier effects and existing waits. Do not repeat the unchanged call.";
+
 
 /// Read-only explanation of the same review and pending-boundary validators used by Stop.
 /// The supplied operation has already been constrained by current external admissions.
@@ -49,6 +55,8 @@ fn review_context(
             Ok(observation) => json!({"event_id":raw.event_id,
                 "validation_error":observation.validate(rows).err(),
                 "matches_current_state":observation.state_sha256 == CycleStateFingerprint::of(snapshot.state()).digest().to_string(),
+                "matches_current_root":latest_root(rows).is_some_and(|row| EvidenceRef::of(row) == observation.root),
+                "matches_current_head":rows.last().is_some_and(|row| EvidenceRef::of(row) == observation.head),
                 "original_root":observation.root,"original_head":observation.head}),
             Err(error) => json!({"event_id":raw.event_id,"validation_error":error.to_string()}),
         }
@@ -63,22 +71,32 @@ fn review_context(
 pub(crate) fn is_command(args: &[String]) -> bool {
     args.get(1).is_some_and(|s| s == "cycle") && args.get(2).is_some_and(|s| s == "failure-review")
 }
-pub(crate) fn matches_scope(
+pub(crate) fn validate_scope(
     args: &[String],
     root: &Path,
     root_id: Option<&str>,
     is_root: bool,
-) -> bool {
-    let Ok(options) = CliOptions::parse(&args[3..]) else { return false };
-    is_root
-        && options.ensure_only(&["repo-root", "root-record-id", "input-json"]).is_ok()
-        && options.value("repo-root").and_then(|p| std::fs::canonicalize(p).ok()).as_deref()
-            == Some(root)
-        && if options.value("input-json").is_some() {
-            root_id.is_some() && options.value("root-record-id") == root_id
-        } else {
-            options.value("root-record-id").is_none()
+) -> Result<()> {
+    if !is_root {
+        return Err("failure review requires the current formal root turn".into());
+    }
+    let options = CliOptions::parse(args.get(3..).ok_or("missing failure-review arguments")?)
+        .map_err(|_| "use separate, non-duplicate --option value pairs for failure-review")?;
+    options.ensure_only(&["repo-root", "root-record-id", "input-json"])?;
+    let supplied = options.required_non_blank("repo-root")?;
+    if std::fs::canonicalize(supplied).ok().as_deref() != Some(root) {
+        return Err("--repo-root must resolve to the current BootstrapRoot".into());
+    }
+    if options.value("input-json").is_some() {
+        let expected = root_id.ok_or("no current root record for failure review")?;
+        if options.required_non_blank("root-record-id")? != expected {
+            return Err("--root-record-id differs from the current root. Read the current record_argv_prefix.".into());
         }
+        options.required_non_blank("input-json")?;
+    } else if options.value("root-record-id").is_some() {
+        return Err("omit --root-record-id when reading. It is paired with --input-json for submission.".into());
+    }
+    Ok(())
 }
 fn now() -> String {
     std::time::SystemTime::now()
@@ -222,16 +240,79 @@ pub(crate) fn diagnostic(
     let terminal = match terminate_required_failure(root, cycle, &point, &effect, event, error) {
         Ok(Some(notice)) => Some(notice),
         Ok(None) => None,
-        Err(failure) => Some(format!("Current control path stopped. Shared termination record unconfirmed: {failure}. Termination enforcement in other processes and after restart is unconfirmed.")),
+        Err(failure) => Some(format!(
+            "Current control path stopped. Shared termination record unconfirmed: {failure}. Termination enforcement in other processes and after restart is unconfirmed."
+        )),
     };
+    record_diagnostic(root, database, cycle, point, operation, event, error, effect, terminal)
+}
+
+/// Execution has already begun. An indeterminate result alone does not
+/// establish a fatal adapter failure or allow a corrected execution.
+pub(crate) fn indeterminate_execution(
+    root: &Path,
+    database: &Path,
+    cycle: &str,
+    operation: &str,
+    event: &str,
+    error: &str,
+) -> String {
+    record_diagnostic(
+        root,
+        database,
+        cycle,
+        FailurePoint::ProtectedOperation,
+        operation,
+        event,
+        error,
+        FailureEffect::Unknown,
+        None,
+    )
+}
+
+fn record_diagnostic(
+    root: &Path,
+    database: &Path,
+    cycle: &str,
+    point: FailurePoint,
+    operation: &str,
+    event: &str,
+    error: &str,
+    effect: FailureEffect,
+    terminal: Option<String>,
+) -> String {
     let snapshot = CanonicalEvidenceStoreFactory.load_snapshot(database, cycle);
+    let active_guidance = if terminal.is_none()
+        && effect == FailureEffect::NotStarted
+        && point == FailurePoint::ProtectedOperation
+        && snapshot.as_ref().is_ok_and(|s| s.state().attempt().is_some())
+    {
+        // A user End may have won the race with report preparation. Its
+        // independent receipt takes priority over an active canonical tip.
+        match crate::project_report_entrypoint::terminal_control(root, cycle) {
+            Ok(Some((_, detail))) => Some(detail),
+            Err(_) => Some("Termination state is unconfirmed. Preserve the original result and do not start new execution.".into()),
+            Ok(None) => {
+                let mut notice = "This request did not start. Check the original error and existing execution results. Correct only input errors and do not repeat the same failed request.".to_owned();
+                if let Ok(exe) = crate::project_context::current_executable() {
+                    let argv = read_argv(&exe, root);
+                    notice.push_str(&format!(" If an Ody fault prevents progress, the current root can read the review with argv={argv}. Reading does not terminate execution."));
+                }
+                Some(notice)
+            }
+        }
+    } else if terminal.is_none() && effect == FailureEffect::Unknown {
+        Some("Execution effects are unconfirmed. Preserve the original execution evidence and unfinished work, and do not rerun. Check currently permitted recovery and actual results.".into())
+    } else {
+        None
+    };
     let guidance = match &snapshot {
         Ok(snapshot) if snapshot.state().attempt().is_some() =>
-            "Report obtained results and unfinished work. After termination, do not start repeated queries, checks, delegation, recovery or document work.",
+            active_guidance.as_deref().unwrap_or("Report the results obtained and unfinished work. After termination, do not start repeated queries, checks, delegation, recovery or document work."),
         Ok(_) =>
-            "Do not recreate a termination already saved. Report the last actual result, unfinished History work and release status now, and hand off to authorized maintenance. Do not repeat failure-review for the terminated job cycle.",
+            "Do not recreate an already stored termination. Report the last actual result, unfinished History and release status now, then hand off to authorized maintenance. Do not repeat failure-review for a terminated job cycle.",
         Err(_) =>
-            "Canonical records cannot be read. Report the last confirmed evidence, uncertain effects and unfinished work now, and preserve the error-handling result at the current boundary. Do not repeat the same failed query or execution; hand off to authorized maintenance.",
+            "The formal records cannot be read. Report the last confirmed evidence, unconfirmed effects and unfinished work now, and preserve the error-handling result at the current boundary. Do not repeat the same failed query or execution; hand off to authorized maintenance.",
     };
     let recorded = match snapshot {
         Ok(snapshot) if snapshot.state().attempt().is_some() => {
@@ -249,15 +330,23 @@ pub(crate) fn diagnostic(
     };
     let recording = match recorded {
         Ok((id, _)) => format!(
-            "Original error: {error}\nOperational failure observation saved: {id}. This does not establish successful canonical termination, History processing or release. {guidance}"
+            "Original error: {error}\nOperational failure observation saved: {id}. This does not mean formal termination, History or release succeeded. {guidance}"
         ),
         Err(record_error) => format!(
-            "Original error: {error}\nOperational failure observation also unsaved/unconfirmed: {record_error}. Preserve the last confirmed evidence and original execution effects; do not claim successful canonical termination or association release."
+            "Original error: {error}\nOperational failure observation also unsaved/unconfirmed: {record_error}. Preserve the last confirmed evidence and original execution effects; do not claim successful formal termination or association release."
         ),
     };
-    match terminal { Some(notice) => format!("{notice}\n{recording}"), None => recording }
+    match terminal {
+        Some(notice) => format!("{notice}\n{recording}"),
+        None => recording,
+    }
 }
 pub(crate) fn run(args: &[String]) -> Result<()> {
+    println!("{}", review(args)?);
+    Ok(())
+}
+
+pub(crate) fn review(args: &[String]) -> Result<serde_json::Value> {
     let options = CliOptions::parse(args)?;
     options.ensure_only(&["repo-root", "root-record-id", "input-json"])?;
     let roots = crate::project_context::resolve_installed_project_roots(
@@ -270,8 +359,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     }
     let cycle = status.active_cycle_id().ok_or("failure review has no active cycle")?;
     let admissions = BashAdmissionStore::new(root, cycle)?;
-    let _lock =
-        options.value("input-json").map(|_| admissions.try_cycle_control_lock()).transpose()?;
+    let _lock = options.value("input-json").map(|_| admissions.try_cycle_control_lock()).transpose()?;
     let database = root.join(".xavi/cycles").join(cycle).join("canonical.sqlite3");
     let snapshot = CanonicalEvidenceStoreFactory.load_snapshot(&database, cycle)?;
     let authority = ControlBoundaryService::recovery_authority_from_snapshot(snapshot.records())?;
@@ -296,36 +384,43 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             &now(),
         )?;
         let terminal=terminate_required_failure(root,cycle,&FailurePoint::StopInspection,
-            &FailureEffect::Unknown,&id,"current root confirmed Ody progress impossible")?;
-        println!("{}",json!({"review_id":id,"cycle_result":"terminated",
-            "terminal_control":terminal,"next":"Report original results and unfinished work; no new execution"}));
+            &FailureEffect::Unknown,&id,"current root confirmed Ody progress impossible")
+            .map_err(|error| format!("Failure review {id} was recorded. Shared termination and cleanup are unconfirmed: {error}. Preserve the result and do not repeat the submission."))?;
+        let notice = terminal.ok_or_else(|| format!(
+            "Failure review {id} was recorded. The active association changed. Shared termination and cleanup are unconfirmed. Preserve the result and do not repeat the submission."))?;
+        Ok(json!({"review_id":id,"cycle_result":"terminated",
+            "terminal_control":notice,"next":"Report original results and unfinished work; no new execution"}))
     } else {
         if options.value("root-record-id").is_some() {
             return Err("root-record-id requires an input review".into());
         }
         let raw = reader.latest_cycle_kind(cycle, failure::OBSERVATION_KIND, None)?;
-        let contract = ody_application::services::next_operation_service::NextOperationService::project_snapshot(cycle, &snapshot)?;
-        let contract = crate::codex_hook_entrypoint::constrain_next_operation(contract, root, &database)?;
+        let contract =
+            ody_application::services::next_operation_service::NextOperationService::project_snapshot(
+                cycle, &snapshot,
+            )?;
+        let contract =
+            crate::codex_hook_entrypoint::constrain_next_operation(contract, root, &database)?;
         let executable = crate::project_context::current_executable()?;
         let next_operation = serde_json::from_str(&crate::next_operation_renderer::render_actionable(
-            &contract, crate::next_operation_renderer::RenderContext {
+            &contract,
+            crate::next_operation_renderer::RenderContext {
                 executable: executable.to_str().ok_or("executable path is not UTF-8")?,
                 database: database.to_str().ok_or("database path is not UTF-8")?,
                 repository_root: root.to_str(),
-            })?)?;
+            },
+        )?)?;
         let context = review_context(&snapshot, raw.as_ref(), next_operation)?;
-        println!(
-            "{}",
+        Ok(
             json!({"cycle_id":cycle,"root_record_id":latest_root(snapshot.records()).map(|r| r.source().record_id()),
             "observation":raw.map(|r| json!({"event_id":r.event_id,"body":r.body})),
             "context":context,
             "request_fields":["observation_id","classification=ody_progress_impossible","reason","unfinished"],
             "record_argv_prefix":[crate::project_context::current_executable()?,"cycle","failure-review","--repo-root",root,
                 "--root-record-id",latest_root(snapshot.records()).ok_or("root absent")?.source().record_id()],
-            "guidance":"Classify actual failed Ody functionality and impossible next action; normal waiting, rejected input and project FAIL are not Ody failure. Record the case and preserve unfinished work before actual Stop."})
-        );
+            "guidance":"Review the actual observation, current root, state and available correction. Normal waits, rejected input and project FAIL do not prove Ody failure. Only when progress is impossible, append --input-json and one JSON object with the listed fields to record_argv_prefix. Submission ends execution immediately. Report unfinished work and distinguish cleanup, History and external effects."}),
+        )
     }
-    Ok(())
 }
 
 /// Required hook routing failure publishes terminal control before optional diagnostics.

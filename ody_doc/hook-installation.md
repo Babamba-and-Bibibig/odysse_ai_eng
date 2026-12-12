@@ -242,7 +242,9 @@ In a development environment operating source distributions in both languages, f
 
 Run `./ody update` from the root of the distribution you use to update the program while preserving existing documents and `project/`. To also obtain Ody documents such as the new README, run `./ody update -ody_doc`. This option also replaces the root instructions and bundled skill documents. Files are backed up to `.xavi/updates/<id>/before/` before they are changed.
 
-If an older updater does not recognize the new option, you can run the official tool once with the following command. First confirm that `git remote get-url origin` points to the official remote for the current language edition (`Babamba-and-Bibibig/odysse_ai_kor` for Korean, `Babamba-and-Bibibig/odysse_ai_eng` for English). Keep the existing SSH/HTTPS URL and authentication method.
+Cloning with `umask 077` may give regular files permissions of 0600 and executables permissions of 0700. The updater preserves clone permissions applied consistently across the source. If only one file's permissions or executable attribute differs, or its contents have changed, review the changes first.
+
+If an older version treats these clone permissions as local changes or does not recognize a new option, you can run the official tool once with the following commands after a fixed version is published. First, verify that `git remote get-url origin` points to the official remote for your current language edition (`Babamba-and-Bibibig/odysse_ai_kor` for Korean or `Babamba-and-Bibibig/odysse_ai_eng` for English). Keep the existing SSH/HTTPS URL and authentication method. Append `-ody_doc` to the final execution command only if you also intend to reset the documentation.
 
 ```sh
 (
@@ -251,7 +253,7 @@ If an older updater does not recognize the new option, you can run the official 
   ody_updater=$(mktemp ./.ody-update.XXXXXX)
   trap 'rm -f -- "$ody_updater"' EXIT
   git show FETCH_HEAD:ody > "$ody_updater"
-  python3 "$ody_updater" update -ody_doc
+  python3 "$ody_updater" update
 )
 ```
 

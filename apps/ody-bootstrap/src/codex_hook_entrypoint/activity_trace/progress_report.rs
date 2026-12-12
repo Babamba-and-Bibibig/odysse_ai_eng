@@ -155,7 +155,7 @@ impl ActivityTrace {
             }
         }
         let stage = super::super::stage_notice::state_label(snapshot.state());
-        let context = format!("First blockage report: currently {stage}. Based on the original denial reason and the last actual result, briefly explain the current work, blockage, whose input is needed and its delivery route, and the next action to the user now. Do not wait for a confirmed cause or a periodic report. This guidance is not evidence that the user was actually informed. Correct immediately using the supplied correction values or wait for the original result, and route normal FAIL/UNRUN outcomes to reporting. Route only genuine Ody failures that cannot be resolved under current authority through the existing failure-review and an actual Stop. Re-querying the same facts, adding new checks, or delegating again does not resolve the blockage.");
+        let context = format!("First blockage report: currently {stage}. Briefly explain the current work, blocker, who needs to provide input, the delivery route and next action to the user now, based on the original rejection reason and last actual result. Do not wait for a confirmed cause or periodic report. This guidance is not evidence that you actually reported to the user. Correct immediately using the supplied correction values or await the original result, and route normal FAIL/UNRUN to reporting. If an Ody fault prevents progress, the current root should use the supplied failure-review query arguments. Upon submitting a valid termination judgment, stop execution immediately and report the result. Do not repeat queries, checks or delegation to confirm the same facts.");
         Ok(Some(ProgressReport { accompanying: Vec::new(), stage_notice: None, _guard: guard, path: self.path.clone(),
             receipt: RawEvidenceInput { event_id, cycle_id:self.cycle.clone(),
                 user_turn_id:input.runtime_turn_id().map(str::to_owned), kind:kind.into(),
@@ -267,19 +267,20 @@ impl ActivityTrace {
         let transition = labels.join(" → ");
         let mut decisions = snapshot.report_decisions_after(delivered_order);
         let count = decisions.len();
-        let decision = decisions.next_back().and_then(|row| {
+        let recent = decisions.next_back();
+        let decision = recent.and_then(|row| {
             use ody_domain::canonical_evidence::{PersistedCycleAction, PersistedControlKind};
             let reason = match row.action()? {
                 PersistedCycleAction::Judgment(action) => action.rationale(),
                 PersistedCycleAction::WaitResume(action) => match action.reason() {
-                    ody_domain::canonical_cycle::WaitReason::UserClarification => "Work resumed with the user's answer",
-                    _ => "The user's decision was confirmed and the wait was released.",
+                    ody_domain::canonical_cycle::WaitReason::UserClarification => "Work resumed following the user response",
+                    _ => "Confirmed the user decision and released the wait.",
                 },
                 PersistedCycleAction::Control(action) => match action.kind() {
-                    PersistedControlKind::VerificationInputReview => "The scope and handling of the new verification inputs were reviewed.",
-                    PersistedControlKind::PermissionDecision => "The decision on the permission-change request was recorded.",
-                    PersistedControlKind::DelegatedRestriction => "The worker's execution scope was restricted in accordance with the user's withdrawal.",
-                    PersistedControlKind::OperationalFailureReview => "Failure evidence was reviewed to determine whether work could continue.",
+                    PersistedControlKind::VerificationInputReview => "Reviewed the scope and handling of new verification inputs.",
+                    PersistedControlKind::PermissionDecision => "Recorded the decision on the permission change request.",
+                    PersistedControlKind::DelegatedRestriction => "Restricted the worker execution scope following the user withdrawal.",
+                    PersistedControlKind::OperationalFailureReview => "Reviewed fault evidence to determine whether work can continue.",
                     _ => return None,
                 },
                 _ => return None,
@@ -287,12 +288,13 @@ impl ActivityTrace {
             let reason: String = reason.chars().filter_map(|c| {
                 if c.is_whitespace() { Some(' ') } else if c.is_control() { None } else { Some(c) }
             }).take(200).collect();
-            Some(format!("{count} judgments · latest rationale: {reason}"))
+            Some(format!("Decisions: {count} · Latest rationale: {reason}"))
         });
         let heading = if labels.len() > 1 { "Stage end → start" }
             else if decision.is_some() { "Judgment during stage" } else { "Stage start" };
         let fact = decision.unwrap_or_else(|| "Stage entry was confirmed in the formal work record.".into());
-        let notice = format!("{heading} · {transition}\n{fact}\nNext action: {}", stage_action(stage));
+        let action = stage_action(snapshot.state(), recent);
+        let notice = format!("{heading} · {transition}\n{fact}\nNext action: {action}");
         let context = format!("Stage transition report: {notice}");
         Ok(Some(ProgressReport {
             stage_notice: Some(notice),
@@ -464,18 +466,37 @@ fn meaningful_head(records: &[StoredCanonicalSource]) -> Value {
         || row.before_state() != row.after_state()).map(|row| row.source().envelope_hash().to_string()))
 }
 
-fn stage_action(stage: CanonicalStage) -> &'static str {
+fn stage_action(state: CycleState, recent: Option<&StoredCanonicalSource>) -> &'static str {
+    use ody_domain::canonical_evidence::PersistedCycleAction;
+    // The same displayed stage can cover both sides of a user boundary.
+    // A free-form rationale cannot authorize or predict a file change.
+    let stage = match state.view() {
+        CycleStateView::Waiting { reason: WaitReason::UserApproval, .. } =>
+            return "Awaiting the user approval or correction of the plan.",
+        CycleStateView::Waiting { .. } => return "Awaiting the user response to the clarification question.",
+        CycleStateView::Blocked(_) => return "Checking the blocking reason and conditions for resumption.",
+        CycleStateView::InterruptHandoffPending(_) => return "Handing off the work at interruption and remaining conditions.",
+        CycleStateView::ReportCloseOperations(_) => return "Proceeding with closeout based on the accepted report.",
+        CycleStateView::Active(attempt) => attempt.stage(),
+        _ => return "Checking the current work state.",
+    };
     match stage {
-        CanonicalStage::UserRequest => "Confirm the request's purpose and scope.",
-        CanonicalStage::OrchestraPlan => "Define the work sequence and completion criteria.",
-        CanonicalStage::UserApproval => "Wait for the user's plan approval or correction.",
-        CanonicalStage::ImplementationPlanning => "Detail the implementation approach within the approved scope.",
-        CanonicalStage::Implementation => "Modify the code according to the plan.",
-        CanonicalStage::Review => "Review the changes and remaining issues.",
-        CanonicalStage::Correction => "Review the findings and make the necessary corrections.",
-        CanonicalStage::Verification => "Perform the approved checks and verify the results.",
-        CanonicalStage::ReportClose => "Document the actual results and remaining conditions in the report.",
-        CanonicalStage::FinalReport => "Deliver the final results and close.",
+        CanonicalStage::UserRequest => "Confirming the purpose and scope of the request.",
+        CanonicalStage::OrchestraPlan => "Defining the work sequence and completion criteria.",
+        CanonicalStage::UserApproval => match recent.filter(|row| matches!(row.action(),
+            Some(PersistedCycleAction::WaitResume(action)) if action.reason() == WaitReason::UserApproval
+        )).map(|row| row.source().kind()) {
+            Some(CanonicalSourceKind::UserApproval) => "Confirming the received approval scope and recording the judgment.",
+            Some(CanonicalSourceKind::UserBoundary) => "Confirming the requested plan change and ending this job cycle with the correction rationale.",
+            _ => "Checking the procedure for handling the user decision.",
+        },
+        CanonicalStage::ImplementationPlanning => "Developing the implementation approach within the approved scope.",
+        CanonicalStage::Implementation => "Executing the approved plan. For a no-change plan, recording evidence without changing files.",
+        CanonicalStage::Review => "Reviewing changes and remaining issues.",
+        CanonicalStage::Correction => "Addressing only approved findings. If nothing requires correction, recording evidence without changes.",
+        CanonicalStage::Verification => "Performing approved checks and confirming results.",
+        CanonicalStage::ReportClose => "Documenting actual results and remaining conditions in the report.",
+        CanonicalStage::FinalReport => "Delivering the final result and ending the job cycle.",
     }
 }
 

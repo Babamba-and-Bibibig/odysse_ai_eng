@@ -1513,7 +1513,7 @@ pub fn route_stop_with_outcome(
                     Err(error) => format!("Cannot determine the current action: {}", error.unavailable_reason()),
                 };
                 CodexHookResponse::Continue.with_notice(format!(
-                    "The job cycle is blocked. {next} Report the failure evidence and last result now. Repeating status/help without new facts is not recovery. For normal waits, receive the original result; handle actual Ody failures through the existing failure-review and current Stop."))
+                    "The job cycle is blocked. {next} Report the failure evidence and last result now. Repeating status/help without new facts is not recovery. For normal waits, receive the original result. If an Ody fault prevents progress, the current root should read with cycle failure-review --repo-root <BootstrapRoot>. Submitting a termination judgment stops execution immediately."))
             } else {
                 let next = match inspection.next_operation() {
                     Ok(operation) => format!(

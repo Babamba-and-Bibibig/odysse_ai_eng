@@ -4,9 +4,9 @@ This is an operating guide for the orchestrator to understand the meaning and se
 know what to assess, instruct, and verify at each Stage. It also explains the role-specific starter paths and initial
 instructions to give subagents, and how Ody responds to and records hook calls from Codex.
 
-For modification principles that preserve the user-approved scope and core logic, follow [starter.md](starter.md#change-scope-and-core-logic); for detailed investigation, verification, and reporting standards, follow [the work principles in 01](ody_doc/01_full_implementation_plan.md#work-principles); for model selection, follow [Delegation in the operations skill](skills/ody_skills/SKILL.md#delegation).
-For document roles and mandatory startup procedures, follow [starter.md](starter.md); for mandatory closeout procedures, follow [ender.md](ender.md); for detailed Case organization and transfer procedures, follow [the document management skill](skills/ody-maintenance-docs/SKILL.md). This document defines how formal work cycles operate.
-A workflow being documented does not mean it has actually been verified on the current installation or host.
+Follow [starter.md](starter.md#change-scope-and-core-logic) for modification principles that preserve the user-approved scope and core logic, [the work principles in 01](ody_doc/01_full_implementation_plan.md#work-principles) for detailed investigation, verification, and reporting criteria, and [Delegation in the operations skill](skills/ody_skills/SKILL.md#delegation) for model selection.
+Follow [§10](#cycle-flow-10) for reading and closeout criteria for root and product documentation.
+A flow being documented does not mean it has actually been verified on the current installation or host.
 
 > **Modification protection: Do not modify this document unless the developer user explicitly instructs Codex to modify it directly.**
 
@@ -27,7 +27,7 @@ using current code, call paths, and stored evidence; do not invent behavior or s
   the linkage history connecting projects, sessions, and cycles with reports and termination. A **raw trace** is the specified original text actually observed or submitted.
   Do not conflate the responsibilities or original sources of these three records.
 
-**A work cycle terminates automatically when it ends. This includes both successful Stage 10 completion and termination without completion due to an error; it does not wait for a separate termination keyword.** Follow §3.10 for actual termination recording and unbinding, and return to normal maintenance mode after termination. Distinguish termination from ongoing states such as waiting for approval, answers, execution permission, or worker results.
+Normal work ends at Stage 10. [Stage 3 plan changes](#stage-3) and [user termination or failures that prevent progress](#operational-failure-review) follow separate procedures. Do not wait for an additional marker at termination. Waiting for approval, answers, execution permission, or an assignee's result is an ongoing state. Confirm the actual termination record and disconnection separately.
 
 <a id="cycle-flow-1-1"></a>
 
@@ -35,33 +35,21 @@ using current code, call paths, and stored evidence; do not invent behavior or s
 
 When requesting a marker, follow the [direct chat input guidance](starter.md#direct-control-input). Do not accept control commands through selectable responses in a question tool. Distinguish ordinary questions and quotations from control input.
 
-| User input | Permitted circumstances and meaning |
+| User input | Permitted situation and meaning |
 | --- | --- |
-| The first non-empty line starts with `job_cycle start)` | Accept a new task at Stage 1 when no unfinished cycle is linked. |
-| The first non-empty line starts with `job_cycle continue)` | Accept approval or corrections to the plan only after the orchestrator has written, checked, and delivered the complete Stage 2 plan and the state is exactly Stage 3 `Waiting(UserApproval, resume_at=UserApproval)`. |
-| The first non-empty line starts with `job_cycle restart)` | Link an existing unfinished cycle that requires manual recovery because of a problem to a new root execution. Preserve the actual input, including any explanation after the command, and also check the storage conditions in §5.2 in a new turn of the same session or in another session. |
-| The first non-empty line starts with `job_cycle end)` | Open the termination procedure for an existing cycle that the user wants to end manually because of a problem. Preserve explanations and follow-up requests after the command, along with the original text, and do not turn incomplete work into success. |
+| The first nonempty line starts with `job_cycle start)` | Accept a new task at Stage 1 when no unterminated cycle is connected. |
+| The first nonempty line starts with `job_cycle continue)` | Accept approval or corrections for the full Stage 2 plan after the orchestrator has written, checked, and delivered it, and only when Stage 3 is exactly at `Waiting(UserApproval, resume_at=UserApproval)`. |
+| The first nonempty line starts with `job_cycle restart)` | Connect an existing unterminated cycle that needs manual recovery because of a problem to a new root execution. Preserve the actual input, including the explanation after the command, and also check the stored conditions in §5.2 for a new turn in the same session or a different session. |
+| The first nonempty line starts with `job_cycle end)` | The user terminates the current cycle regardless of whether a problem exists. Preserve the following explanation and follow-up requests verbatim, and do not turn incomplete work into success. |
 
-Do not execute a mistyped marker or a marker placed mid-sentence on the first content line as a command. Instead, explain the four exact markers and where to enter them in the edition's language. Leading whitespace and blank lines are allowed. This guidance preserves the original ordinary input, current state, and existing waiting context; it does not substitute for approval, recovery, or termination. No re-entry is needed if the marker is part of an explanation or quotation.
+Leading whitespace on the first content line is allowed. Reject different control markers mixed on that line, and preserve subsequent lines as explanation. For typos, explain the exact marker and its required position. Examples within a sentence, quotation, code block, or question-tool response are ordinary input. Precede quoted material that starts with a marker on its first line with an explanation or quotation indicator.
 
-Use the `계속` marker only at Stage 3. The `복구` and `종료` markers are manual interventions for problems, not required inputs for normal progress or automatic termination.
+For new input, verify the actual user, current state, and whether it is a duplicate. For stored canonical, raw, and History records, verify the original text, session/turn, and linkage, and interpret them under the rules in effect at the time. Do not accept historical records as new commands. Process an actual End using the same first-line rule, without requiring it to be entered again on its own. Do not resubmit an earlier completion report as the result of a follow-up request.
 
-**Distinguishing input from stored records:** A new command is recognized only at the beginning of the first nonempty line (leading indentation spaces are allowed). If that line contains different current-version markers, reject it; preserve the remaining lines as descriptive data. Markers in the middle of a sentence, backticks, quotations, code blocks or JSON responses are not new commands. If pasted text itself begins with a command on its first line, it will be accepted as a command, so use a report title or quotation format. For already stored canonical/raw/History records, validate the exact original text, session/turn and linkage, then also recognize the inclusion rules in effect at the time; do not turn stored records into new commands. **Consuming termination input:** Classification and receipt of new termination input and ending a response at an actual Stop use the same first-line rule. Retain checks for conflicts with other control markers, actual user authority and duplicates; do not require a standalone re-entry. Do not reproduce a previous completion report as the result of follow-up work requested alongside it.
 
-Questions, explanations, status inquiries, and ordinary work requests that do not meet the marker and state conditions do not grant formal authority to proceed.
-For a linked cycle, retain the same mode, monitoring, and restrictions, and automatically hand off normal session interruptions using the actual input.
-If an error ends the cycle, terminate it automatically under §3.10. Automatic handoff and manual recovery apply only to cycles that have not yet ended; observing input or handing it off alone does not advance a stage.
-Do not mix different markers on the first command line or interpret similar natural-language expressions as formal markers.
+Ordinary questions and status inquiries preserve the current mode, monitoring, and waits. Do not use `job_cycle continue)` for progress from Stage 4 onward, answers to questions, retries, recovery, or termination. Normal session disconnection is handed off automatically using actual input; [manual recovery](#cycle-flow-5-2) applies only to unterminated cycles.
 
-Before the user declares the transition to operations, Bootstrap self-modification, diagnosis, verification, and installation are development work outside a cycle.
-However, if the user directly includes the start marker in an actual production task, perform a formal cycle even during development.
-The AI must not synthesize or send markers on the user's behalf, or ask the user for workaround input, for maintenance or testing convenience.
-When a problem requires manual intervention, it may explain the meaning of the recovery and termination markers.
-
-Use `계속)` only for the Stage 3 plan decision. Do not reuse it for progression after Stage 4, answering questions, retries, recovery,
-or termination. Distinguish authority checks for actual formal progression from approval to maintain the code implementing those checks.
-Neither natural-language “continue” nor a new turn reopens a terminated cycle. After termination, first identify the current mode and the target
-of the follow-up work. Perform approved Ody maintenance in normal mode, and accept new product changes through a formal start.
+Perform Ody maintenance outside a cycle. New product work requires a Start sent directly by the user. The AI must not send the command on the user's behalf or turn test input into an official request. Do not reopen a terminated cycle with a natural-language “continue” or a new turn.
 
 <a id="cycle-flow-2"></a>
 
@@ -69,11 +57,11 @@ of the follow-up work. Perform approved Ody maintenance in normal mode, and acce
 
 | Actor | Responsibilities |
 | --- | --- |
-| User | Defines the task and approval scope, approves or corrects the overall plan, and chooses manual recovery or termination when problems occur. |
-| Orchestrator | Interprets requests, develops the overall plan, issues stage-specific instructions, reviews actual returns, records decisions, evidence, and next actions, and makes the final delivery. |
-| Subagent | Performs only one assigned role at the designated Stage and returns actual results. Does not decide progression to the next Stage or acceptance of results on the orchestrator's behalf. |
-| Codex | Executes tools and subagents and sends hook events to Ody at supported points. Codex is also responsible for worker execution resources and their automatic release. |
-| Ody | Receives hook inputs and protected commands, validates stage, authority, provenance, and bindings, and provides the prescribed DB records and currently permitted operations. The orchestrator assesses the validity of the content. |
+| User | Defines the task and approval scope, and approves or corrects the full plan. Manually recovers or terminates an unterminated cycle when needed. |
+| Orchestrator | Interprets requests, creates the full plan and stage-specific instructions, reviews actual returns, records decisions, evidence, and next actions, and delivers the final response. |
+| Sub-agent | Performs only one assigned role for the designated Stage and returns actual results. Does not decide progression to the next Stage or acceptance of results. |
+| Codex | Runs tools and sub-agents, and sends hook events to Ody at supported points. Codex also owns assignees' execution resources and their automatic release. |
+| Ody | Receives hook input and protected commands, validates stage, authority, provenance, and linkage, and provides the prescribed DB records and currently permitted operations. The orchestrator judges the validity of the content. |
 
 **Codex calls the hooks; Ody is the harness that receives those calls.** This is not a structure in which
 a separately named hook is called whenever the Stage changes. The same tool, input, and return hooks are handled differently
@@ -107,6 +95,8 @@ Do not synthesize success or failure records for tool failures with no Post even
 Ciphertext hashes and receipt acknowledgments do not prove that a worker received or incorporated plaintext.
 
 <a id="precompact-memory"></a>
+
+Apply the following procedure only on installations where Ody Short-Term Memory is enabled. While it is disabled, preserve existing original records and do not request storage or restoration.
 
 **Mandatory save timing for Ody Short-Term Memory:** `Ody단기기억` is Ody's feature for storing and restoring original work text. During work in which important instructions, decisions, modifications, or verification results become final, the top-level orchestrator selects necessary new content, saves it with `memory save`, and checks the receipt. In both normal mode (maintenance) and work cycles, use the current formal session and actual maintenance/cycle scope. Do not wait for a new decision opportunity immediately before automatic compaction. Do not save at every stage or tool call, or repeatedly copy the entire history.
 
@@ -296,65 +286,49 @@ Initial instruction registration, review, execution, and return receipt for Stag
 
 ### 3.8 Stage 8 — Focused Testing
 
-- **Initial instructions:** Provide the test starter, the exact approved check commands, expected results, required items, and stop conditions.
-  Instruct the assignee to return execution results without changing product code, test code, or fixtures. Follow §7 for the check scope.
-- Apply [05's fresh verification code principles](ody_doc/05_read_before_path_that.md#fresh-verification) to new changes.
-  The orchestrator must have verification code prepared within the approved implementation/correction scope and confirm its actual readiness before delegating to Test.
-  For checks requiring Ody evidence, declare all files needed for preparation, raw output, and the final baseline/index in the top-level `verification_evidence_files` of the formal work-input JSON before dispatch,
-  and compare them against the effective list in the actual cautions.
-  Prose paths or `verification_evidence_directory` alone do not grant file permissions. Retain free-form input in cycles that have not selected v2.
-  Read existing evidence from the explicitly listed individual files using `cat`, `wc`, or `shasum`, and process it through stdin if needed.
-  Do not expand individual file declarations into permission to read entire evidence directories or Python file arguments.
-- v2 instructions must specify preparation artifacts, responsible roles/stages, evidence of completion, and host conditions. Product preparation must be performed in an approved Implementation/Correction stage or by an explicitly reviewed, complete check adapter. Do not instruct Test assignees to perform mkdir/redirect/Add File or prep outside the runner. An exit 0 from preparation alone is not a quality PASS; return missing preparation as UNRUN. Check `dispatch_preflight` and `definition_locked_by` in `verification prepare`, and do not interpret successful diagnostics as authorization to execute. Definition changes after delegated Pre must be handled as narrow revisions permitted within the current stage under §3.11. If changes to goals or acceptance conditions, or product work belonging to an earlier stage, are required, report them as unmet requirements; new work requires separate planning and approval after an actual user Start.
-- Before preparing or selecting checks, root must apply [per-check host conditions and user exclusions](skills/ody_skills/references/verification-selection.md#host-conditions-and-explicit-exclusions). Connect the actual commands, preparation, and permitted scope to the instructions, and use the injected `run_argv` for managed v2 execution. `environment_sensitive` is a PASS reuse condition, not host permission. Do not create a new wrapper for a simple check or expand the approved scope on the grounds of preparation.
-- **Only when approved checks include browser verification**, those responsible for preparation, review, correction, and execution must read the [browser verification details](skills/ody_skills/references/browser-verification.md) before execution. That document owns the driver, invocation method, actual pages, keystrokes, focus, screenshots, and connection cleanup. Connect the actual URL, verification session, approved semantic conditions, and observed evidence. This reference does not grant permission for new checks, product changes, or installation.
-- New definition3 definitions must explicitly state actual success prerequisites using `requires_success`, with an empty list for independent items. Do not confuse execution order with success dependencies. Even when executions are grouped, stopping on dependent-resource failure, required live review, per-item returns, and preservation of raw evidence remain unchanged. Checks requiring review input must use a native session with stdin open and a TTY where needed. Treat EOF before or during a wait as absent input, and carry that state into ongoing and subsequent review waits. Do not turn absent input into PASS or add expiration limits to waits for execution authorization, approval, or review input. Close raw capture only after the actual process has terminated and its output has been fully consumed.
-- **Return review:** Check the executed commands, exit codes, diagnostic output, semantic results, and `PASS/FAIL/UNRUN` for every required item.
-  Use Ody's specified typed matrix, and compare the plan with returned items for omissions, arbitrary additions, and duplicates.
-  Do not declare failure solely because a command with exit code 0 produced warnings or diagnostic output; assess actual result mismatches separately.
-- Adopt an all-required-items PASS result, or `RequiredSetSatisfied` with verified satisfaction of currently applicable items and exact user exclusions, using the existing `AcceptedForReport`. A valid FAIL/UNRUN with actual approval and a Stage8 return/check matrix may enter Stage9 reporting through `AcceptedIncompleteForReport` after review of the original text, reasons for non-execution, and remaining work. Do not bypass unreviewed input, actual execution/permission waits, or unknown effects, and do not synthesize UNRUN from missing material or format errors. Completion of reporting, final delivery, and formal closure is separate from product check results; exclusions remain unverified.
-- Preserve a FAIL when an approved **required verification command** has an unexpected nonzero exit, or an actual mismatch in required behavior, quality, or mandatory evidence is confirmed.
-  With definition3, after confirming termination and input preservation, continue independent selected checks and mark only checks blocked by actual success prerequisites or unavailable preparation as UNRUN. Historical definition1/2 retain their original stop-on-first-failure behavior. Judge expected failures in planned negative checks
-  according to those checks' contracts.
-- Preserve the original errors and corrections from supplementary material lookups, readers, comparison explanations, and record writing. Do not terminate a verification process that is running normally
-  or waiting for review solely because of such errors. Correct supplementary processing by checking the actual format and values,
-  and do not allow checkpoint PASS or the next request before required review is complete. If mandatory evidence remains unavailable after correction,
-  return failure/non-execution and the reason for that item. Do not treat changes to product code, tests, or fixtures,
-  or rerunning an already failed required check in the same attempt, as corrections to supplementary processing.
-- In the initial delegation's check list, distinguish required commands and semantic judgments from supplementary processing, and provide the actual producer's storage format
-  and comparison targets. Assess whole-input identity, state-dependent candidate differences, result bodies, and stored IDs separately;
-  do not submit a comparison that is actually false as evidence of identity.
-  Accept valid representations such as `clone && cd` and sequential commands on separate lines while checking the actual required order.
-  Do not arbitrarily make a line break or one particular string a product semantic condition.
-- For new verification records that existing free-form/v1 assignees will save by patch, root must preregister relative filenames (for example, `execution/terminal.txt`)
-  in the formal work-input JSON's `verification_evidence_files` array. Ody derives the evidence directory for the current cycle and attempt
-  and includes it in the initial instructions. Only the current Stage8 assignee may add registered new files; modifying, deleting, or moving existing files,
-  accessing other attempts, or using product paths is not permitted. Preserve corrections as new files as well, and do not use the assignee's scope.json
-  as approval authority. During initial-instruction review, root must check both required outputs and missing registrations.
-- Report valid FAIL/UNRUN through `AcceptedIncompleteForReport → Stage 9`, and PASS/RequiredSetSatisfied through `AcceptedForReport → Stage 9`, preserving the original results. New input marked `change-required` may also be reported while retaining its original text and unmet requirements. Do not perform product-code, test, or fixture changes, or work belonging to earlier stages, on their behalf in Stage8. Record changes to goals or acceptance conditions and late product-change requests in the current report; new work requires separate planning and approval after an actual user Start. Do not return from 8→7/2.
-- Distinguish execution preparation and explanatory supplements possible within the current verification role from new checks. After reviewing the actual return, handle explanations through a formal followup and new execution through `RetryTest → new Stage 8 attempt` with a concrete reason. Narrow command/preparation changes and explicit exclusions follow §3.11's same-stage revision contract. Do not turn an invalid matrix into reporting success; request a supplemental return from the current role. Preserve the original FAIL/UNRUN, seal, and reservations with unknown effects; do not restart the same reservation or overwrite a FAIL with PASS in the same attempt. Use definition version2's `argument_bindings` for per-attempt output locations.
-- Preserve historical 8→7 transitions, memories, and original failures for reading/replay. Do not perform new backward-stage transitions or save memories/redelegate for such transitions.
-- If a required matrix is missing or malformed, request a formal supplemental return from the current assignee; if actual rechecking is necessary, handle it as a reviewed new attempt. Do not infer PASS or grounds for product changes from this.
-  Do not select unnecessary rechecks when all required items are PASS.
+- **Initial instruction:** Provide the test starter, the exact approved verification commands, expected results, required items, and stop conditions.
+  Instruct the assignee to return execution results without modifying product code, test code, or fixtures. Follow §7 for verification scope.
+- Apply [05's fresh-verification-code principles](ody_doc/05_read_before_path_that.md#fresh-verification) to new modifications.
+  The orchestrator arranges preparation of verification code within the approved Implementation/Correction scope and checks its actual readiness before delegating Test.
+  For checks requiring Ody evidence, declare all necessary preparation, raw-output, and final baseline/index files in the top-level `verification_evidence_files` of the official work-input JSON before dispatch, and compare them with the effective list in the actual cautions.
+  Paths in prose or `verification_evidence_directory` alone do not grant file access. Free-form input remains available for cycles that have not selected v2.
+  Read explicitly declared individual existing evidence files with `cat`, `wc`, or `shasum`, and process them through stdin if needed.
+  Do not expand individual file declarations into read permission for entire evidence directories or Python file arguments.
+- Managed v2/v3 instructions must specify preparation artifacts, the assigned role/stage, completion evidence, and host conditions. Product preparation is performed in an approved Implementation/Correction stage or by an explicitly reviewed, complete verification adapter. Do not instruct the Test assignee to perform mkdir/redirect/Add File or preparation outside the runner. An exit 0 for preparation alone is not a quality PASS; return UNRUN when preparation is missing. Check `dispatch_preflight` and `definition_locked_by` from `verification prepare`, and do not interpret successful diagnostics as execution permission. Handle definition changes after delegation Pre as narrow revisions permitted within the current stage under §3.11. If goals or acceptance conditions must change, or product work from an earlier stage is needed, report them as unfulfilled requirements; new work requires a separate plan and approval after an actual user Start.
+- Before preparing or selecting checks, root applies [per-check host conditions and explicit user exclusions](skills/ody_skills/references/verification-selection.md#host-conditions-and-explicit-exclusions). Link the actual commands, preparation, and permitted scope to the instructions, and use the injected `run_argv` for managed v2 execution. `environment_sensitive` is a condition for reusing a PASS, not host authorization. Do not create a new wrapper for a simple check or broaden the approved scope on the grounds of preparation.
+- **Only when approved checks include browser verification**, preparation, review, correction, and execution assignees read the [browser-verification details](skills/ody_skills/references/browser-verification.md) before execution. That document owns the driver and invocation method, actual pages, keystrokes, focus, screenshots, and connection cleanup. Link the actual URL, verification session, approved semantic conditions, and observed evidence; this reference does not grant permission for new checks, product modifications, or installation.
+- For new definition3 definitions, specify actual success prerequisites with `requires_success`, and leave an empty list for independent items. Do not confuse execution order with success dependencies. Even when executions are grouped, stopping on dependent-resource failures, required live inspection, per-item returns, and preservation of raw evidence remain unchanged. Checks requiring inspection input use a native session with stdin open and any required TTY; treat EOF before or during a wait as absent input and convey that to ongoing or subsequent inspection waits. Do not turn absent input into PASS or add timeouts to waits for execution authority, approval, or inspection. Close raw capture only after the actual process has terminated and output consumption has finished.
+- **Return review:** Check the execution command, exit code, diagnostic output, semantic results, and `PASS/FAIL/UNRUN` for each required item.
+  Use the typed matrix designated by Ody, and compare the plan and returned items for omissions, arbitrary additions, and duplicates.
+  Do not declare failure solely from warning or diagnostic output of a command that exits 0; judge actual result mismatches separately.
+- Accept all-required-items PASS, or `RequiredSetSatisfied` verified against currently applicable items and exact user exclusions, through the existing `AcceptedForReport`. A valid FAIL/UNRUN with actual approval and a Stage8 return/check matrix may enter Stage9 reporting through `AcceptedIncompleteForReport` after reviewing the original text, reasons for non-execution, and remaining work. Do not bypass unreviewed input, actual execution/permission waits, or unknown effects, and do not synthesize UNRUN from missing data or formatting errors. Completion of reporting, final delivery, and official termination is separate from product-check results; exclusions remain unverified.
+- Preserve a FAIL when an approved **required verification command** has an unexpected nonzero exit or a mismatch in actual required behavior, quality, or required evidence is confirmed. For definition3, after confirming termination and input preservation, continue independent selected checks and mark UNRUN only those blocked by actual success prerequisites or unavailable preparation. Historical definition1/2 retain their original stop-on-first-failure behavior. Judge the expected failure of a negative check specified in the plan under that check's contract.
+- Preserve original errors and corrections in auxiliary lookups, readers, comparison explanations, and record writing. Do not terminate a verification process that is running normally or awaiting inspection solely because of such an error. Check actual formats and values and correct the auxiliary processing; do not permit checkpoint PASS or the next request before required inspection is complete. If required evidence remains unavailable after correction, return failure/non-execution and the reason for that item. Do not treat product, test, or fixture modifications, or rerunning an already failed required check in the same attempt, as corrections to auxiliary processing.
+- In the initial delegation's check list, distinguish required commands and semantic judgments from auxiliary processing, and convey the actual producer's storage format and comparison targets. Judge complete-input identity, state-dependent candidate differences, result bodies, and stored IDs separately; do not submit an actually false comparison as evidence of identity.
+  Recognize valid expressions such as `clone && cd` and sequential commands on separate lines while checking the actual required order.
+  Do not arbitrarily make a newline or one particular string a product semantic condition.
+- For new verification records that an existing free-form/v1 assignee will save through patch, root preregisters relative filenames (for example, `execution/terminal.txt`) in the `verification_evidence_files` array of the official work-input JSON. Ody derives the evidence directory for the current cycle and attempt and includes it in the initial instruction. Only the current Stage8 assignee may add registered new files; modifying, deleting, or moving existing files, accessing other attempts, or using product paths is not permitted. Preserve corrections as new files too, and do not use the assignee's scope.json as approval authority. During initial-instruction review, root checks both required outputs and missing registrations.
+- Report valid FAIL/UNRUN through `AcceptedIncompleteForReport → Stage 9`, and PASS/RequiredSetSatisfied through `AcceptedForReport → Stage 9`, retaining the original results. New input marked `change-required` may also be reported while preserving its original text and unfulfilled requirements. Do not perform product-code, test, or fixture modifications or work from previous stages on their behalf in Stage8. Leave goal/acceptance-condition changes and late product-modification requests in the current report; new work requires a separate plan and approval after an actual user Start. Do not return from 8→7/2.
+- Distinguish execution preparation and explanatory supplements possible within the current verification role from new checks. After reviewing the actual return, handle explanations through an official followup, and new execution through `RetryTest → new Stage 8 attempt` with a concrete reason. Narrow command/preparation changes and explicit exclusions follow the same-stage revision contract in §3.11. Do not turn an incorrect matrix into reporting success; request a return supplement from the current role. Preserve the original FAIL/UNRUN, seals, and reservations with unknown effects; do not restart the same reservation or overwrite a FAIL with PASS within the same attempt. Use definition version2's `argument_bindings` for per-attempt output locations.
+- Preserve historical 8→7 transitions, memory, and original failure text for reading/replay. Do not perform new backward-stage transitions or memory storage/redelegation for such transitions.
+- If the required matrix is missing or malformed, request an official return supplement from the current assignee; if an actual rerun is needed, handle it as a reviewed new attempt. Do not infer PASS or grounds for product modification from this.
+  Do not select unnecessary reruns when all required items are PASS.
 - Do not overwrite an existing FAIL with PASS through a subsequent return in the same attempt. Preserve earlier implementation, failure, and non-execution records.
 
 <a id="stage-9"></a>
 
 ### 3.9 Stage 9 — Evidence-Based Reporting
 
-- **Initial instructions:** Provide the report starter and the Stage 1–8 input files and return contract prepared by Ody.
-  Do not require the assignee's own result as prior evidence or have the assignee recollect original evidence.
-- **Assigned scope:** Explain the actual instructions → assignee result → orchestrator judgment → next action in evidence order, in plain Korean.
-  Do not invent assignees for stages before delegation. Do not assign product changes, new checks, publication, or Stage 10 closure.
-- The report assignee returns explanatory data under the specified V1/V2/V3/V4/V5/V6/V7 contract. V4/V5/V6/V7 bodies use the V3 ENTRY format. New delegations follow the currently provided contract;
-  stored historical delegations follow the contract used for that delegation. Do not reassign Ody's structured processing, such as joining long identifiers, to AI.
-- **Return review:** Check not only format and provenance but also whether the reasons for instructions, actual results, grounds for judgment, and next actions are understandable.
-  The full judgment for each attempt, including earlier rejections, corrections, retries, failures, and UNRUN, must not be obscured by the final adoption.
-- Confirm that requirements for plain explanations and preservation of important information reached the report assignee's actual generation instructions. Review the return for explanations containing only check numbers, omitted important conditions or reasons, unsupported claims of 'no changes,' and descriptions of report closure as product completion. Request only the unmet content through the existing formal followup supplementation process. Do not guess the meanings of unfamiliar check names or causes; preserve the original return, structured fields, and provenance. The Report starter owns detailed writing criteria.
-- After adoption, the orchestrator follows the current guidance to prepare publication material using `report-close`,
-  and verifies publication/storage results using `stage9-close`. Distinguish the explanatory return, publication preparation, and actual publication completion.
-- Ody connects the sessions and cycles of the project authenticated by Project History and publishes an immutable `report.json`
-  based on Stage 1–8 evidence. Do not include Stage 9's own processing, Stage 10, or server operational status in the development report.
+- **Initial instruction:** Provide the report starter and the Stage 1–8 input files and return contract prepared by Ody.
+  Do not require the assignee's own result as prerequisite evidence or make them collect the original evidence again.
+- **Assigned scope:** Explain the actual instructions → assignee results → orchestrator decisions → next actions in evidence order, in plain Korean.
+  Do not invent assignees for stages before delegation. Do not assign product modifications, new checks, publication, or Stage 10 termination.
+- The report assignee returns explanatory data under the designated V1/V2/V3/V4/V5/V6/V7 contract. V4/V5/V6/V7 bodies use the V3 ENTRY format. New delegations follow the currently provided contract; stored historical delegations follow their own contracts. Do not reassign Ody's structured processing, such as joining long identifiers, to the AI.
+- **Return review:** Check not only format and provenance, but whether the reasons for instructions, actual results, decision evidence, and next actions are understandable.
+  The full decision for each attempt, and earlier rejections, corrections, retries, failures, and UNRUN results, must not be obscured by the final acceptance.
+- After `cycle dispatch` preparation succeeds and before creating the actual assignee, check `prepared_instruction.fields` or the provided original instruction text to confirm that requirements for plain explanations and preservation of important information were conveyed. If preparation was rejected, do not assume a new instruction exists. Use only the lookup arguments for stored instructions with `cycle prompt`. Review returns for explanations containing only check numbers, missing important conditions or reasons, unsupported “no change” claims, and wording that portrays reporting completion as product completion; request only those unmet details through the existing official follow-up supplement. Do not guess the meaning of unknown check names or causes; preserve the original return, structured fields, and provenance. The Report starter owns detailed writing criteria.
+- After acceptance, the orchestrator follows the current guidance to prepare publication material with `report-close` and checks publication/storage results with `stage9-close`. Distinguish the explanatory return, publication preparation, and actual publication completion.
+- Ody links sessions and cycles for the project authenticated by Project History and publishes an immutable `report.json` based on Stage 1–8 evidence. Do not include Stage 9's own processing, Stage 10, or server operational status in the development report.
 - Do not turn publication failure into development failure in Stage 1–8. Determine necessary corrections and retries from the actual failure and currently permitted state.
 
 <a id="partial-report"></a>
@@ -367,36 +341,51 @@ The dedicated `PartialWorkForReport` decision preserves actual intake and existi
 
 ### 3.10 Stage 10 — Final Delivery and Termination
 
-- The orchestrator checks the actual completed scope, failures, UNRUN, and remaining risks, writes the final report body once, and passes it through `user_summary_input` of `final-close`. Determine the outcome from the actual `Complete/Failed/Blocked/Incomplete`.
-- Before document closeout for normal completion, apply the [outstanding-request reconciliation](skills/ody_skills/SKILL.md#closeout-requests).
-  Link requests received up to closeout to actual results, their Case locations, reasons for deferral, and handling after termination. The closeout input list is not the request list for the entire conversation; distinguish input storage, Case incorporation, handoff, and task completion. Preserve the current root's permitted scope for Case additions and the fixed final-delivery contract below.
-- Evaluate new input after document finish separately from the existing document review. Do not edit the same documents again; answer the new request directly or review only documents that actually changed. Use the remaining input in `project-docs status` and valid existing receipts, requesting any necessary rereading of the body with `--reread true`. Completing input evaluation and completing FinalClose are separate matters.
-- Consume the request-to-current-storage observations and Stage3 approval waiting for the same canonical cutoff from `observed_timing` in the FinalClose guidance. Calculate ns strings as integers in the tool. Values obtained before the final response do not represent the entire final-delivery duration; do not fill in unobserved time spent on host approval or program/HTTP execution. Tokens retain their separate official observation time/cutoff.
-- **Before the first call**, read the current next operation's `execution_requirement`, `execution_environment`, argv and bindings, and stdin/`completion` contract together. Do not execute FinalClose after reading only summary output that omits the execution environment, or through a generic command helper that does not pass those conditions through.
-- If a report exists and the current environment restricts local connections or listener creation, explicitly specify `sandbox_permissions: "require_escalated"` and a `justification` explaining the server connection/startup purpose in the actual `exec_command` from the first instructed call.
-  Check not just the command string but the actual tool arguments and any required `tty`. If the execution conditions cannot be applied or approval is denied, do not substitute execution with default permissions. Distinguish Stage 3 approval from tool execution permission and follow the existing approval path.
-  Preserve argv, snapshot, stdin hash, bytes, EOF, and the formal root session/turn under the existing contract.
-- For normal termination with a report, Ody verifies a persistent server and the exact HTTP URL or operational error before FinalClose and incorporates that information into the body. Do not conceal server errors or change already finalized development results or publications.
-  Open the browser only on the user's explicit `report open`.
-- Evaluate termination receipts and command exit 0 separately from `report_access.kind=Ready`. If the result is `Unavailable`, do not describe report access as working; preserve the original error. Do not rerun the same FinalClose to overwrite it with Ready.
-- **JSON-unescape the `frozen_user_response` string from the successful `xavi.final_close_completion.v1` response and send its original UTF-8 text unchanged as the final response.** Do not substitute the input body or the entire JSON object.
-  After success, do not revise or add sentences, call tools, or emit commentary. Exact replay uses the same returned value.
-- **Additional input during closeout execution:** If supplementary input arrives while `final-close` is waiting for host approval or execution results, first verify the actual result of the in-progress call. Preserving the original input and explaining that formal linkage is deferred neither grants new execution authority nor cancels closeout.
-  If the call succeeded, follow the final-delivery contract above; this contract takes precedence over the general practice of checking status after supplementary input.
-  If execution was actually denied without running, check the next operation permitted by the latest state. If effects are unknown, do not rerun.
-  Do not interpret a same-turn tool denial in a terminal state as permission to resume the same cycle in the next turn.
+- The orchestrator checks the actual completed scope, failures, UNRUN results, and remaining risks, writes the final report body once, and passes it through `user_summary_input` of `final-close`. Determine the outcome from the actual `Complete/Failed/Blocked/Incomplete`.
+- Before documentation closeout for normal completion, apply [outstanding-request reconciliation](skills/ody_skills/SKILL.md#closeout-requests).
+  Link requests received up to closeout to actual results, their Case locations, reasons for deferral, and post-termination handling. The closeout input list is not the request list for the entire conversation; distinguish input storage, Case incorporation, handoff, and work completion. Preserve the current root's permitted scope for Case additions and the fixed final-delivery contract below.
+- Judge new input after documentation finish separately from the existing documentation review. Do not edit the same documents again; answer the new request directly or review only documents actually changed. Use remaining input from `project-docs status` and valid existing receipts, and request any necessary rereading of the body with `--reread true`. Completing input assessment and completing FinalClose are separate.
+- From `observed_timing` in the FinalClose guidance, consume the request→current stored observation and Stage3 approval wait for the same canonical cutoff. Calculate ns strings as integers in the tool. Values before the final response do not represent the total final-delivery time; do not fill in unobserved time for host approval or program/HTTP execution. Tokens retain their separate official observation time/cutoff.
+- **Before the first call**, read the current next operation's `execution_requirement`, `execution_environment`, argv/bindings, and stdin/`completion` contract together. Do not run FinalClose after viewing only summary output that omits the execution environment, or through a generic command helper that does not convey those conditions.
+- If a report exists and the current environment restricts local connections or listener creation, specify `sandbox_permissions: "require_escalated"` and a `justification` for server connection/startup in the actual `exec_command` from the first instructed call.
+  Check not only the command string but the actual tool arguments and any required `tty`. If execution conditions cannot be applied or approval is denied, do not substitute execution with default permissions. Distinguish Stage 3 approval from tool-execution permission and follow the existing approval path.
+  Preserve argv, snapshot, stdin hash/bytes/EOF, and the official root session/turn under the existing contract.
+- For normal termination with a report, Ody confirms the persistent server and exact HTTP URL, or an operational error, before FinalClose and incorporates it into the body. Do not hide server errors or change already finalized development results or publications.
+  Open a browser only on the user's explicit `report open`.
+- Judge the termination receipt/command exit 0 separately from `report_access.kind=Ready`. If it is `Unavailable`, do not describe report access as normal; preserve the original error. Do not rerun the same FinalClose to overwrite it with Ready.
+- **JSON-unescape the `frozen_user_response` string in the successful `xavi.final_close_completion.v1` response and send its original UTF-8 text unchanged as the final response.** Do not send the input body or the entire JSON object instead.
+  After success, do not modify or add sentences, call tools, or send commentary. Exact replay uses the same return value.
+- **Additional input during closeout execution:** If supplementary input arrives while `final-close` is waiting for host approval or execution results, first check the actual result of the ongoing call. Retaining the original input and notifying that official linkage is deferred does not grant new execution authority or cancel closeout.
+  If it succeeded, follow the final-delivery contract above; that contract takes precedence over the general practice of querying status after supplementary input.
+  If it was actually rejected without execution, check the next operation permitted by the latest state; if effects are unknown, do not rerun it.
+  Do not interpret a same-turn tool rejection in a terminated state as permission to resume the same cycle in the next turn.
   Preserve the fact that the additional request was not incorporated, and explain the handling path permitted in the current mode after disconnection.
-- **Automatic termination:** At the actual current-root `Stop` subsequently sent by Codex, verify the stored FinalClose and Project History's termination preparation (kind 7) → termination binding (kind 8), then disconnect automatically.
-  A separate `job_cycle end)` input is not required after Stage10 completion. Initial and repeated Stops reuse the same termination evidence; do not rerun or rewrite completed Stages, FinalClose, or reports. Open the next cycle only after termination binding and disconnection.
-- **Default principle and fatal-error exception:** The default is to complete through Stage10. Force termination if an actual fatal error makes progress and permitted recovery impossible, and the completion principle would otherwise prevent termination while causing pointless repetition of the same failure or denial. Do not fill a repetition count or waiting period to prove the exception. Report the actual error, recovery results, preserved work, and remaining work to the user, and have the current root append the situation, problems, and observed evidence to `ody_doc/03_defects_and_cases.md`. Read the failure states and diagnostics below as distinguishing this exception decision from formal storage and disconnection after the actual Stop. Do not terminate arbitrarily based only on an error message, waiting, or a timeout, or portray the result as normal completion.
-  If even Case storage or formal termination processing is blocked, preserve and report the available evidence and incomplete records rather than repeating the same denial.
+- **Automatic termination:** At the subsequent actual current-root `Stop` sent by Codex, check the stored FinalClose and Project History's termination preparation (kind 7)→termination binding (kind 8), and automatically disconnect.
+  No separate `job_cycle end)` input is needed after Stage10 completion. Initial and repeated Stop events reuse the same termination evidence; do not rerun or rewrite completed stages, FinalClose, or reports. Open the next cycle after termination binding and disconnection.
+
+**User termination and failures that prevent progress**
 <a id="operational-failure-review"></a>
+
+Distinguish simple rejection or temporary delay from actual inability to proceed. If facts already confirmed establish that an Ody failure itself blocks progress, do not try every recovery option or meet a failure-count or waiting-time quota. Immediately report the original error, confirmed recovery results, preserved work, and remaining work. Case recording is optional follow-up where possible and must not delay termination.
 
 - User `job_cycle end)` first revokes new execution authority for the current cycle, regardless of Stage, delegate returns, documents, DB, History or locks. Independently store the original input and cycle/generation, and publish termination through `ody.terminal-control.v2`. Report incomplete documents separately from whether external execution has actually stopped. After termination, do not perform new checks, delegation, recovery or product-document edits.
 - An actual required Ody storage, delivery or association failure, or a currently valid `ody_progress_impossible` review, immediately uses the same termination path. For an existing `failure-review` submitted by the current root, validate the original observation, root, head and state. A review from an old owner/head is not grounds to terminate new work. Invalid command arguments, product FAIL/UNRUN, normal approval/execution/delegate waits, timeout and auxiliary display/cache failures are not automatic termination grounds.
 - Publishing termination does not mean canonical FinalClose, normal success or History completion. Retain reading support for existing XFT1/XFT2 and historical user-termination records, but do not make them prerequisites for new termination. On recording failure, separately report stopping the current process, shared termination storage, association cleanup and external cancellation. If all storage fails, do not claim that effectiveness in other processes or after restart has been verified.
 - At an actual root `Stop`, end the response with the supported `continue:false`. Do not synthesize this response for PreToolUse/PermissionRequest. Reject new effects at the termination gate; reading late results does not grant rerun authority. Do not require repeated Stops, document closeout or new diagnostics for the same Ody failure.
 - Carry out normally feasible approved work through Stage9 reporting and Stage10 delivery. Normal FinalClose and subsequent History/release, and interpretation of actual new user input and supplemental requests, follow the existing contract. Do not resume a terminated cycle through a new turn or “continue.” Before new product execution, check for conflicts with the original unconfirmed external execution.
+
+**When reviewing a pre-execution rejection**
+
+1. Check the original error and effects. `PreEffectRejected` means only that the particular request did not start. If an input error is clear, correct only that value and follow the currently permitted procedure. Preserve existing execution, approval, and assignee returns. Do not rerun an operation whose effects after startup are unclear.
+2. If an Ody failure itself blocks progress, the current official root uses the query arguments from the error diagnostic, Stop, or `next_operation.failure_review.query_argv` unchanged. The form is `<설치 실행 파일> cycle failure-review --repo-root <BootstrapRoot>`. Because the connected cycle is selected automatically, do not append `--db`, `--cycle-id`, or `--root-record-id`. You can check the format with `cycle failure-review --help`. Use an already received query result if it is still valid.
+3. Compare `observation.event_id` with the original error, and check the current root, head, and state consistency in `context`, review records, wait boundaries, and permitted operations. If the original observation is absent or the evidence has changed, distinguish confirmed facts from missing evidence. Do not deliberately create a failure or resubmit a previous termination judgment unchanged.
+4. **Only if current evidence confirms that Ody cannot proceed**, append `--input-json` and one JSON object in the format below as separate arguments to the returned `record_argv_prefix`. The prefix contains the current `--root-record-id`. Replace the three placeholders with the actual observation ID, the reason correction/recovery cannot enable progress, and the latest results and remaining work, respectively.
+
+```json
+{"observation_id":"<observation.event_id>","classification":"ody_progress_impossible","reason":"<확인한 장애와 판단 근거>","unfinished":"<확보한 결과와 미완료 작업>"}
+```
+
+A query does not change execution or termination authority. Once a valid termination judgment is submitted, immediately stop new execution. If only some of review storage, shared termination, and connection cleanup are confirmed, report those results separately from unresolved matters. Do not resubmit or wait for an additional Stop.
 
 <a id="stage-reentry"></a>
 
@@ -479,18 +468,15 @@ or direct DB modifications. Do not guess changes to historical argv or head valu
    Continue reading actual returns, omissions, and follow-up instructions. If the initial instruction's content is absent from context, restore it with the response's `full_context_argv`
    before deciding; hashes and file references alone do not replace content review.
 
-Independent work within the same Stage may be divided within approved scope, but must not bring later Stages forward.
-After initial review of the original text, preserve structured state and returns in tool variables/existing evidence, and output only changed fields needed for new decisions.
-Do not re-output entire instructions, hunks, or identities every time. Reuse actual manifests, baselines, and CLI bindings for check preparation;
-even when splitting batches, retain the original full check list and remaining UNRUN. Capture large output directly into declared files,
-and do not change an approved program's execution path with wrappers used only for measurement.
-Do not recursively nest previous instructions or complete reuse contracts in follow-up input. Pass necessary original text once,
-and link accepted results' provenance, scope, and identity criteria with new-failure evidence and correction instructions. Do not omit required information.
-For new selective verification, review all items, direct sources, and change references in the current `verification_view`,
-write fresh dependency definitions and selections in `ody.stage8-work-request.v2`, and let the tool derive actual inputs. Use a verification adapter whose exit code represents the full check verdict; do not bypass it through direct command execution or retries of unconfirmed execution. After selecting v2, do not remove protections by omitting the contract; preserve historical v1/free-form input as originally written. Do not append copied existing objects, accumulated requirements, or full-retest instructions.
-Do not discard valid PASS results for other items wholesale because some items FAIL, or hide the latest FAIL behind an old PASS.
-Separate the roles and execution identities of implementation and independent review. Any further division of work by a subagent is also limited to its delegated scope.
-Do not run another orchestrator through `codex exec`, a separate provider, or an app-server, or simulate production work in a separate repository.
+Independent work within the same stage may be divided within the approved scope, but must not advance stage order.
+After the initial review of original text, preserve structured states and returns in tool variables/existing evidence, and print only changed fields needed for a new judgment.
+Do not reprint entire instructions, hunks, or identities every time. Reuse actual manifests, baselines, and CLI bindings for verification preparation; even when splitting batches, retain the original full check list and remaining UNRUN items. Capture large output directly into declared files, and do not change an approved program's execution path through a wrapper used solely for measurement.
+Do not recursively nest entire prior instructions or reuse contracts in follow-up input. Deliver necessary original text once, and link the provenance, scope, and identity criteria of accepted results to evidence for new failures and correction instructions. Do not omit required information.
+Before a new assignment, review the direct provenance and change references for the assignment and checks indicated by `verification_view`. If `assignment_current=false`, the results belong to the previous assignment. The next input follows current `stage_work_input` constraints and the supplied `next_request`.
+Before revision, use `ody.stage8-work-request.v2`; after an [official revision](ody_doc/verification-reuse.md#definition-revision), specify the latest transition ID and stored definition in `ody.stage8-work-request.v3`. Write the current selection anew and let the tool produce the actual input. Use a verification adapter whose exit code represents the overall check judgment; do not bypass it by running commands directly or retrying unconfirmed execution. After selecting managed verification, do not remove protection by omitting the contract; preserve historical v1/free-form input verbatim. Do not concatenate copied existing objects, accumulated requirements, or instructions to rerun everything.
+Do not discard other items' valid PASS results wholesale because some items FAIL, or hide a current FAIL behind an older PASS.
+Separate implementation from independent inspection in both role and execution identity. Any further division of work by sub-agents is also limited to their delegated scope.
+Do not run another orchestrator through `codex exec`, a separate provider, or an app-server, or simulate live operation in a separate repository.
 
 <a id="cycle-flow-4-2"></a>
 
@@ -564,108 +550,62 @@ This is not Stage 3 plan approval and does not require an additional resume mark
 
 A cycle with a stored operational-error termination barrier is not eligible for automatic recovery in the next session. Preserve normal progress and user/host waits, but for Ody's own required progress/termination failures, first publish an independent termination record and release the automatic association. DB incident recording is aftercare and must not delay termination. If the current cycle context remains unavailable after re-querying at a new root SessionStart/input, apply the same error termination. Formal FinalClose/History success and operational release are separate; if even the storage medium fails, report the unstored/unconfirmed state as it is and do not force repeated Stops. Continue ordinary conversation and Ody maintenance; before new product execution, review existing unconfirmed effects and aftercare. Follow [the contract in 05](ody_doc/05_read_before_path_that.md#guard-05-04).
 
-- Preserve the existing cycle, Stage, approvals, work results and failure records even after model-capacity/service errors,
-  an accidental ESC, session disconnection or interruption of a root/delegate turn. If evidence supports progress before automatic error termination, existing formal recovery may be used.
-  If the fatal-error exception in §3.10 applies, first terminate new execution authority and report the original error and incomplete work to the user. Case recording is aftercare where possible, not a termination condition.
-  Do not treat these events themselves as user termination or Stage completion. Check actual execution, applied effects and remaining work
-  before choosing continuation, return retrieval or retry; this does not mean unconditionally rerunning commands with uncertain effects.
-- At every SessionStart, Ody announces the current mode. If no cycle is associated, it shows **Ody (bootstrap system) maintenance mode**;
-  if a cycle is associated, it shows the current state/Stage and a short description of the initial request. Separately report incomplete preparation or query failure.
-  Session-start observation/guidance alone does not create canonical, History or root authority. This does not instruct an Orchestra asked only to read documents
-  to investigate the DB further; distinguish the supplied guidance from the startup-document scope.
-- If only the session was disconnected during normal progress or while awaiting user approval/an answer, automatically associate the new root's first actual input with the same cycle.
-  Retain the original Stage, attempt, waits, monitoring and restrictions; do not require a recovery keyword each time.
-- If an error results in `Blocked`, or failure/inability to progress in the current execution is confirmed, assess the default principle and fatal-error exception in §3.10.
-  If continuation is possible, use formal recovery; if the exception applies, follow user reporting, Case addition and incomplete termination at the actual Stop.
-  Do not assume an association is already released if there has not yet been an actual root Stop or termination storage/binding has failed.
-  Retain manual recovery/termination for intentional interruption handoffs; do not erase the original error/Stage or turn it into success.
-- Stage10 completion automatically terminates at the actual root Stop under §3.10. Do not repeat completed work or require a termination marker.
-- Check for exactly one `Bound` association, a nonterminal state, membership in the same project/root and different previous/current
-  `(session, turn)` values. A new turn in the same session is also eligible; if the first input is a recovery marker, no prior guidance history is required.
-  Do not infer recovery for the same session/turn, child input, ambiguous/conflicting associations, `Pending/TerminalPending` or an already terminated state.
-- The recovery association itself retains the same cycle, Stage, attempt and state. Link cross-session History only
-  when the actual session changes. Preserve running delegates, unjudged returns and prepared instructions; link late events to the original execution.
-  If ownership of a pre-execution instruction has changed, the new root must Revise it and review it again.
-- A successful recovery handoff is the start of work resumption. After an interim report of the handoff result, Orchestra continues feasible follow-up work in the same formal root turn
-  according to the stored approval scope, currently permitted actions and recovery context. Explicit user scope limits,
-  user waits and termination follow their existing procedures. Do not mark incomplete work complete merely because the handoff succeeded.
-  Ending the current response follows the Stop assessment in §3.10; it grants neither execution authority in the next turn nor permission to rerun commands with uncertain effects.
-- If the original return is preserved but not incorporated, use the existing recovery path. Only when actual evidence shows that the original execution cannot continue
-  or its return cannot be retrieved may Orchestra assess a retry of the same Stage using the current `cycle recovery`.
-  Do not replace a delegate merely because execution status is uncertain or a return is late.
-- Compare the original instructions/observations, current head and incorporated artifacts in the recovery context. `Continue` continues the original work,
-  and `RecoverReturn` resumes storage of an actual completed return. Choose `RetryStage` only when there is evidence that execution never started or actually ended,
-  and neither continuation nor return retrieval is possible. Submit the evidence, reasons, effects already applied and remaining work together.
-  Recovery is not result adoption; retain return review for the original Stage/attempt. If a new instruction is needed after retry,
-  start with the initial review under the current guidance, and do not use a previous delegate's late return as the new attempt's result.
-  If compact, permission or interruption handling is incomplete, first check actual continuity, judgment and handoff evidence.
-- Do not turn failures into PASS or fabricate results for a dead delegate. Replay historical stored recovery/retry under its original contract,
-  without reusing it as new execution authority. Distinguish termination-association problems after FinalClose from recovery of a nonterminal cycle.
-- **If the harness recovery path itself is blocked:** After comparing the current state with actual execution results and reviewing permitted formal recovery,
-  stop repeated attempts if hook, reservation, ownership or return-evidence linkage problems prevent progress and there is no new evidence or permitted action.
-  Do not spend tokens repeating the same rejected command, unchanged status query or response to Stop guidance that blocks termination.
-  Do not determine this state solely from elapsed time or an expired wait, or immediately recommend termination based on a single model error.
-- If the fatal-error exception in §3.10 applies, the current root adds the problem and observed evidence to Case, explains to the user
-  **the currently blocked Stage and error, verified recovery results, preserved work and remaining work**, then ends the response.
-  The harness handles error termination and association release at the actual current-root Stop. Do not require a separate user termination marker or enter one
-  on the user's behalf. After release, maintenance edits and starting a new cycle each follow the user's approval scope.
-- Automatic termination does not grant authority for new execution, command retries or stopping delegates. Verify actual termination storage, History binding and association release;
-  if uncertain or failed, report the remaining processing. Do not revive an already closed cycle or alter the original FAIL/UNRUN.
-- Case recording, handoff and transfer of blocking/recovery evidence follow the [document-management guidance](skills/ody-maintenance-docs/references/document-system.md#작업-중-기록과-이관).
+- Preserve the existing cycle, stage, approval, work results, and failure records after model-capacity/service errors, an accidental ESC, session disconnection, or interruption of a root/sub-agent turn. If evidence supports continued progress before automatic error termination, existing official recovery may be used.
+  If an Ody failure itself prevents progress, apply the [immediate termination criteria](#operational-failure-review).
+  Do not treat these events themselves as user termination or stage completion. Check actual execution, applied effects, and remaining work before choosing continuation, return retrieval, or retry; this does not mean blindly rerunning commands with unclear effects.
+- At every SessionStart, Ody announces the current mode. With no connected cycle, it shows **Ody (bootstrap system) maintenance mode**; with a connected cycle, it shows the current state, Stage, and a short description of the initial request. Incomplete preparation and query failures are reported separately.
+  Session-start observations or guidance alone do not create canonical, History, or root authority. This does not instruct an orchestrator asked only to read documentation to investigate the DB further; distinguish delivered guidance from the startup-document scope.
+- If only the session disconnects during normal progress or while waiting for user approval/answers, automatically connect the new root's first actual input to the same cycle. Preserve the original Stage, attempt, waits, monitoring, and restrictions; do not require a recovery keyword each time.
+- Do not infer termination from `Blocked` alone. Use official recovery if continuation is possible. If progress is impossible, distinguish actual storage and disconnection results under the [termination criteria](#operational-failure-review). Retain manual recovery/termination for intentional interruption handoffs, and do not erase the original error or stage.
+- Stage10 completion automatically terminates at the actual root Stop described in §3.10. Do not repeat completed work or request a termination marker.
+- Check that there is exactly one `Bound` connection, an unterminated state, membership in the same project/root, and different previous/current `(session, turn)` pairs. A new turn in the same session is also allowed; if the first input is a recovery marker, no prior guidance history is required.
+  Do not infer recovery for an identical session/turn, child input, unclear/conflicting connections, `Pending/TerminalPending`, or an already terminated state.
+- Recovery linkage itself preserves the same cycle, Stage, attempt, and state. Link History across sessions only when the actual session changes. Preserve running assignees, unjudged returns, and prepared instructions, and link late events to their original execution.
+  If ownership of a pre-execution instruction has changed, the new root performs Revise and reviews it again.
+- Successful recovery handoff is the beginning of work resumption. After an interim report of the handoff result, the orchestrator continues possible follow-up work in the same official root turn under the stored approval scope, currently permitted operations, and recovery context. Explicit user scope limits, user waits, and termination follow their existing procedures. Handoff success alone does not complete unfinished work.
+  Ending the current response follows the Stop judgment in §3.10; it does not grant execution authority for the next turn or permission to rerun commands with unknown effects.
+- If an original return is retained but not incorporated, use the existing recovery path. Only when actual evidence shows that the original execution cannot continue and its return cannot be retrieved does the orchestrator judge a same-Stage retry through the current `cycle recovery`.
+  Do not replace an assignee merely because execution is uncertain or a return is late.
+- Compare the original instruction, observations, current head, and applied artifacts in the recovery context. `Continue` continues the original work, and `RecoverReturn` resumes storage of an actual completed return. Select `RetryStage` only when there is evidence that execution never started or actually terminated, and neither continuation nor return retrieval is possible. Submit the evidence, reason, already applied effects, and remaining work together.
+  Recovery is not result acceptance; retain return review for the original Stage/attempt. If a new instruction is needed after retry, start with the initial review under current guidance, and do not use a previous assignee's late return as the new attempt's result.
+  If compact, permission, or interruption processing remains incomplete, first check evidence of actual continuity, judgment, and handoff.
+- Do not turn failures into PASS or invent results for a dead assignee. Replay stored historical recovery/retries under their original contracts, and do not reuse them as new execution authority. Distinguish termination-linkage problems after FinalClose from recovery of an unterminated cycle.
+- **If the harness recovery path itself is blocked:** Stop repeated attempts if, after comparing the current state with actual execution results and reviewing permitted official recovery, hook, reservation, ownership, or return-evidence linkage problems still prevent progress and there is no new evidence or permitted operation.
+  Do not spend tokens repeating the same rejected command, unchanged status query, or identical response to Stop guidance that blocks termination.
+  Do not judge this state solely by elapsed time or wait expiry, or immediately recommend termination for a single model error.
+- When a failure preventing progress is confirmed, apply the [termination criteria](#operational-failure-review) and report the blocked stage, error, and secured results. Do not require a separate termination marker or enter it on the user's behalf. Do not rerun operations with unconfirmed effects. After disconnection, maintenance and new cycles each follow the user-approved scope.
+- Follow the [documentation-management guidelines](skills/ody-maintenance-docs/references/document-system.md#작업-중-기록과-이관) for Case recording, handoff, and transfer of blocking/recovery evidence.
 
 <a id="cycle-flow-5-2-1"></a>
 
 #### 5.2.1 Initial Diagnosis, Notification, and Handoff After Confirming an Actual Failure
 
-- **Trigger conditions:** Investigate immediately upon receiving actual evidence of an anomaly, such as a server/turn interruption, admission rejection of a currently formal operation, denied access to declared materials for a recovered assignee,
-  an approval request invisible to the user, approval notifications remaining after termination, or Stop guidance that contradicts currently permitted operations.
-  Do not declare an incident merely because an operation takes a long time or a wait expires.
-  Do not remain silent until evidence collection is complete: first report the current stage/attempt, last success, directly confirmed blocker, and next item to check.
-- **Lookup scope:** Determine the next action first from diagnostics, actual returns, and direct evidence already received. Only when facts are missing, compare the current cycle's official status and connection state, necessary canonical records, and the assignee's recent trace against
-  the original instructions and return. Collect cycle/head, root and child session/turn, dispatch/tool/event IDs,
-  rejection reasons, approval requests/decisions/execution results, changed files, check results, and remaining work. Map display names
-  to exact runtime IDs only when necessary. Leave unverified items unresolved, and do not repeatedly dump the entire DB or all sessions.
+- **Trigger conditions:** Immediately investigate actual evidence of an anomaly, such as a server/turn interruption event, admission rejection of the current official operation, denial of a recovered assignee's access to declared material, an approval request invisible to the user, approval notifications remaining after termination, or Stop guidance contradicting currently permitted operations. Do not invent a failure merely because something takes a long time or a wait expires.
+  Do not stay silent until evidence collection is complete; first report the current stage/attempt, last success, directly confirmed blocker, and next facts to check.
+- **Query scope:** Decide the next action first from diagnostics, actual returns, and direct evidence already received. Only when facts are missing, compare the current cycle's official status and connection state, necessary canonical records, the relevant assignee's recent trace, and original instructions/returns. Gather cycle/head, root and child session/turn, dispatch/tool/event IDs, rejection reasons, approval requests/decisions/execution results, changed files, check results, and remaining work. Link display names to exact runtime IDs only when necessary. Leave unconfirmed items unresolved, and do not repeatedly print the entire DB or all sessions.
   For direct SQL, use `sqlite3 -readonly -safe -init /dev/null '<DB>' '<SELECT>'` and limit it to necessary columns and rows.
-  If the schema is unclear, inspect it once. Do not write to the DB, bypass paths, or investigate out-of-scope hosts.
-  Apply the [DB lookup and evidence-use procedure](skills/ody-orchestration/references/evidence-lookup.md) when selecting necessary records, inspecting their bodies, and composing the next instructions.
-  A lookup argv for the same Blocked state is not work to repeat. Correct exact arguments using the supplied values; if execution is in progress, receive its original result. Use existing reporting authority for normal FAIL/UNRUN and partial results; only actual inability to proceed in Ody leads to failure-review → permitted closeout → the current root Stop. Do not re-collect already sufficient evidence through status/help/another assignee or explore internal Ody repairs within the job cycle.
-- **Assessment:** Distinguish `running`, PermissionRequest, approval decisions, actual execution start/end, a normal final, and canonical adoption.
-  A pre-execution rejection means the operation did not run, but a call without a result may have unknown effects. Denied reads are not evidence of file loss or corruption.
-  Ordinary user input may restore the same cycle connection, so do not assume a recovery keyword is required in every case.
-  Record external service outage causes, Ody recovery failures, host approval problems, and Orchestra command/wait mistakes separately.
-- **Approval request delivery:** Verify the exact request, sending assignee, and original call. If UI confirmation is needed, ask the user whether that
-  request is visible, but after a “not visible” answer, do not repeatedly ask them to approve the same request. Distinguish the visibility of a global approval notification
-  from the visibility of request details and decision buttons. Record what has been confirmed at each step: request → host receipt → UI delivery → decision → original call resumption.
-  Do not speculate about internal causes. Do not hide an approval failure with no response path behind `wait_agent`,
-  or try to resolve it through automatic approval, assignee replacement, or rerunning the same command.
-- **When continuation is impossible:** After considering formal recovery available under current authority, if admission, binding, approval delivery, or similar barriers
-  leave no new evidence or executable action, stop repeating at that point. This includes cases where the recovery review itself
-  was rejected before execution. Repeated Stop guidance is not new authority. If the fatal-error exception in §3.10 applies, follow §5.2 to
-  add the problem to a Case, report the error and remaining work, and follow the incomplete termination performed by the actual root Stop. Do not delay notification until the investigation record is complete. Distinguish isolated tool rejections and normal waits
-  from actual execution failures and blocked recovery paths, and do not arbitrarily start maintenance or a new cycle after release.
-- **Cases and handoff:** Apply the in-work recording and transfer criteria in the [documentation management skill](skills/ody-maintenance-docs/SKILL.md).
-- **Post-termination boundary:** After normal completion, automatic error termination, or user termination, verify canonical termination and release of the root connection. Preserve remaining child-assignee approval
-  notifications, processes, and late returns as separate states. Do not claim that cycle termination alone canceled host requests or terminated processes.
-  If no approved formal cleanup path exists, record the unresolved state and necessary next actions without
-  rerunning the terminated cycle. If only documents or skills were changed, do not report that actual interruption recovery or the approval UI was also fixed.
+  If the schema is unclear, check it once. Do not write to the DB, bypass paths, or investigate the host outside scope.
+  Apply [the DB lookup and evidence-use procedure](skills/ody-orchestration/references/evidence-lookup.md) when selecting necessary records, inspecting bodies, and constructing the next instruction.
+  Do not repeatedly query the same Blocked state. Correct invalid arguments using provided values, and receive the original result if execution is ongoing. Product FAIL, UNRUN, and partial results follow normal reporting. If an Ody failure itself prevents progress, apply the [termination criteria](#operational-failure-review). Once termination is exposed, do not wait for documentation closeout or another Stop. Do not recollect already confirmed evidence or repair Ody inside the cycle.
+- **Assessment:** Distinguish `running`, PermissionRequest, approval decisions, actual execution start/end, normal final, and canonical acceptance.
+  Pre-execution rejection means non-execution, but a call with no result may have unknown effects. A read denial is not evidence that a file is lost or damaged.
+  Ordinary user input may restore the same cycle connection, so do not assume a recovery keyword is always required.
+  Record external-service interruption causes, Ody recovery failures, host-approval problems, and orchestrator command/wait mistakes separately.
+- **Approval-request delivery:** Verify the exact request, sending assignee, and original call. If UI confirmation is needed, ask whether that request is displayed, but after a “not visible” answer, do not repeatedly ask the user to approve the same request. Distinguish display of a global approval notification from display of request details and decision buttons. Record each confirmed boundary—request→host receipt→screen delivery→decision→resumption of the original call—without guessing internal causes. Do not hide an approval failure with no response path behind `wait_agent`, or resolve it through automatic approval, assignee replacement, or rerunning the same command.
+- **When continuation is impossible** — If execution admission, linkage, approval delivery, or recovery itself is blocked, distinguish it from a one-off rejection or normal waiting. Apply the [termination criteria](#operational-failure-review) to a failure that prevents progress and has no new evidence or permitted operation. Repeated Stop guidance is not new authority.
+- **After termination** — Distinguish actual termination storage, connection cleanup, remaining approval notifications, external processes, and late returns. Report unresolved states and remaining actions. Do not start follow-up maintenance or a new cycle on your own. Do not claim that documentation/skill changes alone resolved actual interruption recovery or approval-screen issues.
 
 <a id="cycle-flow-5-3"></a>
 
 ### 5.3 Failures, Mistaken Starts, and User Termination
 
-- When manual termination is needed, instruct the user: “Please send `job_cycle end)` directly as a single line in the chat input box, not in the question-answer field.” If a formal End has already been received, do not request it again; follow the actual termination result. Do not add manual End as a condition for normal automatic termination.
+- Users may terminate regardless of whether a problem exists. If official input is needed, follow the [direct-input procedure](starter.md#direct-control-input) and instruct them to start the first content line with `job_cycle end)`. They may add explanations and follow-up requests on the same or subsequent lines. Do not request an End already accepted. Do not add manual End as a condition for normal completion or failures that prevent progress.
 
-- On failure, first check the original request, error, applied results, and what remains unknown. Distinguish normal execution rejection
-  from failure of hook processing itself; do not blindly resend the same command/marker or overwrite records.
-- If a mistaken start is discovered, stop subsequent Stages and delegation, and notify the user of the facts and impact.
-  Perform minimal actions within actual approval scope, but present a concrete proposal and obtain approval for actions changing scope or product behavior.
-- When the user sends a termination marker, retain actual results under the existing termination contract. A termination request alone does not publish a new report.
-  New publication must satisfy currently valid evidence from either [Stage 8 acceptance for successful/incomplete reporting](#stage-8) (`AcceptedForReport`/`AcceptedIncompleteForReport`) or
-  [report-only entry for partial work](#partial-report) (`PartialWorkForReport`),
-  and [Stage 9's actual return-review and publication contract](#stage-9). Do not invent a URL for an unpublished report.
-  Preserve product FAIL, UNRUN, and unperformed work; distinguish development outcomes from completion of reporting, final delivery, and formal termination.
-- Distinguish the prohibition on arbitrarily interrupting an executing worker from user-requested termination. For unsupported recovery/termination states,
-  explain the necessary evidence and blocked operation; do not invent completion or Stop events to proceed.
+- On failure, first check the original request, error, applied results, and what remains unknown. Distinguish normal execution rejection from failure of hook processing itself; do not blindly resend the same command/marker or overwrite records.
+- If an erroneous start is discovered, stop subsequent stages/delegation and inform the user of the facts and impact.
+  Perform minimal actions within the actual approved scope, but present a concrete proposal and obtain approval for actions that change scope or product behavior.
+- Process the user's termination request immediately. Do not publish a new report after termination. New publication during normal progress requires [Stage 8 reporting acceptance](#stage-8) or [report-only entry for partial work](#partial-report), and [Stage 9 review of the actual return](#stage-9). Do not fabricate a URL for an unpublished report. Distinguish product FAIL, UNRUN, and unperformed work from reporting/termination results.
+- Distinguish the prohibition on arbitrarily interrupting a running assignee from user-requested termination. For unsupported recovery/termination states, explain the necessary evidence and blocked operation; do not invent completion or Stop events to proceed.
 
 <a id="cycle-flow-6"></a>
 
@@ -730,24 +670,21 @@ and report source changes, checks, builds, installation, and actual host verific
 Ody's purpose is to follow user-defined procedures and preserve actual instructions, returns, judgments, and results with their sources and relationships.
 Orchestra explicitly submits judgments, mistakes, omissions, and next decisions; Ody stores, links, and cross-checks the finalized material.
 
-- Canonical records and History are append-only. Do not migrate, rewrite, compact, backfill, reset,
-  delete, or stage raw development traces in Git. Distinguish formal automatic appends to raw traces from manual data changes.
-- If facts from ordinary tools inform a judgment, include the necessary facts in that judgment. Do not claim to have recorded hidden internal reasoning
-  or unobserved messages. Cross-check failure and completion reports against DB evidence actually retrieved.
-- Keep hooks, DBs, History, reports, and server state within Bootstrap-owned areas. Maintain the connected project `project/` as an independent Git
-  work target; do not create Ody-managed `.xavi`, `.codex`, DBs, or reports inside it.
-- Keep report development evidence within Stages 1–8, and explanations of Stage 9–10 processing, errors, and termination in the final user report.
-  Do not reconstruct past changes from the current worktree or turn a later PASS into success for an earlier attempt.
-- Operational token information is separate and read-only. Sum and subtract Codex-provided values within their actual attribution scope; unpublished cycles
-  and confirmed partial subtotals may also be displayed distinctly. Do not fill unknown values with zero or estimates, or label partial values as totals.
-  A lookup failure must not cause report serving, publication, FinalClose, or detachment to fail, or cause immutable material to change.
-- Do not substitute implementation, compilation, checks, installation, live observation, ACTIVE, or READY for one another. Changes to external systems or Codex,
-  unauthorized substitution of an unselected LLM, and damage to inherited changes or Git history are subject to the common approval and preservation rules.
+- canonical and History are append-only. Do not migrate, rewrite, compact, backfill, reset, delete, or Git-stage raw development traces. Distinguish official automatic appends to raw traces from manual data changes.
+- If facts from ordinary tools support a judgment, include the necessary content in that judgment. Do not claim to have recorded hidden internal reasoning or unobserved messages. Compare failure/completion reports against DB evidence actually queried.
+- Keep hook, DB, History, report, and server state within Bootstrap-owned areas. Keep the connected project's `project/` as an independent work folder; do not create Ody-managed `.xavi`, `.codex`, DBs, or reports inside it. Retain the source edition's separate Git repository. From macOS beta 0.1.6 onward, work is also supported without Git, and existing Git history is preserved.
+- Development evidence in reports covers Stage 1–8; explanations of Stage 9–10 processing, errors, and termination belong in the final user report.
+  Do not reconstruct historical changes from the current worktree or turn a later PASS into success for an earlier attempt.
+- Operational token data is separate, read-only information. Sum and subtract Codex-provided values within their actual attribution scope; unpublished rounds and confirmed partial subtotals may also be shown distinctly. Do not fill unknown values with zero or estimates, or present partial values as totals.
+  Lookup failures must not cause report provision, publication, FinalClose, or disconnection to fail, or cause immutable material to change.
+- Do not substitute implementation, compilation, verification, installation, live observation, ACTIVE, or READY for one another. Changes to external systems/Codex, unauthorized substitution of an unselected LLM, and damage to inherited changes/Git history follow the common approval and preservation rules.
 
 <a id="cycle-flow-10"></a>
 
 ## 10. Documents and Closeout
 
-Follow [starter.md](starter.md#8-문서-역할과-읽기) for Ody maintenance document roles and mandatory startup, and [ender.md](ender.md) for maintenance document closeout explicitly requested by the user. Use [$ody-maintenance-docs](skills/ody-maintenance-docs/SKILL.md) for Case investigation, organization, automatic transfer, plan integration, and reference maintenance. Completion of Stage 10 does not automatically trigger **Ody maintenance document closeout**.
+[Root-document roles](starter.md#documentation-and-startup) and [Ody closeout](ender.md) are maintenance procedures. Do not run them automatically upon Stage 10 completion. Apply the [documentation-management skill](skills/ody-maintenance-docs/SKILL.md) to Case organization and transfer.
 
-Project documents are separate. Projects configured with `project/doc/` receive the actual project starter body at cycle intake and read the required documents. If actual work occurred, perform the project ender and per-document review and updates before FinalClose, whether completing normally, encountering an error before Stage 10, or terminating at the user's request. Currently, only root directly patches the nine specified documents and uses `project-docs finish` to confirm actual changes and NO CHANGE reasons. Do not start new implementation, checks, or delegation while termination is pending. Preserve the original failure, incompleteness, or termination request; after confirming completion, continue the existing closeout through the normal termination command or an actual Stop. Do not report missing configuration, lost files, or changes made after confirmation as automatically processed, and do not run the root ender as a substitute.
+- **Intake** — For projects with product documentation configured, read the actual body of `project/doc/starter.md` and the required documents.
+- **Normal completion** — If actual work occurred, read `project/doc/ender.md` and review the nine indicated documents before FinalClose in [Stage 10](#stage-10). Only the current orchestrator directly modifies necessary files and confirms actual changes or reasons for retaining them with `project-docs finish`. Distinguish omissions due to unconfigured documentation, missing files, changes after review, and absence of actual work. Do not start new implementation, checks, or delegation for closeout.
+- **Other termination** — For [Stage 3 plan changes](#stage-3), explain the changed plan. For [user termination or an Ody failure preventing progress](#operational-failure-review), do not require document review, updates, or completion submission. Leave unprocessed documentation incomplete and do not close it out automatically after termination.

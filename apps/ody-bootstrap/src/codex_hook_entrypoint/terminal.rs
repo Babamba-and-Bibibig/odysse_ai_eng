@@ -343,7 +343,7 @@ fn route_stop_boundary_inner(
                     }
                     if contract.operation() == Some(ody_application::services::next_operation_service::NextOperation::ReviewPartialReport) {
                         return Ok(StopBoundaryOutcome::new(CodexHookResponse::Block { reason:
-                            "Review the original evidence of the project failure and the roles not performed using partial-report, then proceed with the Stage 9 HTML report and Stage 10 closeout. Do not reclassify a project FAIL as an Ody malfunction or mark stages that have already ended as successful. If Ody itself cannot proceed, record the actual error using failure-review.".into()
+                            "Review the original project-failure evidence and unperformed roles with partial-report, then proceed with the Stage 9 HTML report and Stage 10 closeout. Do not turn a project FAIL into an Ody fault or mark already finished stages as successful. Only if an Ody fault prevents progress should the current root read with cycle failure-review --repo-root <BootstrapRoot>. Submitting a termination judgment stops execution immediately.".into()
                         }, None));
                     }
                     let reason = records
@@ -411,6 +411,24 @@ fn route_stop_boundary_inner(
                         return Ok(StopBoundaryOutcome::terminal_failure(format!(
                             "Ody Stop execution constraint inspection failed: {error}; the original execution effects and unfinished work are preserved."
                         )));
+                    }
+                    Ok(contract)
+                        if matches!(&selected_response, CodexHookResponse::Block { .. })
+                            && contract.operation().is_some()
+                            && root.cycle_id == cycle_id
+                            && input.observed_runtime_agent_id().is_none()
+                            && authority.as_ref().is_some_and(|a| {
+                                input.runtime_session_id() == a.runtime_session_id()
+                                    && validate_root_authority(root, a).is_ok()
+                            })
+                            && super::root_formal_turn_status_in_records(input, records)
+                                == super::RootFormalTurnStatus::Current =>
+                    {
+                        if let Some(response) = super::operational_failure::rejection_notice(
+                            root, &snapshot, &contract,
+                        ) {
+                            return Ok(StopBoundaryOutcome::new(response, None));
+                        }
                     }
                     _ => {}
                 }

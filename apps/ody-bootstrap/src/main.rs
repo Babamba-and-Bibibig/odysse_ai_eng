@@ -51,7 +51,11 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         return Ok(());
     }
     if is_help_request(&args) {
-        print_help();
+        if matches!(args.as_slice(), [group, command, _] if group == "cycle" && command == "failure-review") {
+            println!("{FAILURE_REVIEW_HELP}");
+        } else {
+            print_help();
+        }
         return Ok(());
     }
     if args.first().is_some_and(|value| value == "trace") {
@@ -108,7 +112,8 @@ pub(crate) fn is_help_request(args: &[String]) -> bool {
     match args {
         [value] => flag(value),
         [group, value] => matches!(group.as_str(), "cycle" | "memory" | "hook" | "report" | "project" | "trace" | "project-docs" | "verification" | "delegation" | "assist" | "output" | "code-evidence") && flag(value),
-        [group, command, value] => group == "memory" && matches!(command.as_str(), "save" | "list" | "read" | "restore") && flag(value),
+        [group, command, value] => flag(value) && matches!((group.as_str(), command.as_str()),
+            ("memory", "save" | "list" | "read" | "restore") | ("cycle", "failure-review")),
         _ => false,
     }
 }
@@ -199,6 +204,13 @@ pub(crate) fn json_string(value: &str) -> String {
     output
 }
 
+const FAILURE_REVIEW_HELP: &str = "cycle failure-review --repo-root <BootstrapRoot>\
+    \n    Read the latest observation as the current bound root. Omit --db, --cycle-id and --root-record-id.\
+    \n    Check the original error, current evidence and available correction. Preserve existing waits and prior effects.\
+    \n    Only if Ody cannot progress, use record_argv_prefix (includes --root-record-id) and append\
+    \n    --input-json <one JSON object with observation_id, classification=ody_progress_impossible, reason, unfinished>.\
+    \n    Submission ends execution immediately. A rejected input or project FAIL/UNRUN alone does not justify termination.";
+
 fn print_help() {
     println!(
         "ody commands:\n\
@@ -208,7 +220,7 @@ fn print_help() {
          \n  report open --repo-root <BootstrapRoot> [--port <n>]\
          \n  report supplement-code --repo-root <BootstrapRoot> --cycle-id <id> --source-record-id <id> --input-file <verified-before-after.json>\
          \n  code-evidence context --repo-root <BootstrapRoot>\
-         \n  verification prepare --repo-root <BootstrapRoot> --input-json <fresh-v2-request>\
+         \n  verification prepare --repo-root <BootstrapRoot> --input-json <fresh-v2-or-revised-v3-request>\
          \n  verification run --repo-root <BootstrapRoot> --injection-record-id <id> --check-id <id>\
          \n  verification status --repo-root <BootstrapRoot> --run-id <id>\
          \n  verification read-evidence --repo-root <BootstrapRoot> --run-id <id> --path <exact-file> [--member <tar-member> --offset <bytes> --max-bytes <reply-budget> --sha256 <previous-page-hash>]\
@@ -223,6 +235,7 @@ fn print_help() {
          \n  memory save|list|read|restore --repo-root <path> --session-id <id> [--task <name>] [--input-json <notes>] [--query <text>] [--id <hash>] [--sections remaining,next_action|all] [--scope <saved-scope|all(list-only)>] [--batch-id <hash> --cursor <entry:page>]\
          \n  project-docs status|finish --repo-root <path> --cycle-id <id> --session-id <id> --turn-id <id> [--input-json <document-review>]\
          \n  cycle status --db <path> --cycle-id <id> [--repo-root <path>] [--format actionable|full] [--known-work-input-sha256 <64hex>]\
+         \n  {FAILURE_REVIEW_HELP}\
          \n  cycle transition --db <path> --cycle-id <id> [--repo-root <path>]\
          \n  cycle transition --db <path> --cycle-id <id> --repo-root <path> --record-id <id> --input-json stdin\
          \n  cycle context|verify|summary --db <path> --cycle-id <id>\
