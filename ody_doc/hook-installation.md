@@ -234,13 +234,15 @@ git status --short --branch
 
 Do not use `git add .` to include unrelated user changes indiscriminately. Check the actual branch and remote before pushing. After a successful push, verify that the remote branch points to this commit. If document closeout occurred after the commit, check the change list again. Do not conceal remaining files and claim everything was included.
 
-In a development environment operating source distributions in both languages, follow the official translation-review and publication procedures. Do not use this installation guide alone as a basis for directly editing generated edition files or manually manipulating review records or manifests to distribute them. In a recipient environment, follow the update instructions in that edition's [README](../README.md) and verify installation application using this document's procedure.
+If you cloned Ody from GitHub, follow the [update instructions in the README](../README.md#업데이트와-로컬-자료) and use this guide to confirm that the installation has been updated.
 
 <a id="recipient-update-recovery"></a>
 
-### Updating and recovering an existing distribution
+### Updating and recovering an existing installation
 
-Run `./ody update` from the root of the distribution you use to update the program while preserving existing documents and `project/`. To also obtain Ody documents such as the new README, run `./ody update -ody_doc`. This option also replaces the root instructions and bundled skill documents. Files are backed up to `.xavi/updates/<id>/before/` before they are changed.
+> **Update notice** · You can update to the version available on GitHub. New versions are unlikely because the developer is focusing on another project.
+
+Run `./ody update` from the Ody folder you cloned to update the program while preserving existing documents and `project/`. To also obtain Ody documents such as the new README, run `./ody update -ody_doc`. This option also replaces the root instructions and bundled skill documents. Files are backed up to `.xavi/updates/<id>/before/` before they are changed.
 
 Cloning with `umask 077` may give regular files permissions of 0600 and executables permissions of 0700. The updater preserves clone permissions applied consistently across the source. If only one file's permissions or executable attribute differs, or its contents have changed, review the changes first.
 

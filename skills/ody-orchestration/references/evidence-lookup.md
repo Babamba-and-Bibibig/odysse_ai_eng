@@ -35,7 +35,7 @@ If direct file reading is also denied, record that separate denial as well and r
 
 Use a single non-interactive query in the form `sqlite3 -readonly -safe -init /dev/null '<DB>' '<SELECT>'` with the exact DB path currently permitted. This notation describes the format before the actual path and query are filled in. Quote DB/SQL values correctly, and do not concatenate dynamic values into shell code. Only when the schema is unknown, check the relevant tables and columns once, then reuse the structure verified for this version. Instead of `SELECT *`, a full dump, or exploration of unrelated cycles, select the necessary columns and set conditions, ordering, and a row limit appropriate to the output budget. A row limit alone does not make large body output small.
 
-The following query starting points were verified in the development-version source on 2026-10-29. Do not assume that the names below necessarily exist in other installed versions.
+Use the table below to locate the evidence you need. Names can vary between installed versions, so check the actual structure.
 
 | Data | Current structures available for selection and their use |
 | --- | --- |

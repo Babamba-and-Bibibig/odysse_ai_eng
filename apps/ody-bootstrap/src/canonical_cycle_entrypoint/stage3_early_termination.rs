@@ -59,7 +59,7 @@ pub(super) fn submit(args: &[String], input: Vec<u8>) -> CliResult<ProtectedMuta
             io::stdout().lock(),
             "{}",
             serde_json::json!({"cycle_id":cycle,"record_id":id,"state":"EarlyTerminated","replay":true,
-                "briefing":stage3_early_termination::briefing(&rows, existing,"종료 이력·연결 정리는 실제 root Stop에서 확인합니다.")?})
+                "briefing":stage3_early_termination::briefing(&rows, existing,"The termination record and connection cleanup will be confirmed when the root Stop event occurs.")?})
         )?;
         return Ok(ProtectedMutationOutcome::ExactStoredReplay);
     }
@@ -70,7 +70,7 @@ pub(super) fn submit(args: &[String], input: Vec<u8>) -> CliResult<ProtectedMuta
         io::stdout().lock(),
         "{}",
         serde_json::json!({"cycle_id":cycle,"record_id":id,"state":"EarlyTerminated","replay":false,
-            "briefing":stage3_early_termination::briefing(&stored,row,"종료 이력·연결 정리는 실제 root Stop에서 확인합니다.")?})
+            "briefing":stage3_early_termination::briefing(&stored,row,"The termination record and connection cleanup will be confirmed when the root Stop event occurs.")?})
     )?;
     Ok(ProtectedMutationOutcome::FreshExecution)
 }

@@ -299,7 +299,7 @@ fn render(
         .map_err(|e| e.to_string())?;
     let request = correction(data.correction.resolve(rows)?.source())?;
     Ok(format!(
-        "1. 최초 계획\n{}\n\n2. 실제 사용자 변경 요청\n{}\n\n3. 변경 계획\n{}\n\n4. Stage3 조기 종료\n사유: {}\nDB 상태: EarlyTerminated (Stage3 시도 {}, 기록 {}, 시각 {}). {}\n\n5. 새 작업 시작\n다음 요청을 새 채팅 입력으로 직접 보내세요. 자동으로 시작하지 않습니다.\n\njob_cycle start) {}",
+        "1. Original plan\n{}\n\n2. Change requested by the user\n{}\n\n3. Revised plan\n{}\n\n4. Early termination at Stage 3\nReason: {}\nDatabase status: EarlyTerminated (Stage 3 attempt {}, record {}, time {}). {}\n\n5. Start a new task\nSend the following request as a new chat message. The task will not start automatically.\n\njob_cycle start) {}",
         original.orchestra_plan(),
         request,
         data.request.changed_plan,

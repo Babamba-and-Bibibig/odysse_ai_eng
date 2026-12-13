@@ -1,6 +1,6 @@
 # Evidence and applicability limits for orchestration guidance
 
-These are official vendor materials and researchers' original sources checked on 2026-10-29. The record below distinguishes source summaries from judgments applied to Ody. Do not reread or retrieve them from the web for every delegation. Read only relevant items when a new design judgment or source check is needed.
+The table summarizes original publications from developers and researchers and explains how Ody applies each finding. Consult the relevant source when making a new design decision or checking a claim. You do not need to retrieve the material again for every delegation.
 
 | Reliable original source | Findings reviewed | Ody application and limits |
 | --- | --- | --- |
